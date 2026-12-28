@@ -85,7 +85,7 @@
   <div class="status"><span class="dot"></span><span id="status">Comprobando estado…</span></div>
 
   <label for="phone">Número de WhatsApp</label>
-  <input id="phone" inputmode="numeric" autocomplete="tel" placeholder="5493513157041">
+  <input id="phone" inputmode="numeric" autocomplete="tel" placeholder="5491100000000">
   <button id="btn">⚔️ Vincular</button>
 
   <div class="error" id="error"></div>
@@ -144,7 +144,7 @@
     const phone = $('phone').value.replace(/\D/g, '');
     $('error').style.display = 'none'; $('result').style.display = 'none';
     if (!phone) {
-      $('error').textContent = 'Escribe tu número sin el +, por ejemplo 5493513157041.';
+      $('error').textContent = 'Escribe tu número sin el +, por ejemplo 5491100000000.';
       $('error').style.display = 'block'; return;
     }
     $('btn').disabled = true; $('btn').textContent = 'Generando código…';

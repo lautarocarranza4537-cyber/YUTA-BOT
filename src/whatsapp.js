@@ -44,7 +44,7 @@ export async function requestPairingCodeFor(phoneRaw) {
     const wait = Math.ceil((nextPairingAt - Date.now()) / 1000);
     throw new Error(`WhatsApp limitó los pedidos de código. Espera ${wait} segundos y vuelve a tocar Vincular.`);
   }
-  nextPairingAt = Date.now() + 3 * 60 * 1000;
+  nextPairingAt = Date.now() + 2 * 60 * 1000;
   try {
     const code = await currentSock.requestPairingCode(phone, config.pairingCode || undefined);
     lastPairingCode = code;
@@ -54,8 +54,8 @@ export async function requestPairingCodeFor(phoneRaw) {
     return { code, reused: false };
   } catch (error) {
     if (/rate-overlimit/i.test(error.message || '')) {
-      nextPairingAt = Date.now() + 12 * 60 * 1000;
-      throw new Error('WhatsApp limitó los pedidos de código (rate-overlimit). Espera unos 12 minutos sin redeployar y vuelve a intentarlo.');
+      nextPairingAt = Date.now() + 2 * 60 * 1000;
+      throw new Error('WhatsApp limitó los pedidos de código (rate-overlimit). Espera 2 minutos sin redeployar y vuelve a intentarlo.');
     }
     throw new Error(`WhatsApp rechazó el código: ${error.message}`);
   }
@@ -120,7 +120,7 @@ export async function startWhatsApp() {
     // WhatsApp limita los pedidos de código (rate-overlimit): el evento
     // qr llega cada ~20s, pero solo se pide un código cada 3 minutos.
     if (Date.now() < nextPairingAt) return;
-    nextPairingAt = Date.now() + 3 * 60 * 1000;
+    nextPairingAt = Date.now() + 2 * 60 * 1000;
     pairingRequested = true;
     try {
       console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
@@ -135,7 +135,7 @@ export async function startWhatsApp() {
     } catch (error) {
       pairingRequested = false;
       if (/rate-overlimit/i.test(error.message || '')) {
-        nextPairingAt = Date.now() + 12 * 60 * 1000;
+        nextPairingAt = Date.now() + 2 * 60 * 1000;
       }
       const status = error?.output?.statusCode;
       console.error(
