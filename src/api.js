@@ -20,26 +20,34 @@ import {
   getActiveStreams, safeFilename, YOUTUBE_CLIENT_SETS,
 } from './downloader.js';
 import { openProviderStream } from './providers.js';
+import { requestPairingCodeFor } from './whatsapp.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const pairPage = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), 'pair.html'),
+  'utf8',
+);
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
   app.disable('x-powered-by');
 
-  app.get('/', (_req, res) => {
-    res.type('html').send(`<!doctype html>
-<html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${config.botName}</title></head>
-<body style="font-family:system-ui;background:#0b0f14;color:#e6edf3;display:grid;place-items:center;min-height:100vh;margin:0">
-<main style="text-align:center;padding:24px">
-<h1>🤖 ${config.botName}</h1>
-<p>Bot de WhatsApp activo. Escribe <b>${config.prefix}menu</b> desde el número vinculado.</p>
-<p style="opacity:.7">API de descargas en streaming: <code>/api/info</code> · <code>/api/search</code> · <code>/api/stream</code></p>
-</main></body></html>`);
-  });
+  app.get('/', (_req, res) => res.type('html').send(pairPage));
+  app.get('/pair', (_req, res) => res.type('html').send(pairPage));
 
   app.get('/health', (_req, res) => {
     res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState() });
+  });
+
+  app.post('/api/pair', express.json(), async (req, res) => {
+    try {
+      const { code } = await requestPairingCodeFor(req.body?.phone);
+      res.json({ ok: true, code });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error.message });
+    }
   });
 
   app.use('/api', (req, res, next) => {

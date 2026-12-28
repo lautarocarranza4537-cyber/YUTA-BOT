@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YUTA BOT — Vincular WhatsApp</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #ffe4f1; overflow: hidden;
+    background:
+      radial-gradient(900px 500px at 20% -10%, rgba(255,45,149,.35), transparent 60%),
+      radial-gradient(800px 500px at 90% 110%, rgba(255,105,180,.28), transparent 60%),
+      linear-gradient(160deg, #1a0512 0%, #2b071e 45%, #12030d 100%);
+  }
+  #particles { position: fixed; inset: 0; pointer-events: none; }
+  .aura {
+    position: fixed; width: 560px; height: 560px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,45,149,.32), transparent 65%);
+    filter: blur(30px); animation: pulse 5s ease-in-out infinite; pointer-events: none;
+  }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity:.7 } 50% { transform: scale(1.18); opacity:1 } }
+  .card {
+    position: relative; width: min(430px, 100%); padding: 38px 32px 32px;
+    background: rgba(38, 6, 27, .72); border: 1px solid rgba(255,105,180,.45);
+    border-radius: 24px; backdrop-filter: blur(14px);
+    box-shadow: 0 0 0 1px rgba(255,45,149,.15), 0 24px 70px rgba(0,0,0,.55), 0 0 55px rgba(255,45,149,.28);
+  }
+  .badge {
+    display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 11px;
+    letter-spacing: .22em; text-transform: uppercase; color: #ffb3d9;
+    border: 1px solid rgba(255,105,180,.55); background: rgba(255,45,149,.12);
+  }
+  h1 {
+    margin-top: 16px; font-size: 42px; line-height: 1; letter-spacing: .04em;
+    background: linear-gradient(92deg, #fff 10%, #ff8fc7 45%, #ff2d95 90%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: 0 0 34px rgba(255,45,149,.0);
+  }
+  .sub { margin-top: 10px; color: #f3b8d6; font-size: 15px; line-height: 1.55; }
+  label { display: block; margin-top: 26px; font-size: 13px; letter-spacing: .08em;
+    text-transform: uppercase; color: #ffb3d9; }
+  input {
+    width: 100%; margin-top: 8px; padding: 15px 16px; font-size: 18px; letter-spacing: .06em;
+    color: #fff; background: rgba(0,0,0,.38); border: 1px solid rgba(255,105,180,.5);
+    border-radius: 14px; outline: none; transition: .2s;
+  }
+  input:focus { border-color: #ff2d95; box-shadow: 0 0 0 3px rgba(255,45,149,.25), 0 0 24px rgba(255,45,149,.35); }
+  input::placeholder { color: #a86b8d; }
+  button {
+    width: 100%; margin-top: 18px; padding: 16px; font-size: 17px; font-weight: 700;
+    letter-spacing: .06em; color: #fff; cursor: pointer; border: 0; border-radius: 14px;
+    background: linear-gradient(92deg, #ff2d95, #ff69b4 55%, #ff2d95);
+    box-shadow: 0 10px 34px rgba(255,45,149,.5), inset 0 1px 0 rgba(255,255,255,.35);
+    transition: transform .15s, filter .15s;
+  }
+  button:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+  button:disabled { opacity: .55; cursor: wait; }
+  .result { display: none; margin-top: 24px; text-align: center; }
+  .result .code {
+    font-size: 44px; font-weight: 800; letter-spacing: .14em; color: #fff;
+    text-shadow: 0 0 18px rgba(255,45,149,.9), 0 0 46px rgba(255,45,149,.55);
+  }
+  .result p { margin-top: 10px; color: #f3b8d6; font-size: 14px; line-height: 1.6; }
+  .error { display: none; margin-top: 18px; padding: 13px 15px; border-radius: 12px;
+    background: rgba(255,45,95,.14); border: 1px solid rgba(255,45,95,.5);
+    color: #ffc2d4; font-size: 14px; line-height: 1.5; }
+  .steps { margin-top: 26px; padding-top: 20px; border-top: 1px solid rgba(255,105,180,.25);
+    color: #d99cc0; font-size: 13.5px; line-height: 1.75; }
+  .steps b { color: #ffd3e9; }
+  .status { margin-top: 16px; font-size: 13px; color: #ff9ecf; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%;
+    background:#ff2d95; box-shadow:0 0 10px #ff2d95; margin-right:7px; animation:pulse 1.6s infinite; }
+</style>
+</head>
+<body>
+<canvas id="particles"></canvas>
+<div class="aura"></div>
+<main class="card">
+  <span class="badge">Energía maldita</span>
+  <h1>YUTA BOT</h1>
+  <p class="sub">Vincula tu WhatsApp con código de 8 dígitos, sin QR. Escribe tu número sin el <b>+</b>, con código de país.</p>
+  <div class="status"><span class="dot"></span><span id="status">Comprobando estado…</span></div>
+
+  <label for="phone">Número de WhatsApp</label>
+  <input id="phone" inputmode="numeric" autocomplete="tel" placeholder="5493513157041">
+  <button id="btn">⚔️ Vincular</button>
+
+  <div class="error" id="error"></div>
+  <div class="result" id="result">
+    <div class="code" id="code"></div>
+    <p>Ingrésalo <b>ahora</b> en tu WhatsApp, vence en pocos minutos.</p>
+  </div>
+
+  <div class="steps">
+    <b>En tu WhatsApp:</b> Ajustes → Dispositivos vinculados → Vincular un dispositivo → <b>Vincular con el número de teléfono</b> → escribe el código.
+  </div>
+</main>
+<script>
+  // Partículas de energía maldita rosa flotando.
+  const canvas = document.getElementById('particles');
+  const ctx = canvas.getContext('2d');
+  let W, H, parts = [];
+  function resize() {
+    W = canvas.width = innerWidth; H = canvas.height = innerHeight;
+  }
+  resize(); addEventListener('resize', resize);
+  const COLORS = ['#ff2d95', '#ff69b4', '#ffb3d9', '#ff8fc7', '#ffffff'];
+  for (let i = 0; i < 110; i++) {
+    parts.push({
+      x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+      r: Math.random() * 2.6 + .6, s: Math.random() * .55 + .15,
+      drift: (Math.random() - .5) * .35, phase: Math.random() * Math.PI * 2,
+      color: COLORS[i % COLORS.length],
+    });
+  }
+  (function tick(t) {
+    ctx.clearRect(0, 0, W, H);
+    for (const p of parts) {
+      p.y -= p.s; p.x += p.drift + Math.sin(t / 900 + p.phase) * .25;
+      if (p.y < -6) { p.y = H + 6; p.x = Math.random() * W; }
+      if (p.x < -6) p.x = W + 6; if (p.x > W + 6) p.x = -6;
+      const glow = .55 + Math.sin(t / 500 + p.phase) * .45;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = p.color; ctx.globalAlpha = glow;
+      ctx.shadowColor = '#ff2d95'; ctx.shadowBlur = 12; ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    requestAnimationFrame(tick);
+  })(0);
+
+  const $ = (id) => document.getElementById(id);
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/health'); const d = await r.json();
+      $('status').textContent = 'Estado: ' + (d.whatsapp || 'desconocido');
+    } catch { $('status').textContent = 'Estado: sin conexión'; }
+  }
+  refreshStatus(); setInterval(refreshStatus, 8000);
+
+  $('btn').addEventListener('click', async () => {
+    const phone = $('phone').value.replace(/\D/g, '');
+    $('error').style.display = 'none'; $('result').style.display = 'none';
+    if (!phone) {
+      $('error').textContent = 'Escribe tu número sin el +, por ejemplo 5493513157041.';
+      $('error').style.display = 'block'; return;
+    }
+    $('btn').disabled = true; $('btn').textContent = 'Generando código…';
+    try {
+      const r = await fetch('/api/pair', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo generar el código.');
+      const code = d.code.length === 8 ? d.code.slice(0, 4) + '-' + d.code.slice(4) : d.code;
+      $('code').textContent = code;
+      $('result').style.display = 'block';
+      refreshStatus();
+    } catch (e) {
+      $('error').textContent = e.message;
+      $('error').style.display = 'block';
+    } finally {
+      $('btn').disabled = false; $('btn').textContent = '⚔️ Vincular';
+    }
+  });
+  $('phone').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn').click(); });
+</script>
+</body>
+</html>

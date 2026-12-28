@@ -18,7 +18,48 @@ import { handleCommand } from './commands.js';
 
 let state = 'iniciando';
 let nextPairingAt = 0;
+let currentSock = null;
+let lastPairingCode = null;
+let lastPairingCodeAt = 0;
 export const getWhatsAppState = () => state;
+
+/**
+ * Pide un código de vinculación para la página web. Solo acepta el
+ * número del owner: el bot es personal y no debe generar códigos
+ * para terceros.
+ */
+export async function requestPairingCodeFor(phoneRaw) {
+  const phone = String(phoneRaw || '').replace(/\D/g, '');
+  if (!phone) throw new Error('Escribe tu número sin el +.');
+  if (phone !== config.phoneNumber) {
+    throw new Error('Este bot es personal: solo acepta el número del owner.');
+  }
+  if (state === 'conectado') throw new Error('El bot ya está vinculado a WhatsApp.');
+  if (!currentSock) throw new Error('El bot todavía está arrancando, espera unos segundos.');
+  // Código fresco ya generado: se devuelve el mismo.
+  if (lastPairingCode && Date.now() - lastPairingCodeAt < 2 * 60 * 1000) {
+    return { code: lastPairingCode, reused: true };
+  }
+  if (Date.now() < nextPairingAt) {
+    const wait = Math.ceil((nextPairingAt - Date.now()) / 1000);
+    throw new Error(`WhatsApp limitó los pedidos de código. Espera ${wait} segundos y vuelve a tocar Vincular.`);
+  }
+  nextPairingAt = Date.now() + 3 * 60 * 1000;
+  try {
+    const code = await currentSock.requestPairingCode(phone, config.pairingCode || undefined);
+    lastPairingCode = code;
+    lastPairingCodeAt = Date.now();
+    state = 'esperando código de vinculación';
+    printPairingCode(code);
+    return { code, reused: false };
+  } catch (error) {
+    if (/rate-overlimit/i.test(error.message || '')) {
+      nextPairingAt = Date.now() + 12 * 60 * 1000;
+      throw new Error('WhatsApp limitó los pedidos de código (rate-overlimit). Espera unos 12 minutos sin redeployar y vuelve a intentarlo.');
+    }
+    throw new Error(`WhatsApp rechazó el código: ${error.message}`);
+  }
+}
 
 const processedIds = new Set();
 
@@ -72,6 +113,7 @@ export async function startWhatsApp() {
     generateHighQualityLinkPreview: false,
   });
 
+  currentSock = sock;
   let pairingRequested = false;
   const requestPairingCode = async () => {
     if (pairingRequested || sock.authState.creds.registered) return;
@@ -87,6 +129,8 @@ export async function startWhatsApp() {
         config.pairingCode || undefined,
       );
       state = 'esperando código de vinculación';
+      lastPairingCode = code;
+      lastPairingCodeAt = Date.now();
       printPairingCode(code);
     } catch (error) {
       pairingRequested = false;
