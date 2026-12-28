@@ -77,7 +77,10 @@ export async function startWhatsApp() {
     pairingRequested = true;
     try {
       console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
-      const code = await sock.requestPairingCode(config.phoneNumber);
+      const code = await sock.requestPairingCode(
+        config.phoneNumber,
+        config.pairingCode || undefined,
+      );
       state = 'esperando código de vinculación';
       printPairingCode(code);
     } catch (error) {

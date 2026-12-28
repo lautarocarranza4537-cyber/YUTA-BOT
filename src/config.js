@@ -18,6 +18,14 @@ export const config = {
   // Prefijo obligatorio antes de cada comando. Ej: ¢menu
   prefix: process.env.PREFIX || '¢',
 
+  // Código de vinculación fijo opcional (8 caracteres). Se pone solo como
+  // variable de entorno en Render, nunca en el repo: así el código es
+  // siempre el mismo en cada reinicio y no hay que correr contra el
+  // vencimiento de ~2 minutos de los códigos aleatorios.
+  pairingCode: /^[A-Za-z0-9]{8}$/.test(process.env.PAIRING_CODE || '')
+    ? process.env.PAIRING_CODE.toUpperCase()
+    : '',
+
   port: intEnv('PORT', 3000),
 
   // Carpeta donde Baileys guarda la sesión de WhatsApp.
