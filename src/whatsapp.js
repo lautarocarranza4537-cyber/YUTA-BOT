@@ -9,7 +9,7 @@
 import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   Browsers,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -52,14 +52,20 @@ function printPairingCode(code) {
 
 export async function startWhatsApp() {
   const { state: authState, saveCreds } = await useMultiFileAuthState(config.authDir);
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+  const { version } = await fetchLatestWaWebVersion().catch(() => ({ version: undefined }));
 
   const sock = makeWASocket({
     version,
     auth: authState,
-    logger: pino({ level: 'silent' }),
-    printQRInTerminal: false,
-    browser: Browsers.ubuntu('Chrome'),
+    logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' }),
+    // autoConnect:false + sock.connect() es el patrón actual de Baileys
+    // para vincular por código; el socket se reconecta solo (incluido el
+    // cierre 515 que WhatsApp hace justo después de vincular).
+    autoConnect: false,
+    // OJO: la identidad del navegador importa. WhatsApp rechaza el código
+    // (bad-request) con etiquetas no canónicas como "Chrome (Ubuntu)";
+    // "Chrome (Mac OS)" es la que acepta.
+    browser: Browsers.macOS('Chrome'),
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
@@ -70,15 +76,18 @@ export async function startWhatsApp() {
     if (pairingRequested || sock.authState.creds.registered) return;
     pairingRequested = true;
     try {
-      // Pequeña espera para que el socket termine de negociar.
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
       const code = await sock.requestPairingCode(config.phoneNumber);
       state = 'esperando código de vinculación';
       printPairingCode(code);
     } catch (error) {
       pairingRequested = false;
-      console.error('⚠️ No se pudo pedir el código de vinculación:', error.message);
-      console.error('   Revisa que el número sea correcto y que no haya otra sesión abierta.');
+      const status = error?.output?.statusCode;
+      console.error(
+        `⚠️ WhatsApp rechazó el código de vinculación${status ? ` (${status})` : ''}: ${error.message}`,
+      );
+      console.error('   Se reintenta cuando WhatsApp vuelva a ofrecer vinculación.');
+      console.error('   Si dice rate-overlimit, espera unos minutos antes de redeployar.');
     }
   };
 
@@ -87,12 +96,13 @@ export async function startWhatsApp() {
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
 
-    // Si WhatsApp ofrece QR, igual pedimos código: nunca se muestra el QR.
+    // El evento qr solo avisa que WhatsApp está listo para vincular:
+    // ahí se pide el código de 8 dígitos. El QR nunca se muestra.
+    // Pedirlo antes (al conectar) hace que WhatsApp lo rechace.
     if (qr) await requestPairingCode();
 
     if (connection === 'connecting') {
-      state = 'conectando';
-      if (!sock.authState.creds.registered) await requestPairingCode();
+      state = sock.authState.creds.registered ? 'conectando' : 'esperando vinculación';
     }
 
     if (connection === 'open') {
@@ -104,6 +114,8 @@ export async function startWhatsApp() {
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
+      // Permite pedir un código nuevo si la conexión se reinicia.
+      pairingRequested = false;
       state = loggedOut ? 'sesión cerrada' : 'desconectado, reintentando';
       console.log(`🔌 Conexión cerrada (código ${statusCode ?? '—'}).`);
       if (loggedOut) {
@@ -112,9 +124,9 @@ export async function startWhatsApp() {
         console.log('   para generar un código de vinculación nuevo.');
         return;
       }
-      setTimeout(() => {
-        startWhatsApp().catch((error) => console.error('Error al reconectar:', error));
-      }, 5000);
+      // Con autoConnect:false Baileys reconecta solo; el 515 es el cierre
+      // normal justo después de vincular con el código.
+      console.log('↻ Baileys reconecta automáticamente…');
     }
   });
 
@@ -139,5 +151,6 @@ export async function startWhatsApp() {
     }
   });
 
+  await sock.connect();
   return sock;
 }
