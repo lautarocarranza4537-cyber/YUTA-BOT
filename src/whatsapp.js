@@ -72,8 +72,13 @@ export async function startWhatsApp() {
   });
 
   let pairingRequested = false;
+  let nextPairingAt = 0;
   const requestPairingCode = async () => {
     if (pairingRequested || sock.authState.creds.registered) return;
+    // WhatsApp limita los pedidos de código (rate-overlimit): el evento
+    // qr llega cada ~20s, pero solo se pide un código cada 3 minutos.
+    if (Date.now() < nextPairingAt) return;
+    nextPairingAt = Date.now() + 3 * 60 * 1000;
     pairingRequested = true;
     try {
       console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
@@ -85,6 +90,9 @@ export async function startWhatsApp() {
       printPairingCode(code);
     } catch (error) {
       pairingRequested = false;
+      if (/rate-overlimit/i.test(error.message || '')) {
+        nextPairingAt = Date.now() + 5 * 60 * 1000;
+      }
       const status = error?.output?.statusCode;
       console.error(
         `⚠️ WhatsApp rechazó el código de vinculación${status ? ` (${status})` : ''}: ${error.message}`,
