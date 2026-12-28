@@ -85,6 +85,13 @@ npm start
 
 El código de vinculación sale en la consola igual que en Render.
 
+> 🍪 **Si YouTube/Instagram bloquean con “inicia sesión”:** desde la IP de
+> Render es común. El bot ya prueba clientes alternativos de YouTube
+> (`android_vr,tv`). Si aun así bloquea, exporta las cookies de tu navegador
+> en formato Netscape (mejor con una cuenta secundaria), y en Render súbelas
+> como **Secret File** llamado `cookies.txt`: el bot las detecta solo en
+> `/etc/secrets/cookies.txt`. Nunca subas cookies al repositorio.
+
 ## ⚙️ Variables de entorno
 
 `PHONE_NUMBER`, `PREFIX`, `API_KEY`, `AUTH_DIR`, `MAX_DOWNLOAD_MB`,

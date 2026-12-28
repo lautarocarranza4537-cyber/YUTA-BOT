@@ -10,6 +10,7 @@
 // queremos evitar en Render.
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { config } from './config.js';
 
@@ -56,6 +57,12 @@ export const isUrl = (text) => /^https?:\/\/\S+$/i.test((text || '').trim());
 function baseArgs() {
   const args = ['--no-playlist', '--no-warnings', '--no-progress'];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
+  if (config.ytdlpPlayerClients) {
+    args.push('--extractor-args', `youtube:player_client=${config.ytdlpPlayerClients}`);
+  }
+  if (config.ytdlpCookiesFile && existsSync(config.ytdlpCookiesFile)) {
+    args.push('--cookies', config.ytdlpCookiesFile);
+  }
   return args;
 }
 
@@ -95,6 +102,9 @@ function cleanYtdlpError(err) {
     .filter(Boolean)
     .pop();
   if (!line) return '';
+  if (/sign in to confirm|not a bot/i.test(line)) {
+    return 'La plataforma bloqueó la descarga desde Render (confirmación anti-bot). Prueba con otro enlace; si sigue, hay que configurar cookies en el servidor.';
+  }
   if (/private|login|sign in|cookies/i.test(line)) {
     return 'Ese contenido es privado o pide iniciar sesión en la plataforma.';
   }
