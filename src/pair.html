@@ -153,7 +153,10 @@
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ phone }),
       });
-      const d = await r.json();
+      const text = await r.text();
+      let d;
+      try { d = JSON.parse(text); }
+      catch { throw new Error('El servidor se está reiniciando. Espera unos segundos y toca Vincular de nuevo.'); }
       if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo generar el código.');
       const code = d.code.length === 8 ? d.code.slice(0, 4) + '-' + d.code.slice(4) : d.code;
       $('code').textContent = code;

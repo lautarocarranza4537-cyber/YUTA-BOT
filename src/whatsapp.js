@@ -40,7 +40,13 @@ export async function requestPairingCodeFor(phoneRaw) {
     return { code: lastPairingCode, reused: true };
   }
   try {
-    const code = await currentSock.requestPairingCode(phone, config.pairingCode || undefined);
+    const code = await Promise.race([
+      currentSock.requestPairingCode(phone, config.pairingCode || undefined),
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error('WhatsApp tardó en responder. Toca Vincular de nuevo.')),
+        25_000,
+      )),
+    ]);
     lastPairingCode = code;
     lastPairingCodeAt = Date.now();
     state = 'esperando código de vinculación';
