@@ -17,6 +17,7 @@ import { config } from './config.js';
 import { handleCommand } from './commands.js';
 
 let state = 'iniciando';
+let nextPairingAt = 0;
 export const getWhatsAppState = () => state;
 
 const processedIds = new Set();
@@ -72,7 +73,6 @@ export async function startWhatsApp() {
   });
 
   let pairingRequested = false;
-  let nextPairingAt = 0;
   const requestPairingCode = async () => {
     if (pairingRequested || sock.authState.creds.registered) return;
     // WhatsApp limita los pedidos de código (rate-overlimit): el evento
@@ -91,7 +91,7 @@ export async function startWhatsApp() {
     } catch (error) {
       pairingRequested = false;
       if (/rate-overlimit/i.test(error.message || '')) {
-        nextPairingAt = Date.now() + 5 * 60 * 1000;
+        nextPairingAt = Date.now() + 12 * 60 * 1000;
       }
       const status = error?.output?.statusCode;
       console.error(
