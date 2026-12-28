@@ -17,7 +17,6 @@ import { config } from './config.js';
 import { handleCommand } from './commands.js';
 
 let state = 'iniciando';
-let nextPairingAt = 0;
 let currentSock = null;
 let lastPairingCode = null;
 let lastPairingCodeAt = 0;
@@ -40,11 +39,6 @@ export async function requestPairingCodeFor(phoneRaw) {
   if (lastPairingCode && Date.now() - lastPairingCodeAt < 2 * 60 * 1000) {
     return { code: lastPairingCode, reused: true };
   }
-  if (Date.now() < nextPairingAt) {
-    const wait = Math.ceil((nextPairingAt - Date.now()) / 1000);
-    throw new Error(`WhatsApp limitó los pedidos de código. Espera ${wait} segundos y vuelve a tocar Vincular.`);
-  }
-  nextPairingAt = Date.now() + 2 * 60 * 1000;
   try {
     const code = await currentSock.requestPairingCode(phone, config.pairingCode || undefined);
     lastPairingCode = code;
@@ -54,8 +48,7 @@ export async function requestPairingCodeFor(phoneRaw) {
     return { code, reused: false };
   } catch (error) {
     if (/rate-overlimit/i.test(error.message || '')) {
-      nextPairingAt = Date.now() + 2 * 60 * 1000;
-      throw new Error('WhatsApp limitó los pedidos de código (rate-overlimit). Espera 2 minutos sin redeployar y vuelve a intentarlo.');
+      throw new Error('WhatsApp limitó los pedidos de código por un momento (rate-overlimit). Vuelve a tocar Vincular en unos segundos.');
     }
     throw new Error(`WhatsApp rechazó el código: ${error.message}`);
   }
@@ -117,10 +110,6 @@ export async function startWhatsApp() {
   let pairingRequested = false;
   const requestPairingCode = async () => {
     if (pairingRequested || sock.authState.creds.registered) return;
-    // WhatsApp limita los pedidos de código (rate-overlimit): el evento
-    // qr llega cada ~20s, pero solo se pide un código cada 3 minutos.
-    if (Date.now() < nextPairingAt) return;
-    nextPairingAt = Date.now() + 2 * 60 * 1000;
     pairingRequested = true;
     try {
       console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
@@ -134,15 +123,11 @@ export async function startWhatsApp() {
       printPairingCode(code);
     } catch (error) {
       pairingRequested = false;
-      if (/rate-overlimit/i.test(error.message || '')) {
-        nextPairingAt = Date.now() + 2 * 60 * 1000;
-      }
       const status = error?.output?.statusCode;
       console.error(
         `⚠️ WhatsApp rechazó el código de vinculación${status ? ` (${status})` : ''}: ${error.message}`,
       );
       console.error('   Se reintenta cuando WhatsApp vuelva a ofrecer vinculación.');
-      console.error('   Si dice rate-overlimit, espera unos minutos antes de redeployar.');
     }
   };
 

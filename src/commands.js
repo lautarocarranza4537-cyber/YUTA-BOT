@@ -2,6 +2,9 @@
 // y solo se ejecutan si los escribe el número vinculado (ver whatsapp.js).
 
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import { config } from './config.js';
@@ -90,14 +93,29 @@ function ffmpegPipe(inputBuffer, args) {
       return resolve(Buffer.concat(chunks));
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(inputBuffer);
+    child.stdin.end(inputBuffer || undefined);
   });
+}
+
+// ffmpeg sobre archivo temporal: los MP4 de WhatsApp traen el índice
+// (moov) al final y por pipe no se puede buscar, lo que producía
+// stickers en blanco. Con archivo real ffmpeg lee todos los frames.
+async function ffmpegFromBuffer(buffer, ext, buildArgs) {
+  const dir = mkdtempSync(join(tmpdir(), 'yuta-'));
+  const input = join(dir, `input.${ext}`);
+  try {
+    writeFileSync(input, buffer);
+    return await ffmpegPipe(null, buildArgs(input));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // Pide el archivo a la API propia (localhost) y devuelve el stream listo
 // para que Baileys lo suba a WhatsApp sin guardarlo en disco.
-async function fetchStreamFromApi({ url, type, document = false }) {
+async function fetchStreamFromApi({ url, type, document = false, fast = false }) {
   const params = new URLSearchParams({ url, type });
+  if (fast) params.set('fast', '1');
   if (document) params.set('document', '1');
   const response = await fetch(`http://127.0.0.1:${config.port}/api/stream?${params}`, {
     headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
@@ -150,6 +168,8 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     url: target,
     type,
     document: asDocument,
+    // Si ya sabemos el título (búsqueda), saltamos la llamada de info.
+    fast: Boolean(knownTitle),
   });
   const caption = `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
 
@@ -307,15 +327,17 @@ export async function handleCommand(sock, message, getState) {
         if (!media || !['image', 'video'].includes(media.kind)) {
           throw new Error(`Cita una imagen o un video corto y escribe *${p}sticker*.`);
         }
-        const webp = await ffmpegPipe(media.buffer, [
-          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        const ext = media.kind === 'video' ? 'mp4' : 'jpg';
+        const webp = await ffmpegFromBuffer(media.buffer, ext, (input) => [
+          '-hide_banner', '-loglevel', 'error', '-i', input,
           '-t', '6',
           '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
-                 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15',
+                 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15,format=rgba',
           '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
           '-loop', '0', '-preset', 'default', '-an',
           '-f', 'webp', 'pipe:1',
         ]);
+        if (!webp.length) throw new Error('No se pudo crear el sticker de ese archivo.');
         await reply({ sticker: webp });
         break;
       }
@@ -327,29 +349,39 @@ export async function handleCommand(sock, message, getState) {
         if (!media || media.kind !== 'video') {
           throw new Error(`Cita un video con sonido y escribe *${p}saud*.`);
         }
-        // Sticker animado de hasta 30 segundos. Si queda muy pesado,
-        // se reintenta con menos fps/calidad para que WhatsApp lo acepte.
+        // Sticker animado de hasta 30 segundos, desde archivo temporal
+        // (por pipe el MP4 salía en blanco). Si queda pesado se
+        // reintenta con menos fps/calidad hasta entrar en 1 MB.
         let webp = null;
-        for (const [fps, quality] of [[12, 55], [10, 40], [8, 28]]) {
-          webp = await ffmpegPipe(media.buffer, [
-            '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        for (const [fps, quality] of [[12, 55], [10, 40], [8, 28], [6, 20]]) {
+          webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+            '-hide_banner', '-loglevel', 'error', '-i', input,
             '-t', '30',
             '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
-                   `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps}`,
+                   `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps},format=rgba`,
             '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
             '-loop', '0', '-preset', 'default', '-an',
             '-f', 'webp', 'pipe:1',
           ]);
-          if (webp.length <= 1_000_000) break;
+          if (webp.length && webp.length <= 1_000_000) break;
         }
-        // …con su audio en Ogg/Opus (lo que WhatsApp acepta como
-        // sonido de sticker: máximo 30 segundos y 1 MB).
-        const sound = await ffmpegPipe(media.buffer, [
-          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        if (!webp?.length) {
+          throw new Error('No se pudo crear el sticker de ese video. Prueba con otro.');
+        }
+        // Audio en Ogg/Opus (formato que WhatsApp acepta como sonido
+        // de sticker: máximo 30 segundos y 1 MB).
+        const sound = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+          '-hide_banner', '-loglevel', 'error', '-i', input,
           '-t', '29.9', '-vn', '-ac', '1', '-ar', '48000',
           '-codec:a', 'libopus', '-b:a', '48k',
           '-f', 'ogg', 'pipe:1',
-        ]);
+        ]).catch(() => null);
+        if (!sound?.length) {
+          // Sin pista de audio: sticker normal + aviso, en vez de fallar.
+          await reply({ sticker: webp });
+          await reply({ text: '⚠️ Ese video no tiene audio, te lo dejé como sticker normal.' });
+          break;
+        }
         await reply({ sticker: webp, sound });
         break;
       }

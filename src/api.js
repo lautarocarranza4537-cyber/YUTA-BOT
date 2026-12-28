@@ -100,7 +100,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       // Primero la info: sirve para nombrar el archivo y frenar a tiempo
       // lo que sea demasiado largo o pesado para WhatsApp/Render.
       let info = null;
-      if (type !== 'file') {
+      if (type !== 'file' && req.query.fast !== '1') {
         info = await getInfo(url).catch(() => null);
         if (info?.duration && info.duration > config.maxDurationSec) {
           return res.status(413).json({

@@ -22,6 +22,7 @@ function customBannerPath() {
 
 // Devuelve el contenido listo para sendMessage: { image } o
 // { video, gifPlayback: true } si el banner es un GIF/video.
+let cachedDefault = null;
 export function getBanner() {
   const custom = customBannerPath();
   if (custom) {
@@ -40,8 +41,11 @@ export function getBanner() {
   // La foto de Yuta Okkotsu es el banner principal del menú.
   const file = pool.find((f) => f.includes('okkotsu'))
     || pool[Math.floor(Math.random() * pool.length)];
-  const raw = readFileSync(join(assetsDir, file));
-  return { image: file.endsWith('.b64') ? Buffer.from(raw.toString(), 'base64') : raw };
+  if (!cachedDefault) {
+    const raw = readFileSync(join(assetsDir, file));
+    cachedDefault = { image: file.endsWith('.b64') ? Buffer.from(raw.toString(), 'base64') : raw };
+  }
+  return cachedDefault;
 }
 
 export function setBanner(buffer, kind) {

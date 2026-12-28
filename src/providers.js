@@ -80,7 +80,7 @@ export async function openProviderStream(url, { type }) {
     try {
       const response = await fetch(endpoint, {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
         console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: HTTP ${response.status}`);
