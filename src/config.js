@@ -1,0 +1,48 @@
+// Configuración de YUTA BOT.
+// Todo se puede cambiar con variables de entorno en Render, sin tocar el código.
+
+function intEnv(name, fallback) {
+  const value = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+export const config = {
+  botName: process.env.BOT_NAME || 'YUTA BOT',
+  ownerName: process.env.OWNER_NAME || 'l9kas',
+
+  // Número que se vincula como bot y único usuario al que responde.
+  // Formato internacional, solo dígitos (sin +, espacios ni guiones).
+  // En Render se puede cambiar con la variable PHONE_NUMBER.
+  phoneNumber: (process.env.PHONE_NUMBER || '5493513157041').replace(/\D/g, ''),
+
+  // Prefijo obligatorio antes de cada comando. Ej: ¢menu
+  prefix: process.env.PREFIX || '¢',
+
+  port: intEnv('PORT', 3000),
+
+  // Carpeta donde Baileys guarda la sesión de WhatsApp.
+  // En Render, si contratas un disco persistente móntalo en /data
+  // y pon AUTH_DIR=/data/session para no re-vincular en cada reinicio.
+  authDir: process.env.AUTH_DIR || './session',
+
+  // Clave para usar la API de descargas desde fuera (header x-api-key).
+  // Si queda vacía, la API queda abierta: en Render conviene poner una.
+  apiKey: process.env.API_KEY || '',
+
+  // Límites pensados para Render (poca RAM/disco): todo va en streaming.
+  maxDownloadMb: intEnv('MAX_DOWNLOAD_MB', 50),
+  maxDocumentMb: intEnv('MAX_DOCUMENT_MB', 100),
+  maxDurationSec: intEnv('MAX_DURATION_SEC', 900),
+  maxConcurrentStreams: intEnv('MAX_CONCURRENT_STREAMS', 2),
+  streamTimeoutMs: intEnv('STREAM_TIMEOUT_MS', 10 * 60 * 1000),
+
+  ytdlpPath: process.env.YTDLP_PATH || 'yt-dlp',
+  ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
+  // Runtime JS que yt-dlp usa para resolver los desafíos de YouTube.
+  // En el Dockerfile ya viene Node, así que no hace falta instalar otro.
+  ytdlpJsRuntime: process.env.YTDLP_JS_RUNTIME || 'node',
+
+  disableWhatsApp: process.env.DISABLE_WHATSAPP === '1',
+};
+
+export const ownerJid = `${config.phoneNumber}@s.whatsapp.net`;

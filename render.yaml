@@ -1,0 +1,26 @@
+# Blueprint de Render: New + → Blueprint → este repo.
+# También puedes crear el Web Service a mano eligiendo runtime Docker.
+services:
+  - type: web
+    name: yuta-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      # Número que se vincula como bot (solo dígitos, con código de país).
+      - key: PHONE_NUMBER
+        value: "5493513157041"
+      - key: PREFIX
+        value: "¢"
+      # Clave de la API de descargas; Render la genera sola.
+      - key: API_KEY
+        generateValue: true
+      - key: MAX_DOWNLOAD_MB
+        value: "50"
+      - key: MAX_DURATION_SEC
+        value: "900"
+      # Si contratas disco persistente en Render, móntalo en /data
+      # y cambia esto a /data/session para no re-vincular al reiniciar.
+      - key: AUTH_DIR
+        value: "./session"

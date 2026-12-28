@@ -1,0 +1,411 @@
+// Comandos de YUTA BOT. Todos empiezan con el prefijo (¢ por defecto)
+// y solo se ejecutan si los escribe el número vinculado (ver whatsapp.js).
+
+import { spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { config } from './config.js';
+import { menuText, botInfoText } from './menu.js';
+import {
+  isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
+} from './downloader.js';
+
+const p = config.prefix;
+
+// ---------------------------------------------------------------- helpers
+
+function getText(message) {
+  const m = message.message || {};
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.documentMessage?.caption ||
+    ''
+  ).trim();
+}
+
+function getContext(message) {
+  const m = message.message || {};
+  return (
+    m.extendedTextMessage?.contextInfo ||
+    m.imageMessage?.contextInfo ||
+    m.videoMessage?.contextInfo ||
+    m.documentMessage?.contextInfo ||
+    m.audioMessage?.contextInfo ||
+    m.stickerMessage?.contextInfo ||
+    {}
+  );
+}
+
+function quotedMessage(message) {
+  const context = getContext(message);
+  if (!context.quotedMessage) return null;
+  return {
+    key: {
+      remoteJid: message.key.remoteJid,
+      id: context.stanzaId,
+      participant: context.participant,
+      fromMe: false,
+    },
+    message: context.quotedMessage,
+  };
+}
+
+function mediaOf(message) {
+  const m = message?.message || {};
+  if (m.imageMessage) return { kind: 'image', data: m.imageMessage };
+  if (m.videoMessage) return { kind: 'video', data: m.videoMessage };
+  if (m.audioMessage) return { kind: 'audio', data: m.audioMessage };
+  if (m.stickerMessage) return { kind: 'sticker', data: m.stickerMessage };
+  if (m.documentMessage) return { kind: 'document', data: m.documentMessage };
+  return null;
+}
+
+async function downloadQuotedMedia(sock, message) {
+  const quoted = quotedMessage(message);
+  const source = quoted && mediaOf(quoted) ? quoted : mediaOf(message) ? message : null;
+  if (!source) return null;
+  const buffer = await downloadMediaMessage(
+    source,
+    'buffer',
+    {},
+    { logger: undefined, reuploadRequest: sock.updateMediaMessage },
+  );
+  return { buffer, ...mediaOf(source) };
+}
+
+function ffmpegPipe(inputBuffer, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(config.ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const chunks = [];
+    let err = '';
+    child.stdout.on('data', (d) => chunks.push(d));
+    child.stderr.on('data', (d) => { err = (err + d).slice(-1000); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error(`ffmpeg falló: ${err.slice(-200)}`));
+      return resolve(Buffer.concat(chunks));
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(inputBuffer);
+  });
+}
+
+// Pide el archivo a la API propia (localhost) y devuelve el stream listo
+// para que Baileys lo suba a WhatsApp sin guardarlo en disco.
+async function fetchStreamFromApi({ url, type, document = false }) {
+  const params = new URLSearchParams({ url, type });
+  if (document) params.set('document', '1');
+  const response = await fetch(`http://127.0.0.1:${config.port}/api/stream?${params}`, {
+    headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
+    signal: AbortSignal.timeout(config.streamTimeoutMs),
+  });
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'La API de descargas no pudo con ese enlace.');
+  }
+  const disposition = response.headers.get('content-disposition') || '';
+  const nameMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  return {
+    stream: Readable.fromWeb(response.body),
+    filename: nameMatch ? decodeURIComponent(nameMatch[1]) : 'descarga',
+    title: decodeURIComponent(response.headers.get('x-title') || ''),
+  };
+}
+
+async function resolveYouTubeInput(input) {
+  if (isUrl(input)) return { url: input, title: '' };
+  const [first] = await searchYouTube(input, 1);
+  if (!first) throw new Error('No encontré resultados para esa búsqueda.');
+  return first;
+}
+
+// --------------------------------------------------------------- comandos
+
+async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label }) {
+  if (!input) {
+    return sock.sendMessage(jid, {
+      text: `✿ Escribe un enlace o una búsqueda.\nEjemplo: *${p}${label}* lofi hip hop`,
+    }, { quoted: message });
+  }
+
+  let target = input;
+  let knownTitle = '';
+  if ((label === 'play' || label === 'mp4' || label === 'mp4doc') && !isUrl(input)) {
+    const found = await resolveYouTubeInput(input);
+    target = found.url;
+    knownTitle = found.title;
+  } else if (!isUrl(input)) {
+    throw new Error('Eso no parece un enlace. Pega el link completo (https://…).');
+  }
+
+  await sock.sendMessage(jid, {
+    text: `⏳ Descargando en stream directo${knownTitle ? `:\n*${knownTitle}*` : '…'}`,
+  }, { quoted: message });
+
+  const { stream, filename, title } = await fetchStreamFromApi({
+    url: target,
+    type,
+    document: asDocument,
+  });
+  const caption = `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
+
+  if (asDocument) {
+    return sock.sendMessage(jid, {
+      document: { stream },
+      mimetype: type === 'audio' ? 'audio/mpeg' : 'video/mp4',
+      fileName: filename,
+      caption,
+    }, { quoted: message });
+  }
+  if (type === 'audio') {
+    return sock.sendMessage(jid, {
+      audio: { stream },
+      mimetype: 'audio/mpeg',
+      fileName: filename,
+    }, { quoted: message });
+  }
+  if (type === 'file') {
+    return sock.sendMessage(jid, {
+      document: { stream },
+      mimetype: 'application/octet-stream',
+      fileName: filename,
+      caption,
+    }, { quoted: message });
+  }
+  return sock.sendMessage(jid, {
+    video: { stream },
+    mimetype: 'video/mp4',
+    caption,
+  }, { quoted: message });
+}
+
+const DOWNLOAD_COMMANDS = {
+  play: { type: 'audio' },
+  yt: { type: 'audio' },
+  ytaudio: { type: 'audio' },
+  mp4: { type: 'video' },
+  ytmp4: { type: 'video' },
+  mp4doc: { type: 'video', asDocument: true },
+  tiktok: { type: 'video' },
+  tt: { type: 'video' },
+  instagram: { type: 'video' },
+  ig: { type: 'video' },
+  reel: { type: 'video' },
+  facebook: { type: 'video' },
+  fb: { type: 'video' },
+  twitter: { type: 'video' },
+  x: { type: 'video' },
+  pinterest: { type: 'video' },
+  pin: { type: 'video' },
+  mediafire: { type: 'file' },
+  mf: { type: 'file' },
+  dl: { type: 'video' },
+  descargar: { type: 'video' },
+};
+
+export async function handleCommand(sock, message, getState) {
+  const jid = message.key.remoteJid;
+  const text = getText(message);
+  if (!text.startsWith(p)) return false;
+
+  const body = text.slice(p.length).trim();
+  const [rawCommand, ...rest] = body.split(/\s+/);
+  const command = (rawCommand || '').toLowerCase();
+  const input = rest.join(' ').trim();
+  const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
+  const isGroup = jid.endsWith('@g.us');
+
+  try {
+    if (DOWNLOAD_COMMANDS[command]) {
+      const spec = DOWNLOAD_COMMANDS[command];
+      await downloadCommand(sock, jid, message, { input, label: command, ...spec });
+      return true;
+    }
+
+    switch (command) {
+      case 'menu':
+      case 'help':
+      case 'comandos':
+        await reply({ text: menuText() });
+        break;
+
+      case 'ping': {
+        const start = Date.now();
+        await reply({ text: '🏓 Pong…' });
+        await sock.sendMessage(jid, { text: `⚡ ${Date.now() - start} ms` });
+        break;
+      }
+
+      case 'status':
+      case 'botinfo':
+      case 'infobot':
+        await reply({ text: botInfoText(getState()) });
+        break;
+
+      case 'owner':
+      case 'creador':
+        await reply({
+          text: `👑 *${config.ownerName}*, dev oficial de *${config.botName}*.\n📱 +${config.phoneNumber}`,
+        });
+        break;
+
+      case 'ytsearch':
+      case 'search': {
+        if (!input) throw new Error(`Ejemplo: *${p}ytsearch* lofi hip hop`);
+        const results = await searchYouTube(input, 8);
+        if (!results.length) throw new Error('Sin resultados.');
+        const lines = results.map((r, i) =>
+          `${i + 1}. *${r.title}*\n   ⏱️ ${formatDuration(r.duration)} · ${r.uploader}\n   ${r.url}`);
+        await reply({ text: `🔎 *Resultados en YouTube*\n\n${lines.join('\n\n')}` });
+        break;
+      }
+
+      case 'info': {
+        if (!isUrl(input)) throw new Error(`Ejemplo: *${p}info* https://…`);
+        const response = await fetch(
+          `http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(input)}`,
+          { headers: config.apiKey ? { 'x-api-key': config.apiKey } : {} },
+        );
+        const data = await response.json();
+        if (!data.ok) throw new Error(data.error || 'No se pudo leer ese enlace.');
+        await reply({
+          text: `🎬 *${data.title}*\n👤 ${data.uploader || '—'}\n⏱️ ${formatDuration(data.duration)}\n💾 ${formatBytes(data.filesize)}\n🔗 ${data.url}`,
+        });
+        break;
+      }
+
+      case 'sticker':
+      case 's': {
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media || !['image', 'video'].includes(media.kind)) {
+          throw new Error(`Cita una imagen o un video corto y escribe *${p}sticker*.`);
+        }
+        const webp = await ffmpegPipe(media.buffer, [
+          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+          '-t', '6',
+          '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
+                 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15',
+          '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
+          '-loop', '0', '-preset', 'default', '-an', '-vsync', '0',
+          '-f', 'webp', 'pipe:1',
+        ]);
+        await reply({ sticker: webp });
+        break;
+      }
+
+      case 'toaudio':
+      case 'tomp3': {
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media) throw new Error(`Cita un video y escribe *${p}toaudio*.`);
+        const mp3 = await ffmpegPipe(media.buffer, [
+          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+          '-vn', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
+        ]);
+        await reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: safeFilename('audio', 'mp3') });
+        break;
+      }
+
+      case 'toimage':
+      case 'toimg': {
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media) throw new Error(`Cita un sticker y escribe *${p}toimage*.`);
+        const png = await ffmpegPipe(media.buffer, [
+          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+          '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1',
+        ]);
+        await reply({ image: png });
+        break;
+      }
+
+      case 'tagall':
+      case 'tag':
+      case 'hidetag': {
+        if (!isGroup) throw new Error('Este comando es solo para grupos.');
+        const metadata = await sock.groupMetadata(jid);
+        const mentions = metadata.participants.map((part) => part.id);
+        await sock.sendMessage(jid, {
+          text: input || '📣 ¡Atención a todos!',
+          mentions,
+        }, { quoted: message });
+        break;
+      }
+
+      case 'close':
+      case 'open': {
+        if (!isGroup) throw new Error('Este comando es solo para grupos.');
+        await sock.groupSettingUpdate(jid, command === 'close' ? 'announcement' : 'not_announcement');
+        await reply({ text: command === 'close' ? '🔒 Grupo cerrado: solo admins escriben.' : '🔓 Grupo abierto para todos.' });
+        break;
+      }
+
+      case 'kick':
+      case 'promote':
+      case 'demote': {
+        if (!isGroup) throw new Error('Este comando es solo para grupos.');
+        const context = getContext(message);
+        const target = context.mentionedJid?.[0] || context.participant;
+        if (!target) throw new Error(`Menciona o cita al usuario. Ejemplo: *${p}${command}* @usuario`);
+        const action = { kick: 'remove', promote: 'promote', demote: 'demote' }[command];
+        await sock.groupParticipantsUpdate(jid, [target], action);
+        await reply({ text: `✅ Listo: *${command}* aplicado a @${target.split('@')[0]}`, mentions: [target] });
+        break;
+      }
+
+      case 'del':
+      case 'delete': {
+        const quoted = quotedMessage(message);
+        if (!quoted) throw new Error(`Cita el mensaje a borrar y escribe *${p}del*.`);
+        await sock.sendMessage(jid, {
+          delete: {
+            remoteJid: jid,
+            id: quoted.key.id,
+            participant: quoted.key.participant,
+            fromMe: true,
+          },
+        });
+        break;
+      }
+
+      case 'dado':
+        await reply({ text: `🎲 Salió el *${1 + Math.floor(Math.random() * 6)}*` });
+        break;
+
+      case 'moneda':
+      case 'coinflip':
+        await reply({ text: Math.random() < 0.5 ? '🪙 *Cara*' : '🪙 *Cruz*' });
+        break;
+
+      case '8ball': {
+        if (!input) throw new Error(`Ejemplo: *${p}8ball* ¿hoy es mi día?`);
+        const answers = [
+          'Sí, sin dudarlo.', 'Probablemente sí.', 'Todo apunta a que sí.',
+          'No lo creo.', 'Definitivamente no.', 'Pregunta de nuevo más tarde.',
+          'Mejor no te lo digo ahora.', 'Las señales dicen que sí.',
+        ];
+        await reply({ text: `🎱 ${answers[Math.floor(Math.random() * answers.length)]}` });
+        break;
+      }
+
+      case 'ship': {
+        const percent = Math.floor(Math.random() * 101);
+        await reply({
+          text: `💘 Compatibilidad${input ? ` con *${input}*` : ''}: *${percent}%* ${'❤️'.repeat(Math.max(1, Math.round(percent / 20)))}`,
+        });
+        break;
+      }
+
+      default:
+        await reply({
+          text: `✿ Comando no reconocido: *${p}${command}*\nEscribe *${p}menu* para ver la lista.`,
+        });
+    }
+  } catch (error) {
+    console.error(`[${command}]`, error);
+    await reply({ text: `⚠️ ${error.message || 'Algo salió mal, prueba de nuevo.'}` })
+      .catch(() => {});
+  }
+  return true;
+}

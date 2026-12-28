@@ -1,0 +1,19 @@
+// YUTA BOT — arranque.
+// 1) API HTTP (Render necesita un puerto abierto y el /health).
+// 2) Conexión a WhatsApp con código de vinculación de 8 dígitos.
+
+import { config } from './config.js';
+import { startApi } from './api.js';
+import { startWhatsApp, getWhatsAppState } from './whatsapp.js';
+
+console.log(`🤖 ${config.botName} iniciando…`);
+console.log(`📱 Número predeterminado: +${config.phoneNumber}`);
+console.log(`⌨️  Prefijo de comandos: ${config.prefix}`);
+
+await startApi({ getWhatsAppState });
+
+if (config.disableWhatsApp) {
+  console.log('ℹ️ WhatsApp desactivado (DISABLE_WHATSAPP=1), solo corre la API.');
+} else {
+  await startWhatsApp();
+}

@@ -1,0 +1,303 @@
+// Descargas en streaming directo con yt-dlp.
+//
+// Idea clave para Render: NUNCA se guarda el archivo en disco ni se carga
+// entero en RAM. yt-dlp escribe en su stdout (`-o -`) y ese stream se
+// conecta tal cual a la respuesta HTTP de la API o al envío de WhatsApp.
+//
+// Por eso el formato de video es un formato "progresivo" (audio+video en
+// un solo archivo, normalmente hasta 720p): unir pistas separadas exige
+// un archivo temporal con capacidad de seek, que es justo lo que
+// queremos evitar en Render.
+
+import { spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { config } from './config.js';
+
+const VIDEO_FORMAT =
+  'best[ext=mp4][vcodec!=none][acodec!=none][height<=720]/' +
+  'best[vcodec!=none][acodec!=none][height<=720]/' +
+  'best[ext=mp4][vcodec!=none][acodec!=none]/' +
+  'best[vcodec!=none][acodec!=none]/best';
+
+const AUDIO_FORMAT = 'bestaudio[ext=m4a]/bestaudio/best';
+
+let activeStreams = 0;
+export const getActiveStreams = () => activeStreams;
+
+export function assertPublicUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('El enlace no es válido.');
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('Solo se aceptan enlaces http/https.');
+  }
+  const host = url.hostname.toLowerCase();
+  const privateHost =
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    host === '::1' ||
+    host.startsWith('fc') ||
+    host.startsWith('fd');
+  if (privateHost) throw new Error('Ese enlace apunta a una red privada.');
+  return url.toString();
+}
+
+export const isUrl = (text) => /^https?:\/\/\S+$/i.test((text || '').trim());
+
+function baseArgs() {
+  const args = ['--no-playlist', '--no-warnings', '--no-progress'];
+  if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
+  return args;
+}
+
+function runYtdlpJson(args, timeoutMs = 45_000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(config.ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('La búsqueda tardó demasiado. Prueba de nuevo.'));
+    }, timeoutMs);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      reject(new Error(`No se pudo ejecutar yt-dlp: ${e.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        return reject(new Error(cleanYtdlpError(err) || 'No se pudo obtener la información.'));
+      }
+      try {
+        resolve(JSON.parse(out));
+      } catch {
+        reject(new Error('La respuesta de la plataforma no se pudo leer.'));
+      }
+    });
+  });
+}
+
+function cleanYtdlpError(err) {
+  const line = (err || '')
+    .split('\n')
+    .map((l) => l.replace(/^ERROR:\s*/i, '').trim())
+    .filter(Boolean)
+    .pop();
+  if (!line) return '';
+  if (/private|login|sign in|cookies/i.test(line)) {
+    return 'Ese contenido es privado o pide iniciar sesión en la plataforma.';
+  }
+  if (/unavailable|not available|removed/i.test(line)) {
+    return 'Ese contenido ya no está disponible.';
+  }
+  if (/unsupported url/i.test(line)) {
+    return 'Esa plataforma no está soportada para descargar.';
+  }
+  return line.slice(0, 300);
+}
+
+function normalizeInfo(info, fallbackUrl) {
+  return {
+    id: info.id || '',
+    title: info.title || 'Sin título',
+    url: info.webpage_url || info.original_url || fallbackUrl,
+    duration: info.duration || 0,
+    uploader: info.uploader || info.channel || '',
+    thumbnail: info.thumbnail || '',
+    ext: info.ext || '',
+    filesize: info.filesize || info.filesize_approx || 0,
+    extractor: info.extractor_key || info.extractor || '',
+  };
+}
+
+/** Información de un enlace sin descargar nada. */
+export async function getInfo(rawUrl) {
+  const url = assertPublicUrl(rawUrl);
+  const info = await runYtdlpJson([
+    ...baseArgs(), '--skip-download', '--dump-single-json', url,
+  ]);
+  return normalizeInfo(info, url);
+}
+
+/** Busca en YouTube y devuelve resultados livianos. */
+export async function searchYouTube(query, limit = 10) {
+  const info = await runYtdlpJson([
+    ...baseArgs(), '--flat-playlist', '--dump-single-json',
+    `ytsearch${limit}:${query}`,
+  ]);
+  return (info.entries || [])
+    .filter(Boolean)
+    .map((entry) => ({
+      id: entry.id || '',
+      title: entry.title || 'Sin título',
+      url: entry.url?.startsWith('http')
+        ? entry.url
+        : `https://www.youtube.com/watch?v=${entry.id}`,
+      duration: entry.duration || 0,
+      uploader: entry.uploader || entry.channel || '',
+    }));
+}
+
+/**
+ * Abre el stream directo de descarga.
+ * Devuelve { stream, kill, onError } — el stream es el stdout de yt-dlp
+ * (para audio pasa por ffmpeg y sale en MP3, también en streaming).
+ */
+export function openStream(rawUrl, { type = 'video' } = {}) {
+  const url = assertPublicUrl(rawUrl);
+  if (activeStreams >= config.maxConcurrentStreams) {
+    const error = new Error('Ya hay descargas en curso, espera a que termine una.');
+    error.status = 429;
+    throw error;
+  }
+  activeStreams += 1;
+
+  const format = type === 'audio' ? AUDIO_FORMAT : VIDEO_FORMAT;
+  const ytdlp = spawn(
+    config.ytdlpPath,
+    [...baseArgs(), '-f', format, '-o', '-', url],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+
+  let stderr = '';
+  ytdlp.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
+
+  let stream = ytdlp.stdout;
+  let ffmpeg = null;
+  if (type === 'audio') {
+    ffmpeg = spawn(
+      config.ffmpegPath,
+      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+       '-vn', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    ytdlp.stdout.pipe(ffmpeg.stdin);
+    ffmpeg.stdin.on('error', () => {});
+    ffmpeg.stderr.on('data', () => {});
+    stream = ffmpeg.stdout;
+  }
+
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    activeStreams = Math.max(0, activeStreams - 1);
+    clearTimeout(timer);
+  };
+
+  const kill = () => {
+    try { ytdlp.kill('SIGKILL'); } catch {}
+    try { ffmpeg?.kill('SIGKILL'); } catch {}
+    finish();
+  };
+
+  const timer = setTimeout(kill, config.streamTimeoutMs);
+  timer.unref?.();
+
+  const done = new Promise((resolve) => {
+    let pending = ffmpeg ? 2 : 1;
+    const onClose = () => {
+      pending -= 1;
+      if (pending <= 0) {
+        finish();
+        resolve({ stderr: cleanYtdlpError(stderr) });
+      }
+    };
+    ytdlp.on('close', onClose);
+    ytdlp.on('error', onClose);
+    if (ffmpeg) {
+      ffmpeg.on('close', onClose);
+      ffmpeg.on('error', onClose);
+    }
+  });
+
+  stream.on('close', finish);
+  return { stream, kill, done };
+}
+
+/**
+ * MediaFire no siempre entra por yt-dlp: se lee la página, se busca el
+ * enlace directo del botón de descarga y se streamea con fetch.
+ */
+export async function openMediaFireStream(rawUrl) {
+  const url = assertPublicUrl(rawUrl);
+  const page = await fetch(url, {
+    headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!page.ok) throw new Error('MediaFire no respondió. Revisa el enlace.');
+  const html = await page.text();
+  const match =
+    html.match(/id="downloadButton"[^>]*href="([^"]+)"/i) ||
+    html.match(/href="([^"]+)"[^>]*id="downloadButton"/i) ||
+    html.match(/https:\/\/download[^"'\s]+/i);
+  if (!match) throw new Error('No se encontró el botón de descarga de MediaFire.');
+  const direct = assertPublicUrl(match[1] || match[0]);
+
+  if (activeStreams >= config.maxConcurrentStreams) {
+    const error = new Error('Ya hay descargas en curso, espera a que termine una.');
+    error.status = 429;
+    throw error;
+  }
+  const file = await fetch(direct, { signal: AbortSignal.timeout(config.streamTimeoutMs) });
+  if (!file.ok || !file.body) throw new Error('No se pudo descargar el archivo de MediaFire.');
+
+  activeStreams += 1;
+  const stream = Readable.fromWeb(file.body);
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    activeStreams = Math.max(0, activeStreams - 1);
+  };
+  stream.on('close', finish);
+  stream.on('error', finish);
+
+  const disposition = file.headers.get('content-disposition') || '';
+  const nameMatch = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  return {
+    stream,
+    kill: () => { stream.destroy(); finish(); },
+    done: Promise.resolve({ stderr: '' }),
+    filename: nameMatch ? decodeURIComponent(nameMatch[1]) : 'archivo-mediafire',
+    contentType: file.headers.get('content-type') || 'application/octet-stream',
+    contentLength: Number(file.headers.get('content-length')) || 0,
+  };
+}
+
+export function safeFilename(title, ext) {
+  const clean = (title || 'descarga')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || 'descarga';
+  return ext ? `${clean}.${ext}` : clean;
+}
+
+export function formatDuration(seconds) {
+  if (!seconds) return '—';
+  const s = Math.round(seconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+    : `${m}:${String(sec).padStart(2, '0')}`;
+}
+
+export function formatBytes(bytes) {
+  if (!bytes) return '—';
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${(bytes / 1024).toFixed(0)} KB`;
+}
