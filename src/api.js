@@ -17,7 +17,7 @@ import { config } from './config.js';
 import { Readable } from 'node:stream';
 import {
   getInfo, searchYouTube, openStream, openMediaFireStream,
-  getActiveStreams, safeFilename,
+  getActiveStreams, safeFilename, YOUTUBE_CLIENT_SETS,
 } from './downloader.js';
 import { openProviderStream } from './providers.js';
 
@@ -108,20 +108,12 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         }
       }
 
-      const opened = type === 'file'
-        ? await openMediaFireStream(url)
-        : openStream(url, { type });
-
-      const filename = type === 'file'
-        ? opened.filename
-        : safeFilename(info?.title || 'descarga', type === 'audio' ? 'mp3' : 'mp4');
-      const contentType = type === 'file'
-        ? opened.contentType
-        : type === 'audio' ? 'audio/mpeg' : 'video/mp4';
+      const contentType = type === 'audio' ? 'audio/mpeg' : 'video/mp4';
 
       // Esperar el primer byte antes de responder: si yt-dlp falla al
-      // arrancar, se devuelve un error claro en vez de un archivo vacío.
-      const firstChunk = await new Promise((resolve) => {
+      // arrancar, se prueba el siguiente conjunto de clientes de
+      // YouTube y recién al final los proveedores de respaldo.
+      const waitFirstChunk = (opened) => new Promise((resolve) => {
         let settled = false;
         const settle = (chunk) => {
           if (settled) return;
@@ -136,9 +128,32 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         opened.stream.once('error', () => settle(null));
         opened.done.then(() => setTimeout(() => settle(null), 250));
       });
-      if (!firstChunk) {
-        const { stderr } = await opened.done;
+
+      let opened = null;
+      let firstChunk = null;
+      let stderr = '';
+      const attempts = type === 'file'
+        ? [null]
+        : YOUTUBE_CLIENT_SETS;
+      for (const clients of attempts) {
+        opened = type === 'file'
+          ? await openMediaFireStream(url)
+          : openStream(url, { type, clients });
+        firstChunk = await waitFirstChunk(opened);
+        if (firstChunk) break;
+        ({ stderr } = await opened.done);
         opened.kill();
+        // Si el error no es de bloqueo, reintentar con otro cliente
+        // no ayuda (privado, borrado, no soportado…).
+        if (!/bloqueó|anti-bot|privado|iniciar sesión/i.test(stderr || '')) break;
+      }
+
+      const filename = type === 'file'
+        ? opened.filename
+        : safeFilename(info?.title || 'descarga', type === 'audio' ? 'mp3' : 'mp4');
+      const finalContentType = type === 'file' ? opened.contentType : contentType;
+
+      if (!firstChunk) {
         // Respaldo: proveedores públicos de descarga (YouTube).
         const fallback = type !== 'file'
           ? await openProviderStream(url, { type }).catch(() => null)
@@ -153,7 +168,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
           fallback.title || info?.title || 'descarga',
           type === 'audio' ? 'mp3' : 'mp4',
         );
-        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Type', finalContentType);
         res.setHeader(
           'Content-Disposition',
           `attachment; filename*=UTF-8''${encodeURIComponent(fallbackName)}`,
@@ -167,7 +182,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         return undefined;
       }
 
-      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Type', finalContentType);
       res.setHeader(
         'Content-Disposition',
         `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,

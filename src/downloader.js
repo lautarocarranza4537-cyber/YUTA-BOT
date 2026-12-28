@@ -10,7 +10,7 @@
 // queremos evitar en Render.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { config } from './config.js';
 
@@ -54,15 +54,50 @@ export function assertPublicUrl(raw) {
 
 export const isUrl = (text) => /^https?:\/\/\S+$/i.test((text || '').trim());
 
-function baseArgs() {
-  const args = ['--no-playlist', '--no-warnings', '--no-progress'];
+// Conjuntos de clientes de YouTube que se prueban en orden: cada uno
+// tiene distinta reputación frente al anti-bot desde IPs de datacenter.
+export const YOUTUBE_CLIENT_SETS = [
+  'android_vr,tv',
+  'mweb',
+  'tv_samsung,visionos,web',
+  'web_safari',
+  'ios',
+];
+
+// yt-dlp reescribe el archivo de cookies al terminar; el Secret File de
+// Render es de solo lectura, así que se trabaja sobre una copia en /tmp.
+let cookiesCopy = null;
+function writableCookies() {
+  if (!config.ytdlpCookiesFile || !existsSync(config.ytdlpCookiesFile)) return null;
+  if (!cookiesCopy) {
+    cookiesCopy = '/tmp/yuta-cookies.txt';
+    try {
+      copyFileSync(config.ytdlpCookiesFile, cookiesCopy);
+    } catch {
+      cookiesCopy = config.ytdlpCookiesFile;
+    }
+  }
+  return cookiesCopy;
+}
+
+function baseArgs(clients = config.ytdlpPlayerClients) {
+  const args = [
+    '--no-playlist', '--no-warnings', '--no-progress',
+    '--retries', '3', '--fragment-retries', '3',
+    '--geo-bypass',
+    // Imita el TLS de Chrome (curl-cffi) para parecer un navegador real.
+    '--impersonate', 'chrome',
+  ];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
-  if (config.ytdlpPlayerClients) {
-    args.push('--extractor-args', `youtube:player_client=${config.ytdlpPlayerClients}`);
+  if (clients) {
+    args.push('--extractor-args', `youtube:player_client=${clients}`);
   }
-  if (config.ytdlpCookiesFile && existsSync(config.ytdlpCookiesFile)) {
-    args.push('--cookies', config.ytdlpCookiesFile);
+  // PO Token provider local (bgutil) dentro del mismo contenedor.
+  if (config.potProviderUrl) {
+    args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${config.potProviderUrl}`);
   }
+  const cookies = writableCookies();
+  if (cookies) args.push('--cookies', cookies);
   return args;
 }
 
@@ -134,10 +169,20 @@ function normalizeInfo(info, fallbackUrl) {
 /** Información de un enlace sin descargar nada. */
 export async function getInfo(rawUrl) {
   const url = assertPublicUrl(rawUrl);
-  const info = await runYtdlpJson([
-    ...baseArgs(), '--skip-download', '--dump-single-json', url,
-  ]);
-  return normalizeInfo(info, url);
+  let lastError = null;
+  for (const clients of YOUTUBE_CLIENT_SETS) {
+    try {
+      const info = await runYtdlpJson([
+        ...baseArgs(clients), '--skip-download', '--dump-single-json', url,
+      ]);
+      return normalizeInfo(info, url);
+    } catch (error) {
+      lastError = error;
+      // Solo vale reintentar con otro cliente si es el bloqueo anti-bot.
+      if (!/bloqueó|iniciar sesión/i.test(error.message)) break;
+    }
+  }
+  throw lastError;
 }
 
 /** Busca en YouTube y devuelve resultados livianos. */
@@ -164,7 +209,7 @@ export async function searchYouTube(query, limit = 10) {
  * Devuelve { stream, kill, onError } — el stream es el stdout de yt-dlp
  * (para audio pasa por ffmpeg y sale en MP3, también en streaming).
  */
-export function openStream(rawUrl, { type = 'video' } = {}) {
+export function openStream(rawUrl, { type = 'video', clients } = {}) {
   const url = assertPublicUrl(rawUrl);
   if (activeStreams >= config.maxConcurrentStreams) {
     const error = new Error('Ya hay descargas en curso, espera a que termine una.');
@@ -176,7 +221,7 @@ export function openStream(rawUrl, { type = 'video' } = {}) {
   const format = type === 'audio' ? AUDIO_FORMAT : VIDEO_FORMAT;
   const ytdlp = spawn(
     config.ytdlpPath,
-    [...baseArgs(), '-f', format, '-o', '-', url],
+    [...baseArgs(clients), '-f', format, '-o', '-', url],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
