@@ -134,7 +134,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       let stderr = '';
       const attempts = type === 'file'
         ? [null]
-        : YOUTUBE_CLIENT_SETS;
+        : YOUTUBE_CLIENT_SETS.slice(0, 3);
       for (const clients of attempts) {
         opened = type === 'file'
           ? await openMediaFireStream(url)

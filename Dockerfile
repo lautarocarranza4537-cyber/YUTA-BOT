@@ -32,4 +32,4 @@ EXPOSE 3000
 
 # El PO Token provider escucha solo en localhost (4416); el bot es el
 # proceso principal y si muere, Render reinicia el contenedor.
-CMD ["sh", "-c", "node /opt/bgutil/server/build/main.js --port 4416 & exec node src/index.js"]
+CMD ["sh", "-c", "node --max-old-space-size=192 /opt/bgutil/server/build/main.js --port 4416 & exec node --max-old-space-size=256 src/index.js"]

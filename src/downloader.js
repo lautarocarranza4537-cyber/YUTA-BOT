@@ -170,7 +170,7 @@ function normalizeInfo(info, fallbackUrl) {
 export async function getInfo(rawUrl) {
   const url = assertPublicUrl(rawUrl);
   let lastError = null;
-  for (const clients of YOUTUBE_CLIENT_SETS) {
+  for (const clients of YOUTUBE_CLIENT_SETS.slice(0, 2)) {
     try {
       const info = await runYtdlpJson([
         ...baseArgs(clients), '--skip-download', '--dump-single-json', url,
