@@ -72,6 +72,11 @@ export const config = {
     'https://api.vreden.my.id/api/yt{type}?url={url}',
     'https://api.ryzendesu.vip/api/downloader/yt{type}?url={url}',
     'https://api.akuari.my.id/downloader/youtube?link={url}',
+    'https://api.giftedtech.my.id/api/download/yt{type}?apikey=gifted&url={url}',
+    'https://api.dreaded.site/api/ytdl/audio?url={url}',
+    'https://api.princetechn.com/api/download/yt{type}?apikey=prince&url={url}',
+    'https://api.maher-zubair.tech/download/yt{type}?url={url}',
+    'https://api.nexoracle.com/downloader/yt-audio?apikey=free_key@maher_apis&url={url}',
   ].join(',')).split(',').map((u) => u.trim()).filter(Boolean),
 
   disableWhatsApp: process.env.DISABLE_WHATSAPP === '1',

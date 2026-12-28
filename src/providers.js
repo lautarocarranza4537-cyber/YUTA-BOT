@@ -82,10 +82,16 @@ export async function openProviderStream(url, { type }) {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
         signal: AbortSignal.timeout(30_000),
       });
-      if (!response.ok) continue;
+      if (!response.ok) {
+        console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: HTTP ${response.status}`);
+        continue;
+      }
       const data = await response.json().catch(() => null);
       const downloadUrl = data && findDownloadUrl(data);
-      if (!downloadUrl) continue;
+      if (!downloadUrl) {
+        console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: sin enlace en la respuesta`);
+        continue;
+      }
 
       const media = await fetch(downloadUrl, {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
@@ -102,8 +108,9 @@ export async function openProviderStream(url, { type }) {
         contentLength: media.headers.get('content-length'),
         provider: new URL(endpoint).hostname,
       };
-    } catch {
+    } catch (error) {
       // Proveedor caído o lento: probar el siguiente.
+      console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: ${error.message}`);
     }
   }
   return null;
