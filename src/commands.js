@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
+import { getBanner, setBanner, clearBanner } from './banner.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -228,9 +229,32 @@ export async function handleCommand(sock, message, getState) {
     switch (command) {
       case 'menu':
       case 'help':
-      case 'comandos':
-        await reply({ text: menuText() });
+      case 'comandos': {
+        const banner = getBanner();
+        if (banner) {
+          await reply({ ...banner, caption: menuText() });
+        } else {
+          await reply({ text: menuText() });
+        }
         break;
+      }
+
+      case 'setbanner': {
+        if (input.toLowerCase() === 'reset') {
+          clearBanner();
+          await reply({ text: '🖼️ Banner restablecido a las fotos originales.' });
+          break;
+        }
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media || !['image', 'video'].includes(media.kind)) {
+          throw new Error(`Cita una imagen o un GIF y escribe *${p}setbanner*.`);
+        }
+        setBanner(media.buffer, media.kind);
+        await reply({
+          text: `✅ Banner actualizado${media.kind === 'video' ? ' (GIF/video)' : ''}. Escribe *${p}menu* para verlo.`,
+        });
+        break;
+      }
 
       case 'ping': {
         const start = Date.now();
@@ -289,10 +313,44 @@ export async function handleCommand(sock, message, getState) {
           '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
                  'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15',
           '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
-          '-loop', '0', '-preset', 'default', '-an', '-vsync', '0',
+          '-loop', '0', '-preset', 'default', '-an',
           '-f', 'webp', 'pipe:1',
         ]);
         await reply({ sticker: webp });
+        break;
+      }
+
+      case 'saud':
+      case 'stickeraudio':
+      case 'sa': {
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media || media.kind !== 'video') {
+          throw new Error(`Cita un video con sonido y escribe *${p}saud*.`);
+        }
+        // Sticker animado de hasta 30 segundos. Si queda muy pesado,
+        // se reintenta con menos fps/calidad para que WhatsApp lo acepte.
+        let webp = null;
+        for (const [fps, quality] of [[12, 55], [10, 40], [8, 28]]) {
+          webp = await ffmpegPipe(media.buffer, [
+            '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+            '-t', '30',
+            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
+                   `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps}`,
+            '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
+            '-loop', '0', '-preset', 'default', '-an',
+            '-f', 'webp', 'pipe:1',
+          ]);
+          if (webp.length <= 1_000_000) break;
+        }
+        // …con su audio en Ogg/Opus (lo que WhatsApp acepta como
+        // sonido de sticker: máximo 30 segundos y 1 MB).
+        const sound = await ffmpegPipe(media.buffer, [
+          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+          '-t', '29.9', '-vn', '-ac', '1', '-ar', '48000',
+          '-codec:a', 'libopus', '-b:a', '48k',
+          '-f', 'ogg', 'pipe:1',
+        ]);
+        await reply({ sticker: webp, sound });
         break;
       }
 

@@ -33,6 +33,10 @@ export const config = {
   // y pon AUTH_DIR=/data/session para no re-vincular en cada reinicio.
   authDir: process.env.AUTH_DIR || './session',
 
+  // Carpeta de datos propios (banner personalizado del menú).
+  // Con disco persistente en Render: DATA_DIR=/data/data
+  dataDir: process.env.DATA_DIR || './data',
+
   // Clave para usar la API de descargas desde fuera (header x-api-key).
   // Si queda vacía, la API queda abierta: en Render conviene poner una.
   apiKey: process.env.API_KEY || '',

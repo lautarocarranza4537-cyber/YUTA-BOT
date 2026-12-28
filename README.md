@@ -67,10 +67,10 @@ Todos con prefijo `¢` y solo desde el número vinculado:
 
 - **Descargas:** `¢play`, `¢mp4`, `¢mp4doc`, `¢ytsearch`, `¢tiktok`,
   `¢instagram`, `¢facebook`, `¢twitter`, `¢pinterest`, `¢mediafire`, `¢dl`
-- **Stickers/media:** `¢sticker`, `¢toaudio`, `¢toimage`
+- **Stickers/media:** `¢sticker`, `¢saud` (sticker con audio de hasta 30s citando un video), `¢toaudio`, `¢toimage`
 - **Grupo:** `¢tagall`, `¢close`, `¢open`, `¢kick`, `¢promote`, `¢demote`
 - **Diversión:** `¢dado`, `¢moneda`, `¢8ball`, `¢ship`
-- **Utilidades:** `¢menu`, `¢ping`, `¢status`, `¢botinfo`, `¢owner`, `¢del`
+- **Utilidades:** `¢menu` (con banner), `¢setbanner` (cita una foto/GIF para cambiar el banner; `¢setbanner reset` lo restablece), `¢ping`, `¢status`, `¢botinfo`, `¢owner`, `¢del`
 
 Ejemplos: `¢play lofi hip hop` · `¢tiktok https://vm.tiktok.com/…`
 
