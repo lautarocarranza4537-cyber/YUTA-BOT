@@ -14,10 +14,12 @@
 
 import express from 'express';
 import { config } from './config.js';
+import { Readable } from 'node:stream';
 import {
   getInfo, searchYouTube, openStream, openMediaFireStream,
   getActiveStreams, safeFilename,
 } from './downloader.js';
+import { openProviderStream } from './providers.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -137,10 +139,32 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       if (!firstChunk) {
         const { stderr } = await opened.done;
         opened.kill();
-        return res.status(502).json({
-          ok: false,
-          error: stderr || 'La plataforma no entregó el archivo. Prueba con otro enlace.',
-        });
+        // Respaldo: proveedores públicos de descarga (YouTube).
+        const fallback = type !== 'file'
+          ? await openProviderStream(url, { type }).catch(() => null)
+          : null;
+        if (!fallback) {
+          return res.status(502).json({
+            ok: false,
+            error: stderr || 'La plataforma no entregó el archivo. Prueba con otro enlace.',
+          });
+        }
+        const fallbackName = safeFilename(
+          fallback.title || info?.title || 'descarga',
+          type === 'audio' ? 'mp3' : 'mp4',
+        );
+        res.setHeader('Content-Type', contentType);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename*=UTF-8''${encodeURIComponent(fallbackName)}`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        if (fallback.title || info?.title) {
+          res.setHeader('X-Title', encodeURIComponent(fallback.title || info.title));
+        }
+        if (fallback.contentLength) res.setHeader('Content-Length', fallback.contentLength);
+        Readable.fromWeb(fallback.stream).pipe(res);
+        return undefined;
       }
 
       res.setHeader('Content-Type', contentType);

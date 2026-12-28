@@ -62,6 +62,18 @@ export const config = {
   // queda en /etc/secrets/cookies.txt. Nunca subirlas al repo.
   ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt',
 
+  // Proveedores públicos de descarga como respaldo para YouTube
+  // cuando yt-dlp cae en el bloqueo anti-bot de la IP de Render.
+  providersEnabled: process.env.PROVIDERS !== '0',
+  providerUrls: (process.env.PROVIDER_URLS || [
+    'https://api.siputzx.my.id/api/d/yt{type}?url={url}',
+    'https://api.davidcyriltech.my.id/download/yt{type}?url={url}',
+    'https://api.agatz.xyz/api/yt{type}?url={url}',
+    'https://api.vreden.my.id/api/yt{type}?url={url}',
+    'https://api.ryzendesu.vip/api/downloader/yt{type}?url={url}',
+    'https://api.akuari.my.id/downloader/youtube?link={url}',
+  ].join(',')).split(',').map((u) => u.trim()).filter(Boolean),
+
   disableWhatsApp: process.env.DISABLE_WHATSAPP === '1',
 };
 

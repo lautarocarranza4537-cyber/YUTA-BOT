@@ -85,6 +85,11 @@ npm start
 
 El código de vinculación sale en la consola igual que en Render.
 
+> ⬇️ **Respaldo de proveedores:** si yt-dlp cae en el bloqueo anti-bot de
+> YouTube desde Render, el bot prueba automáticamente proveedores públicos
+> de descarga (los que usan muchos bots) para entregar el MP3/MP4. Se puede
+> desactivar con `PROVIDERS=0` o cambiar la lista con `PROVIDER_URLS`.
+>
 > 🍪 **Si YouTube/Instagram bloquean con “inicia sesión”:** desde la IP de
 > Render es común. El bot ya prueba clientes alternativos de YouTube
 > (`android_vr,tv`). Si aun así bloquea, exporta las cookies de tu navegador

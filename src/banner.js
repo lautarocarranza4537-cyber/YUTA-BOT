@@ -37,7 +37,9 @@ export function getBanner() {
   // Preferir los .b64 (así viajan en el repo) y no duplicar la misma foto.
   const b64 = files.filter((f) => f.endsWith('.b64'));
   const pool = b64.length ? b64 : files;
-  const file = pool[Math.floor(Math.random() * pool.length)];
+  // La foto de Yuta Okkotsu es el banner principal del menú.
+  const file = pool.find((f) => f.includes('okkotsu'))
+    || pool[Math.floor(Math.random() * pool.length)];
   const raw = readFileSync(join(assetsDir, file));
   return { image: file.endsWith('.b64') ? Buffer.from(raw.toString(), 'base64') : raw };
 }
