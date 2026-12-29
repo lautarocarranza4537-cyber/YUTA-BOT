@@ -764,7 +764,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1702,6 +1702,18 @@ export async function handleCommand(sock, message, getState) {
         config.prefix = config.prefixes[0];
         try { _mk(config.dataDir, { recursive: true }); _wf(`${config.dataDir}/prefix.txt`, config.prefixes.join(',')); } catch {}
         await reply({ text: `✅ Prefijos activos: *${config.prefixes.join(' , ')}*\nFuncionan todos: ${config.prefixes.map((x) => `*${x}menu*`).join(' · ')}. Quedan guardados.` });
+        break;
+      }
+
+      case 'setname': {
+        const nombre = input.trim().slice(0, 40);
+        if (!nombre) {
+          await reply({ text: `🤖 Nombre actual: *${config.botName}*\nCámbialo con *${config.prefix}setname* <nombre>` });
+          break;
+        }
+        config.botName = nombre;
+        try { _mk(config.dataDir, { recursive: true }); _wf(`${config.dataDir}/botname.txt`, nombre); } catch {}
+        await reply({ text: `✅ Listo. 🌸 Hola, soy *${config.botName}*.` });
         break;
       }
 
