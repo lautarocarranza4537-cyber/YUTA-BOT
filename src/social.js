@@ -257,9 +257,12 @@ export async function descargarArchivo(url, maxBytes = 30 * 1024 * 1024) {
     if (total > maxBytes) throw new Error('El archivo es demasiado grande para WhatsApp.');
     chunks.push(Buffer.from(chunk));
   }
+  const disposicion = res.headers.get('content-disposition') || '';
+  const nombre = disposicion.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i)?.[1];
   return {
     buffer: Buffer.concat(chunks),
     contentType: res.headers.get('content-type') || '',
+    nombre: nombre ? decodeURIComponent(nombre) : '',
   };
 }
 

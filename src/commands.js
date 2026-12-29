@@ -910,6 +910,35 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
+    // ¢dl <link>: comando global, detecta el sitio y descarga lo que sea.
+    if (command === 'dl') {
+      const link = input.match(/https?:\/\/\S+/)?.[0] || '';
+      if (!link) throw new Error(`Pega cualquier link: *${p}dl* https://…`);
+      if (/mega\.(nz|co\.nz)/.test(link)) command = 'mega';
+      else if (/drive\.google\.com/.test(link)) command = 'drive';
+      else if (/open\.spotify\.com/.test(link)) command = 'sp';
+      else if (/soundcloud\.com/.test(link)) command = 'sc';
+      else if (/pinterest\.|pin\.it/.test(link)) command = 'pin';
+      else if (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(link)) command = 'imagen';
+      else if (/\.(zip|rar|7z|pdf|apk|mcpack|mcaddon|exe|docx?|xlsx?)(\?|$)/i.test(link)) {
+        await reply({ text: '⬇️ Descargando archivo…' });
+        const archivo = await descargarArchivo(link, 100 * 1024 * 1024);
+        const nombre = archivo.nombre || decodeURIComponent(link.split('/').pop().split('?')[0]) || 'archivo';
+        await sock.sendMessage(jid, {
+          document: archivo.buffer, mimetype: archivo.contentType || 'application/octet-stream',
+          fileName: nombre, caption: `📦 *${nombre}*`,
+        }, { quoted: message });
+        return true;
+      } else {
+        // Cualquier otro sitio: extractor genérico (video/audio).
+        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+          input: link, label: 'dl', type: 'video',
+        }));
+        return true;
+      }
+      // command reasignado: sigue a su manejador específico abajo.
+    }
+
     // ¢ttsearch <nombre>: buscar 10 videos de TikTok, elegir y descargar.
     if (command === 'ttsearch' && input && !isUrl(input)) {
       await reply({ text: `🔎 Buscando en TikTok: *${input}*…` });
@@ -1215,7 +1244,7 @@ export async function handleCommand(sock, message, getState) {
           play: 'Descarga música de YouTube. Ej: *' + p + 'play* lofi hip hop (o di: yuta descarga lofi)',
           mp4: 'Descarga video de YouTube. Ej: *' + p + 'mp4* <link o búsqueda>',
           mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
-          dl: 'Descarga de TikTok/Instagram/Facebook/etc. Ej: *' + p + 'dl* <link>',
+          dl: 'Comando global: descarga de cualquier sitio según el link (video, audio, imagen, archivo, MEGA, Drive, Spotify…). Ej: *' + p + 'dl* <link>',
           tiktok: 'Descarga un TikTok: *' + p + 'tt* <link>. Para buscar por nombre: *' + p + 'ttsearch* goku edit',
           sp: 'Spotify: *' + p + 'sp* <link o nombre> (portada e info de Spotify)',
           sc: 'SoundCloud: *' + p + 'sc* <link o nombre> (más rápido que play)',
