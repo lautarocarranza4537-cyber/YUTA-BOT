@@ -832,11 +832,28 @@ function interpretarYuta(text) {
   return { command: 'ia', input: orden };
 }
 
+const ytPendientes = new Map(); // jid -> { results, vence }
+
 export async function handleCommand(sock, message, getState) {
   // Entradas gigantes se recortan antes de procesar (anti cuelgues).
   const jid = message.key.remoteJid;
   const text = getText(message).slice(0, 4000);
   let interpretado = null;
+  // Elección por número tras ¢ytsearch (sin prefijo).
+  const pendiente = ytPendientes.get(jid);
+  if (pendiente && /^\d{1,2}$/.test(text.trim())) {
+    const n = Number(text.trim());
+    if (Date.now() < pendiente.vence && pendiente.results[n - 1]) {
+      ytPendientes.delete(jid);
+      const elegido = pendiente.results[n - 1];
+      sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
+      await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+        input: elegido.url, label: 'mp4', type: 'video',
+      }));
+      return true;
+    }
+    ytPendientes.delete(jid);
+  }
   if (!text.startsWith(p)) {
     interpretado = interpretarYuta(text);
     if (!interpretado) return false;
@@ -1101,7 +1118,7 @@ export async function handleCommand(sock, message, getState) {
           pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 10 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
           instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
           mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mf* <link> (también *' + p + 'mediafire*)',
-          ytsearch: 'Busca en YouTube sin descargar. Ej: *' + p + 'ytsearch* lofi',
+          ytsearch: 'Busca en YouTube por número y eliges cuál descargar. Ej: *' + p + 'ytsearch* goku edit',
           historial: 'Últimas 15 descargas. Repetir la última: *' + p + 'otravez*',
           otravez: 'Repite la última descarga (de caché si está). También: di *yuta repite*',
           ultimas: 'Últimas canciones que pediste (memoria de la IA).',
@@ -1279,12 +1296,14 @@ export async function handleCommand(sock, message, getState) {
 
       case 'ytsearch':
       case 'search': {
-        if (!input) throw new Error(`Ejemplo: *${p}ytsearch* lofi hip hop`);
-        const results = await searchYouTube(input, 8);
+        if (!input) throw new Error(`Ejemplo: *${p}ytsearch* goku edit`);
+        await reply({ text: `🔎 Buscando en YouTube: *${input}*…` });
+        const results = await searchYouTube(input, 10);
         if (!results.length) throw new Error('Sin resultados.');
+        ytPendientes.set(jid, { results, vence: Date.now() + 5 * 60_000 });
         const lines = results.map((r, i) =>
-          `${i + 1}. *${r.title}*\n   ⏱️ ${formatDuration(r.duration)} · ${r.uploader}\n   ${r.url}`);
-        await reply({ text: `🔎 *Resultados en YouTube*\n\n${lines.join('\n\n')}` });
+          `*${i + 1}.* ${r.title}\n   ⏱️ ${formatDuration(r.duration)} · ${r.uploader}`);
+        await reply({ text: `🎬 *YouTube: ${input}*\n\n${lines.join('\n\n')}\n\n👉 Responde solo el *número* (1-${results.length}) y te descargo ese video.` });
         break;
       }
 
