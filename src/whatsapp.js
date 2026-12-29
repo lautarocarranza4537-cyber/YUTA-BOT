@@ -111,6 +111,21 @@ export async function reiniciarConexion() {
 }
 globalThis.__yutaReload = reiniciarConexion;
 
+// Vigilante: si la conexión muere sin vincular (QR refs ended,
+// rate-overlimit), reinicia el socket solo tras la pausa.
+let ultimoReinicioWatchdog = 0;
+setInterval(() => {
+  const registrado = currentSock?.authState?.creds?.registered;
+  if (registrado || state === 'conectado' || reiniciando) return;
+  if (Date.now() < pairingBackoffUntil) return;
+  if (Date.now() - ultimoReinicioWatchdog < 3 * 60_000) return;
+  if (state === 'desconectado, reintentando' || state === 'esperando vinculación') {
+    ultimoReinicioWatchdog = Date.now();
+    console.log('↻ Vigilante: reiniciando conexión para pedir código…');
+    reiniciarConexion().catch((e) => console.error('[watchdog]', e));
+  }
+}, 60_000).unref?.();
+
 export async function startWhatsApp() {
   const { state: authState, saveCreds } = await useMultiFileAuthState(config.authDir);
   const { version } = await fetchLatestWaWebVersion().catch(() => ({ version: undefined }));
