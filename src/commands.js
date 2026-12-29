@@ -1269,7 +1269,17 @@ export async function handleCommand(sock, message, getState) {
 
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
-      await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }));
+      try {
+        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }));
+      } catch (error) {
+        // Respaldo: si YouTube bloquea, la misma canción desde SoundCloud.
+        const esPlay = ['play', 'playaudio', 'yt', 'ytaudio', 'sp', 'spotify'].includes(command);
+        if (!esPlay || isUrl(input)) throw error;
+        await reply({ text: '⚠️ YouTube no entregó el audio, lo busco en SoundCloud…' });
+        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+          input, label: 'sc', type: 'audio', voz: Boolean(spec.voz),
+        }));
+      }
       return true;
     }
 
