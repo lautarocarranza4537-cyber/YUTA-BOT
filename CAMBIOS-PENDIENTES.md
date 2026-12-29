@@ -404,3 +404,13 @@ incluye un archivo idéntico, no pasa nada.)
   fotos TikTok; fallback envío seguido.
 - saud: reintentos con 3 filtros, errores ffmpeg en logs.
 - hd: solo imagen, sin documento JPG.
+
+## Ronda 2026-12-29 09:45 — sin botones, ttsearch relevante, play, pin video
+- Quitado comando botones y texto "Toca una categoría".
+- Menú: tt solo link; ttsearch nombre.
+- ttsearch: 4 consultas Bing, enriquece 24, puntúa coincidencia
+  con el nombre; "Goku edit" probado: 10 edits de Goku.
+- play "No player URL": quitado player_skip=webpage,configs.
+- pin álbum: videos transcodificados a mp4 h264/aac (WhatsApp
+  rechazaba el formato de Pinterest).
+- saud: log de tamaños para diagnosticar.

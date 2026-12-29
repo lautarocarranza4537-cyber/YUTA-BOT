@@ -106,24 +106,44 @@ export async function tiktokBuscar(query, limite = 10) {
     const html = (await res.text()).replace(/&amp;/g, '&').replace(/%2f/gi, '/').replace(/%3a/gi, ':');
     return html.match(/https:\/\/(?:www\.)?tiktok\.com\/@[\w.\-]+\/video\/\d+/g) || [];
   };
-  // Primero frase exacta (relevante), después amplia hasta completar.
-  const exactos = await buscarBing(`"${query}" tiktok`);
-  const amplios = exactos.length >= limite ? [] : await buscarBing(`tiktok ${query}`);
-  const links = [...new Set([...exactos, ...amplios])].slice(0, limite + 6);
+  // Varias consultas y puntuación por coincidencia con el nombre
+  // buscado, para que "goku edit" dé edits de Goku y no cualquier cosa.
+  const consultas = [
+    `"${query}" tiktok`, `tiktok ${query}`, `${query} tiktok video`,
+    `site:tiktok.com ${query}`,
+  ];
+  const encontrados = [];
+  for (const q of consultas) {
+    encontrados.push(...await buscarBing(q));
+    if (new Set(encontrados).size >= 24) break;
+  }
+  const links = [...new Set(encontrados)].slice(0, 24);
   if (!links.length) throw new Error('TikTok no devolvió videos para esa búsqueda.');
+  const palabras = query.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
   const enriquecidos = await Promise.all(links.map(async (link) => {
     const pub = await tiktokPublicacion(link).catch(() => null);
+    const titulo = pub?.titulo || '';
+    const texto = titulo.toLowerCase();
+    const puntos = palabras.reduce((acc, w) => acc + (texto.includes(w) ? 2 : 0), 0)
+      + (texto.includes(query.toLowerCase()) ? 3 : 0)
+      + (texto.includes('#' + palabras.join('')) ? 3 : 0);
     return {
       id: link.split('/video/')[1] || '',
-      titulo: pub?.titulo || query,
+      titulo: titulo || query,
       autor: pub?.autor || link.match(/@([\w.\-]+)/)?.[1] || '',
       cover: pub?.cover || '',
       duracion: pub?.duracion || 0,
       vistas: pub?.vistas || 0,
       url: link,
+      puntos,
     };
   }));
-  return enriquecidos.filter((v) => v.cover).slice(0, limite);
+  const conPortada = enriquecidos.filter((v) => v.cover);
+  const relevantes = conPortada.filter((v) => v.puntos > 0)
+    .sort((a, b) => b.puntos - a.puntos || b.vistas - a.vistas);
+  const resto = conPortada.filter((v) => v.puntos === 0)
+    .sort((a, b) => b.vistas - a.vistas);
+  return [...relevantes, ...resto].slice(0, limite);
 }
 
 async function pinterestResource(query, scope) {

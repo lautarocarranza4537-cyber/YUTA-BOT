@@ -741,7 +741,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'botones', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -943,7 +943,17 @@ export async function handleCommand(sock, message, getState) {
       for (const r of videosPin) {
         try {
           const archivo = await descargarArchivo(r.mediaUrl);
-          mediasPin.push({ tipo: 'video', buffer: archivo.buffer, caption: `📌 *${r.titulo.slice(0, 80)}*` });
+          // Pinterest entrega videos en formatos que WhatsApp rechaza
+          // ("algo falló con el archivo"): se pasan a mp4 h264/aac.
+          const mp4 = await ffmpegFromBuffer(archivo.buffer, 'mp4', (input) => [
+            '-hide_banner', '-loglevel', 'error', '-i', input,
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
+            '-movflags', '+faststart', '-f', 'mp4', 'pipe:1',
+          ]).catch(() => null);
+          if (mp4?.length) {
+            mediasPin.push({ tipo: 'video', buffer: mp4, caption: `📌 *${r.titulo.slice(0, 80)}*` });
+          }
         } catch {}
       }
       await enviarAlbum(sock, jid, mediasPin, `📌 *${input}* · ${mediasPin.length} archivos`);
@@ -1050,15 +1060,11 @@ export async function handleCommand(sock, message, getState) {
         })),
       }],
     });
-    if (command === 'botones') {
-      await listaCategorias('Toca una categoría para ver sus comandos 👇');
-      return true;
-    }
     if (command === 'cat') {
       const categoria = CATEGORIAS[input.toLowerCase()];
-      if (!categoria) throw new Error(`Categoría no válida. Escribe *${p}botones* para elegir.`);
+      if (!categoria) throw new Error(`Categoría no válida. Escribe *${p}menu* y elige una categoría.`);
       await reply({ text: `「✦」 *${categoria[0]}*\n\n${categoria[1]}` });
-      await listaCategorias('🌸 ¿Otra categoría? Toca para ver sus comandos 👇');
+      await listaCategorias('🌸 Categorías de comandos:');
       return true;
     }
 
@@ -1082,7 +1088,7 @@ export async function handleCommand(sock, message, getState) {
           mp4: 'Descarga video de YouTube. Ej: *' + p + 'mp4* <link o búsqueda>',
           mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
           dl: 'Descarga de TikTok/Instagram/Facebook/etc. Ej: *' + p + 'dl* <link>',
-          tiktok: 'Descarga un TikTok (video o fotos+audio) o busca: *' + p + 'tt* <link> o *' + p + 'tt* yuta edit (10 videos para elegir)',
+          tiktok: 'Descarga un TikTok: *' + p + 'tt* <link>. Para buscar por nombre: *' + p + 'ttsearch* goku edit',
           sp: 'Spotify: *' + p + 'sp* <link o nombre> (portada e info de Spotify)',
           sc: 'SoundCloud: *' + p + 'sc* <link o nombre> (más rápido que play)',
           pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 10 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
@@ -1142,7 +1148,7 @@ export async function handleCommand(sock, message, getState) {
           await reply({ text: menuText(getState()) });
         }
         await enviarLista(sock, jid, {
-          texto: 'Toca una categoría para ver sus comandos 👇',
+          texto: '🌸 Categorías de comandos:',
           titulo: `❄️ Menú de ${config.botName}`,
           boton: '📋 Ver categorías',
           secciones: [{ title: 'Categorías', rows: [
@@ -1424,6 +1430,7 @@ export async function handleCommand(sock, message, getState) {
           ]);
           if (webp.length && webp.length <= 480_000) break;
         }
+        console.log('[saud] sticker', webp?.length || 0, 'bytes, video', media.buffer.length);
         if (!webp?.length) {
           throw new Error('No se pudo crear el sticker de ese video. Prueba con otro.');
         }

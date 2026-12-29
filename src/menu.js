@@ -29,10 +29,10 @@ export function menuText(state = 'conectado') {
 • :･ﾟ⊹˚• \`『 Stickers 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
 ᰔᩚ *${p}ttsticker* <link> > ✦ Stickers de comentarios TikTok
-ᰔᩚ *${p}tt* <nombre> > ✦ Buscar 10 videos TikTok
+ᰔᩚ *${p}tt* <link> > ✦ Descargar TikTok
+ᰔᩚ *${p}ttsearch* <nombre> > ✦ Buscar TikTok y descargar
 ᰔᩚ *${p}pin* <nombre|link> > ✦ Pinterest en álbum
 ᰔᩚ *${p}hd* (cita imagen) > ✦ Mejora la calidad
-ᰔᩚ *${p}botones* > ✦ Categorías con botones
 ᰔᩚ *${p}setbanner* > ✦ Cambia esta foto (cita imagen/GIF)
 • :･ﾟ⊹˚• \`『 Juegos y Colección 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}roll • ${p}claim • ${p}harem* > ✦ Colección de personajes
