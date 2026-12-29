@@ -281,58 +281,9 @@ export function youtubeId(url) {
 
 // URL directa cacheada (las de googlevideo duran ~6 h).
 const directCache = new Map();
-let innertubeJsPromise = null;
-async function youtubeDirectAudioJs(videoId) {
-  // youtubei.js descifra en proceso (sin subprocess Python+Node de
-  // yt-dlp, que en Render free tarda ~30 s). Carga diferida: solo
-  // ocupa RAM cuando se usa play.
-  if (!innertubeJsPromise) {
-    innertubeJsPromise = (async () => {
-      const { Innertube } = await import('youtubei.js');
-      return Innertube.create({
-        cookie: youtubeCookies() || undefined,
-        generate_session_locally: true,
-        lang: 'es', location: 'AR',
-      });
-    })();
-  }
-  const yt = await innertubeJsPromise;
-  let ultimoError = null;
-  for (const client of ['ANDROID_VR', 'MWEB', 'TV', 'WEB']) {
-    try {
-      const info = await yt.getBasicInfo(videoId, { client });
-      const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-      const url = await format.decipher(yt.session.player);
-      if (!url) throw new Error('sin url descifrada');
-      const esM4a = /mp4a|audio\/mp4/.test(format.mime_type || '');
-      console.log(`⚡ youtubei.js ${client}: OK audio directo`);
-      return {
-        at: Date.now(), url,
-        mimeType: (format.mime_type || 'audio/mp4').split(';')[0],
-        ext: esM4a ? 'm4a' : 'webm',
-        size: Number(format.content_length) || 0,
-        title: info.basic_info?.title || '',
-        duration: Number(info.basic_info?.duration) || 0,
-        uploader: info.basic_info?.author || '',
-        views: Number(info.basic_info?.view_count) || 0,
-      };
-    } catch (error) {
-      console.log(`⚡ youtubei.js ${client}: ${error.message?.slice(0, 120)}`);
-      ultimoError = error;
-    }
-  }
-  throw ultimoError || new Error('youtubei.js sin audio');
-}
-
 async function youtubeDirectAudio(videoId) {
   const cached = directCache.get(videoId);
   if (cached && Date.now() - cached.at < 4 * 3600_000) return cached;
-  try {
-    const direct = await youtubeDirectAudioJs(videoId);
-    if (directCache.size > 100) directCache.clear();
-    directCache.set(videoId, direct);
-    return direct;
-  } catch {}
   let ultimoError = null;
   for (const client of INNERTUBE_CLIENTS) {
     try {

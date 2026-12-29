@@ -174,67 +174,11 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       let opened = null;
       let firstChunk = null;
       let stderr = '';
-      // Carrera: proveedores de respaldo en paralelo desde el arranque;
-      // si entregan antes que la extracción de yt-dlp (~30 s), ganan.
-      const providerPromise = type === 'audio'
-        ? openProviderStream(url, { type }).catch(() => null)
-        : Promise.resolve(null);
       const attempts = type === 'file'
         ? [null]
         : YOUTUBE_CLIENT_SETS.slice(0, 3);
       for (const clients of attempts) {
-        if (type === 'audio' && clients === attempts[0]) {
-          // Ruta rápida Innertube (sin extracción yt-dlp de ~30 s).
-          try {
-            opened = await openYouTubeAudioFast(url);
-          } catch (error) {
-            if (error.definitivo || error.status === 413) {
-              return res.status(413).json({ ok: false, error: error.message });
-            }
-            opened = null;
-          }
-          if (opened) {
-            firstChunk = await waitFirstChunk(opened);
-            if (firstChunk) break;
-            opened.kill();
-            opened = null;
-          }
-        }
-        opened = type === 'file'
-          ? await openMediaFireStream(url)
-          : openStream(url, { type, clients });
-        if (type === 'audio' && clients === attempts[0]) {
-          const ganador = await Promise.race([
-            waitFirstChunk(opened).then((c) => ({ chunk: c })),
-            providerPromise.then((f) => (f ? { fallback: f } : new Promise(() => {}))),
-          ]);
-          if (ganador.fallback) {
-            opened.kill();
-            const fallback = ganador.fallback;
-            const fallbackName = safeFilename(fallback.title || info?.title || 'descarga', 'mp3');
-            res.setHeader('Content-Type', 'audio/mpeg');
-            res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fallbackName)}`);
-            res.setHeader('Cache-Control', 'no-store');
-            if (fallback.title) res.setHeader('X-Title', encodeURIComponent(fallback.title));
-            let enviados = 0;
-            const limite = new Transform({
-              transform(chunk, _enc, cb) {
-                enviados += chunk.length;
-                if (enviados > MAX_AUDIO_BYTES) { cb(new Error('Supera los 20 MB de límite de play.')); return; }
-                cb(null, chunk);
-              },
-            });
-            limite.on('error', () => res.destroy());
-            const fallbackStream = Readable.fromWeb(fallback.stream);
-            req.on('close', () => fallbackStream.destroy());
-            fallbackStream.on('error', () => res.destroy());
-            fallbackStream.pipe(limite).pipe(res);
-            return undefined;
-          }
-          firstChunk = ganador.chunk;
-        } else {
-          firstChunk = await waitFirstChunk(opened);
-        }
+        firstChunk = await waitFirstChunk(opened);
         if (firstChunk) break;
         // Matar ANTES de esperar done: si el intento se colgó sin dar
         // ni un byte, done no resuelve hasta el timeout de 10 min.
@@ -252,7 +196,9 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       const finalContentType = opened.contentType || contentType;
 
       if (!firstChunk) {
-        const fallback = type !== 'file' ? await providerPromise : null;
+        const fallback = type !== 'file'
+          ? await openProviderStream(url, { type }).catch(() => null)
+          : null;
         if (!fallback) {
           return res.status(502).json({
             ok: false,

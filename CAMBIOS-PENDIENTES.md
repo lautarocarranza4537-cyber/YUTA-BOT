@@ -270,3 +270,11 @@ incluye un archivo idéntico, no pasa nada.)
   heap cap 256 MB + semi-space 4 MB, 1 stream concurrente por defecto.
 - Harness: 264 comandos ×2 = 525/528 OK (3 con undefined solo por el
   fetch simulado: wiki/githubsearch/npmjs). npm run check OK.
+- Medición tras deploy: búsqueda 7,2 s → 1,7 s (Innertube). El player
+  Innertube no entrega URL directa desde la IP de Render (nativos:
+  LOGIN_REQUIRED aun con cookies; MWEB: formatos cifrados; WEB/TV:
+  UNPLAYABLE) y youtubei.js tampoco (probado y retirado: +RAM y delay).
+  Proveedores en carrera tampoco ganaron nunca (retirada la carrera).
+  Queda: extracción yt-dlp ~31 s TTFB en la primera vez, tarjeta al
+  instante, envío en streaming solapado y repeticiones desde caché
+  instantáneas. Límite 20 MB activo en play.
