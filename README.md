@@ -14,7 +14,13 @@ Neko's Club), pensado para correr en **Render**:
 - 📥 **Descargas en stream directo** con una API propia, caché de
   descargas (repetir una canción sale al instante) y cola con aviso.
 - 🤖 IA con memoria larga (recuerda gustos y canciones pedidas),
-  economía/gacha, juegos, stickers y +440 comandos en total.
+  colección de personajes, juegos, stickers y +230 comandos en total.
+- 🎵 **Audio con portada y metadatos:** `¢play` manda la carátula
+  (jpegThumbnail) y título/artista en el archivo, sin recodificar.
+- 💾 **Respaldo del estado:** automático diario en `DATA_DIR/backups`
+  (rotación de 7), `¢backup` te lo manda como documento y
+  `¢restaurar` citándolo recupera historial, notas, recordatorios,
+  memoria de la IA y banner.
 
 ## 🚀 Desplegar en Render
 
@@ -39,7 +45,7 @@ Neko's Club), pensado para correr en **Render**:
 
 > ⚠️ **Sesión en Render:** el plan gratuito duerme el servicio y el disco
 > es efímero, así que al reiniciar/redeployar se pierde la sesión (y los
-> datos de `DATA_DIR`: economía, recordatorios, caché, banner) y hay que
+> datos de `DATA_DIR`: recordatorios, caché, banner, respaldo) y hay que
 > vincular de nuevo con un código nuevo (sale solo en los logs).
 > Para evitarlo: disco persistente montado en `/data` y variables
 > `AUTH_DIR=/data/session` y `DATA_DIR=/data/data`.
@@ -64,14 +70,15 @@ completa está en el bot: `¢menu` (principal, con foto y lista tocable),
 - **Personal:** `¢recordar 5m texto` (s/m/h/d, máx 7 días, sobrevive
   reinicios), `¢recordatorios`, `¢borrarrecordatorio <n>`, `¢nota`,
   `¢notas`, `¢afk`
-- **Economía y juegos:** `¢perfil`, `¢diario`, `¢trabajar`, `¢tienda`,
-  `¢comprar`, `¢apostar`, `¢ranking`, `¢roll`/`¢claim` (gacha),
-  `¢tateti nuevo` (juega con `¢tateti <1-9>`), `¢ahorcado`, `¢ppt`, `¢slot`
+- **Juegos y colección:** `¢perfil`, `¢roll`/`¢claim`/`¢harem`
+  (colección de personajes, sin monedas), `¢tateti nuevo` (juega con
+  `¢tateti <1-9>`), `¢ahorcado`, `¢ppt`, `¢slot`
 - **Grupo:** `¢tagall`, `¢admins`, `¢close`, `¢open`, `¢kick`,
   `¢promote`, `¢demote`, `¢encuesta ¿Pregunta? | Opción 1 | Opción 2`,
   `¢advertir`, `¢mute`
 - **Bot:** `¢menu`, `¢menu2`, `¢ayuda`, `¢ping`, `¢botinfo` (servidor en
-  vivo: RAM/CPU), `¢owner`, `¢del` (cita un mensaje del bot)
+  vivo: RAM/CPU), `¢owner`, `¢del` (cita un mensaje del bot),
+  `¢backup` / `¢restaurar` (respaldo del estado)
 
 Ejemplos: `¢play lofi hip hop` · `yuta descarga montagem` ·
 `¢tiktok https://vm.tiktok.com/…` · `¢recordar 1h tomar agua`
@@ -149,7 +156,7 @@ en Render → Environment / Secret Files, **nunca en el repo**.
 | `BOT_NAME` / `OWNER_NAME` | Nombres que muestra el bot | `YUTA BOT` / `Jonathan\|Owner` |
 | `PORT` | Puerto HTTP de la API | `3000` |
 | `AUTH_DIR` | Carpeta de sesión de WhatsApp | `./session` |
-| `DATA_DIR` | Datos: economía, recordatorios, caché, banner, IA | `./data` |
+| `DATA_DIR` | Datos: recordatorios, notas, caché, banner, IA, backups | `./data` |
 | `API_KEY` | Clave para usar `/api/*` desde fuera | (sin clave = API abierta) |
 | `PAIRING_CODE` | Código de vinculación fijo de 8 caracteres | (aleatorio) |
 | `MAX_DOWNLOAD_MB` / `MAX_DOCUMENT_MB` | Tope de tamaño de descarga | `50` / `100` |

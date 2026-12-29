@@ -12,8 +12,9 @@ import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
-import { V3_COMMANDS, addXp } from './commands-v3.js';
-import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones } from './commands-v4.js';
+import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
+import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
+import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -218,10 +219,44 @@ function leerCache(url, type) {
   } catch {}
   return null;
 }
+// Portada del audio: jpegThumbnail chico para WhatsApp, preparado en
+// paralelo a la descarga (no frena el play). Caché por URL de miniatura.
+const portadaCache = new Map();
+function prepararPortada(thumbUrl) {
+  if (!thumbUrl) return Promise.resolve(null);
+  if (portadaCache.has(thumbUrl)) return portadaCache.get(thumbUrl);
+  const promesa = (async () => {
+    try {
+      const res = await fetch(thumbUrl, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return null;
+      const raw = Buffer.from(await res.arrayBuffer());
+      if (!raw.length || raw.length > 5 * 1024 * 1024) return null;
+      const jpg = await ffmpegPipe(raw, [
+        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '6',
+        '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
+      ], 20_000).catch(() => null);
+      return jpg?.length && jpg.length < 200_000 ? jpg : null;
+    } catch { return null; }
+  })();
+  if (portadaCache.size > 20) portadaCache.clear();
+  portadaCache.set(thumbUrl, promesa);
+  return promesa;
+}
+// Metadatos de la descarga cacheada (título/artista/miniatura) para
+// que la repetición desde caché también lleve portada.
+function leerMetaCache(url, type) {
+  try { return JSON.parse(readFileSync(`${cachePath(url, type)}.json`, 'utf8')); }
+  catch { return null; }
+}
+function guardarMetaCache(url, type, meta) {
+  try { mkdirSync(cacheDir, { recursive: true }); writeFileSync(`${cachePath(url, type)}.json`, JSON.stringify(meta)); } catch {}
+}
 function podarCache() {
   try {
     // Limpieza: máximo 30 archivos y ~200 MB en total (disco de Render).
     const files = readdirSync(cacheDir)
+      .filter((f) => /\.(ogg|mp4)$/.test(f))
       .map((f) => {
         const st = statSync(join(cacheDir, f));
         return { f, t: st.mtimeMs, size: st.size };
@@ -232,6 +267,7 @@ function podarCache() {
       const viejo = files.shift();
       total -= viejo.size;
       unlinkSync(join(cacheDir, viejo.f));
+      try { unlinkSync(join(cacheDir, `${viejo.f}.json`)); } catch {}
     }
   } catch {}
 }
@@ -245,7 +281,7 @@ function guardarCache(url, type, buffer) {
 }
 function estadoCache() {
   try {
-    const files = readdirSync(cacheDir);
+    const files = readdirSync(cacheDir).filter((f) => /\.(ogg|mp4)$/.test(f));
     const total = files.reduce((acc, f) => acc + statSync(join(cacheDir, f)).size, 0);
     return { archivos: files.length, mb: (total / 1024 / 1024).toFixed(1) };
   } catch {
@@ -268,6 +304,13 @@ try {
   if (!Array.isArray(historial)) historial = [];
   historial = historial.filter((h) => h && typeof h.url === 'string' && h.url).slice(0, 50);
 } catch { historial = []; }
+function recargarHistorial() {
+  try {
+    const leido = JSON.parse(readFileSync(historialFile, 'utf8'));
+    historial = Array.isArray(leido)
+      ? leido.filter((h) => h && typeof h.url === 'string' && h.url).slice(0, 50) : [];
+  } catch {}
+}
 function registrarDescarga(titulo, url, type) {
   historial = [{ titulo: titulo || url, url, type, cuando: Date.now() },
     ...historial.filter((h) => h.url !== url || h.type !== type)].slice(0, 50);
@@ -317,15 +360,30 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     throw new Error('Esa canción es demasiado larga: supera los 20 MB de límite de play. Prueba con una más corta.');
   }
 
+  // Portada en paralelo: arranca ya si la búsqueda trajo miniatura.
+  let tituloAudio = knownTitle;
+  let artistaAudio = found?.uploader || '';
+  let thumbUrl = found?.thumbnail || '';
+  let portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
+
   const cacheado = (type === 'audio' || type === 'video') && !asDocument
     ? leerCache(target, type) : null;
   if (cacheado) {
-    registrarDescarga(knownTitle || target, target, type);
-    const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${knownTitle || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
+    const meta = leerMetaCache(target, type);
+    tituloAudio = tituloAudio || meta?.titulo || '';
+    artistaAudio = artistaAudio || meta?.artista || '';
+    if (!thumbUrl && meta?.thumbUrl) {
+      thumbUrl = meta.thumbUrl;
+      portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
+    }
+    registrarDescarga(tituloAudio || target, target, type);
+    const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${tituloAudio || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
     if (type === 'audio') {
+      const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
         audio: cacheado, mimetype: mimetypeAudio(cacheado),
-        fileName: safeFilename(knownTitle || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : mimetypeAudio(cacheado) === 'audio/mp4' ? 'm4a' : 'ogg'),
+        fileName: safeFilename(tituloAudio || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : mimetypeAudio(cacheado) === 'audio/mp4' ? 'm4a' : 'ogg'),
+        ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
     }
     return sock.sendMessage(jid, {
@@ -358,6 +416,12 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       if (info && !info.ok) info = null;
     }
     const titulo = info?.title || knownTitle || 'Descargando';
+    tituloAudio = tituloAudio || info?.title || '';
+    artistaAudio = artistaAudio || info?.uploader || '';
+    if (type === 'audio' && !thumbUrl && info?.thumbnail) {
+      thumbUrl = info.thumbnail;
+      portadaPromise = prepararPortada(thumbUrl);
+    }
     const vistas = info?.views
       ? info.views >= 1e6 ? `${(info.views / 1e6).toFixed(1)}M views`
         : info.views >= 1e3 ? `${(info.views / 1e3).toFixed(1)}K views`
@@ -454,15 +518,41 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       },
     });
     const salida = new PassThrough({ highWaterMark: 1024 * 1024 });
-    Readable.from((async function* () {
+    const fuente = Readable.from((async function* () {
       yield primerChunk;
       let paso;
       while (!(paso = await iterador.next()).done) yield paso.value;
-    })()).pipe(tee).pipe(salida);
+    })());
+    // Metadatos título/artista sin recodificar (ffmpeg -c copy en
+    // streaming) para Ogg/Opus y MP3. En m4a se omite: el muxer MP4
+    // por pipe exige fragmentar y WhatsApp a veces lo rechaza; ahí
+    // van portada + nombre de archivo con el título.
+    const mimeAudio = type === 'audio' ? mimetypeAudio(primerChunk) : '';
+    const tituloFinal = tituloAudio || title || '';
+    let origen = fuente;
+    if (type === 'audio' && tituloFinal && (mimeAudio.startsWith('audio/ogg') || mimeAudio === 'audio/mpeg')) {
+      const ff = spawn(config.ffmpegPath, [
+        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
+        '-codec:a', 'copy',
+        '-metadata', `title=${tituloFinal.slice(0, 200)}`,
+        ...(artistaAudio ? ['-metadata', `artist=${artistaAudio.slice(0, 200)}`] : []),
+        '-f', mimeAudio === 'audio/mpeg' ? 'mp3' : 'ogg', 'pipe:1',
+      ], { stdio: ['pipe', 'pipe', 'pipe'] });
+      ff.stderr.on('data', () => {});
+      ff.stdin.on('error', () => {});
+      ff.on('error', (e) => salida.destroy(e));
+      fuente.pipe(ff.stdin);
+      origen = ff.stdout;
+    }
+    origen.pipe(tee).pipe(salida);
     tee.on('error', (e) => salida.destroy(e));
     if (type === 'audio') {
+      guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
+      const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
-        audio: { stream: salida }, mimetype: mimetypeAudio(primerChunk), fileName: filename,
+        audio: { stream: salida }, mimetype: mimeAudio,
+        fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), mimeAudio === 'audio/mpeg' ? 'mp3' : mimeAudio === 'audio/mp4' ? 'm4a' : 'ogg'),
+        ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
     }
     return sock.sendMessage(jid, {
@@ -539,7 +629,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
-  'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez',
+  'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
 ];
 function distancia(a, b) {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -656,7 +746,6 @@ export async function handleCommand(sock, message, getState) {
       await reply({ text: `🌸 Soy *${config.botName}*. Escribe *${p}menu* para ver los comandos o dime: *yuta descarga* <canción>` });
       return true;
     }
-    addXp(5);
     // Reacción ⚔️ al mensaje que invocó al bot.
     sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
     if (V4_COMMANDS[command]) {
@@ -732,12 +821,11 @@ export async function handleCommand(sock, message, getState) {
           recordatorios: 'Lista tus recordatorios pendientes.',
           borrarrecordatorio: 'Borra uno por número. Ej: *' + p + 'borrarrecordatorio* 1',
           nota: 'Guarda una nota. Ej: *' + p + 'nota* comprar katana · Verlas: *' + p + 'notas*',
-          tateti: 'Ta-te-ti contra YUTA. *' + p + 'tateti* nuevo y juega con *' + p + 'tateti* <1-9>. Ganar da +30 monedas.',
-          perfil: 'Tu grado, XP, monedas e inventario.',
-          diario: 'Recompensa diaria de monedas.',
-          tienda: 'Tienda de la economía. Comprar: *' + p + 'comprar* <objeto>',
-          apostar: 'Apuesta monedas. Ej: *' + p + 'apostar* 50',
-          roll: 'Gacha de personajes anime. Guardar: *' + p + 'claim*',
+          tateti: 'Ta-te-ti contra YUTA. *' + p + 'tateti* nuevo y juega con *' + p + 'tateti* <1-9>.',
+          perfil: 'Tu perfil: notas, recordatorios y estado AFK.',
+          roll: 'Colección de personajes anime (sin monedas). Guardar: *' + p + 'claim* · Ver: *' + p + 'harem*',
+          backup: 'Te manda un documento con el respaldo del estado (historial, notas, recordatorios, IA, banner). Guárdalo en el chat.',
+          restaurar: 'Cita el documento de *' + p + 'backup* y escribe *' + p + 'restaurar* para recuperar el estado.',
           ping: 'Velocidad de respuesta del bot.',
           botinfo: 'RAM y CPU del servidor en vivo.',
           owner: 'Tarjeta de contacto del owner.',
@@ -837,6 +925,31 @@ export async function handleCommand(sock, message, getState) {
           input: ultima.url, label: ultima.type === 'audio' ? 'play' : 'dl',
           type: ultima.type === 'audio' ? 'audio' : 'video', sinTarjeta: true,
         }));
+        break;
+      }
+
+      case 'backup': {
+        const { nombre, buffer, incluidos } = crearBackup();
+        await reply({
+          document: buffer,
+          mimetype: 'application/gzip',
+          fileName: nombre,
+          caption: `💾 *Respaldo de ${config.botName}*\nIncluye: ${incluidos.join(', ') || 'sin datos todavía'}\nGuarda este documento: para recuperar todo, cítalo y escribe *${p}restaurar*.`,
+        });
+        break;
+      }
+
+      case 'restaurar': {
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media || media.kind !== 'document') {
+          throw new Error(`Cita el documento que te mandó *${p}backup* y escribe *${p}restaurar*.`);
+        }
+        const { restaurados, creado } = restaurarBackup(media.buffer);
+        recargarEstadoV3();
+        recargarEstadoV4();
+        recargarHistorial();
+        iniciarRecordatorios(sock);
+        await reply({ text: `✅ Estado restaurado${creado ? ` (backup del ${creado.slice(0, 10)})` : ''}: ${restaurados.join(', ')}` });
         break;
       }
 

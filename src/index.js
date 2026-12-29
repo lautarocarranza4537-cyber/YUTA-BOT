@@ -8,11 +8,13 @@ process.on('unhandledRejection', (e) => console.error('⚠️ Promesa rechazada:
 import { config } from './config.js';
 import { startApi } from './api.js';
 import { startWhatsApp, getWhatsAppState } from './whatsapp.js';
+import { iniciarBackupAutomatico } from './backup.js';
 
 console.log(`🤖 ${config.botName} iniciando…`);
 console.log(`📱 Número predeterminado: +${config.phoneNumber}`);
 console.log(`⌨️  Prefijo de comandos: ${config.prefix}`);
 
+iniciarBackupAutomatico();
 await startApi({ getWhatsAppState });
 
 if (config.disableWhatsApp) {

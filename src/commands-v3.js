@@ -1,5 +1,5 @@
-// YUTA BOT v3: economía, niveles, recordatorios, notas, juegos con
-// estado y utilidades en vivo (dólar, cripto, noticias).
+// YUTA BOT v3: recordatorios, notas, juegos con estado y
+// utilidades en vivo (dólar, cripto, noticias). Sin economía.
 // El estado se guarda en DATA_DIR (en Render free se reinicia al
 // redeployar; con disco persistente queda fijo).
 
@@ -20,13 +20,14 @@ async function conCache(clave, ms, fn) {
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 const stateFile = join(config.dataDir, 'v3-state.json');
-let state = { xp: 0, monedas: 100, ultimoDiario: 0, notas: [], inventario: [], afk: '', recordatorios: [] };
+let state = { notas: [], afk: '', recordatorios: [] };
 try {
   if (existsSync(stateFile)) state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) };
 } catch {}
 // Estado corrupto o de una versión vieja no debe romper comandos.
-for (const k of ['xp', 'monedas', 'ultimoDiario']) if (!Number.isFinite(state[k])) state[k] = k === 'monedas' ? 100 : 0;
-for (const k of ['notas', 'inventario', 'recordatorios']) if (!Array.isArray(state[k])) state[k] = [];
+for (const k of ['notas', 'recordatorios']) if (!Array.isArray(state[k])) state[k] = [];
+// Campos de la economía eliminada: se descartan del estado guardado.
+delete state.xp; delete state.monedas; delete state.ultimoDiario; delete state.inventario;
 state.recordatorios = state.recordatorios.filter((r) => r && Number.isFinite(r.cuando) && typeof r.texto === 'string' && typeof r.jid === 'string');
 if (typeof state.afk !== 'string') state.afk = '';
 let saveTimer = null;
@@ -41,84 +42,32 @@ function save() {
   }, 1500);
   saveTimer.unref?.();
 }
-export function addXp(amount = 5) {
-  state.xp += amount;
-  save();
+// Para ¢restaurar: relee el estado desde disco sin reiniciar el bot.
+export function recargarEstadoV3() {
+  try {
+    const leido = JSON.parse(readFileSync(stateFile, 'utf8'));
+    state = {
+      notas: Array.isArray(leido.notas) ? leido.notas.filter((n) => typeof n === 'string') : [],
+      afk: typeof leido.afk === 'string' ? leido.afk : '',
+      recordatorios: Array.isArray(leido.recordatorios)
+        ? leido.recordatorios.filter((r) => r && Number.isFinite(r.cuando) && typeof r.texto === 'string' && typeof r.jid === 'string')
+        : [],
+    };
+  } catch {}
+  return state;
 }
-const nivel = () => Math.floor(Math.sqrt(state.xp / 50)) + 1;
 
 export const V3_COMMANDS = {};
 const cmd = (names, fn) => { for (const n of [].concat(names)) V3_COMMANDS[n] = fn; };
 
-// ------------------------------------------------------------ economía
-cmd(['perfil', 'nivel', 'xp'], async ({ reply }) => {
-  const n = nivel();
-  const falta = 50 * n * n - state.xp;
+// -------------------------------------------------------------- perfil
+cmd('perfil', async ({ reply }) => {
   await reply({ text:
 `🌸⚔️ *Perfil de ${config.ownerName}*
-🧙 Grado hechicero: *${n}*
-✨ XP: *${state.xp}* (faltan ${falta} para el siguiente grado)
-🪙 Monedas: *${state.monedas}*
-🎒 Inventario: ${state.inventario.length ? state.inventario.join(', ') : 'vacío'}
-${state.afk ? `💤 AFK: ${state.afk}` : ''}` });
+📝 Notas: *${state.notas.length}*
+⏰ Recordatorios pendientes: *${state.recordatorios.length}*
+${state.afk ? `💤 AFK: ${state.afk}` : '🟢 Activo'}` });
 });
-cmd('monedas', async ({ reply }) => reply({ text: `🪙 Tienes *${state.monedas}* monedas.` }));
-cmd('diario', async ({ reply }) => {
-  const ahora = Date.now();
-  const espera = 20 * 3600 * 1000 - (ahora - state.ultimoDiario);
-  if (espera > 0) {
-    throw new Error(`Ya reclamaste el diario. Vuelve en ${Math.ceil(espera / 3600000)} h.`);
-  }
-  const premio = 100 + Math.floor(Math.random() * 101);
-  state.monedas += premio;
-  state.ultimoDiario = ahora;
-  save();
-  await reply({ text: `🎁 Recompensa diaria: *+${premio} monedas* 🪙\nSaldo: *${state.monedas}*` });
-});
-cmd('trabajar', async ({ reply }) => {
-  const ganancia = 20 + Math.floor(Math.random() * 61);
-  state.monedas += ganancia;
-  save();
-  await reply({ text: `${pick(['⚔️ Exorcizaste una maldición', '🌸 Ayudaste en la escuela de hechicería', '🗡️ Afilaste katanas todo el día'])}: *+${ganancia} monedas* 🪙\nSaldo: *${state.monedas}*` });
-});
-const TIENDA = {
-  katana: { precio: 500, emoji: '⚔️' },
-  rika: { precio: 2000, emoji: '👻' },
-  dominio: { precio: 1500, emoji: '🌸' },
-  pocion: { precio: 100, emoji: '🧪' },
-  escudo: { precio: 300, emoji: '🛡️' },
-  anillo: { precio: 800, emoji: '💍' },
-};
-cmd('tienda', async ({ reply }) => reply({ text:
-  `🏪 *Tienda de energía maldita*\n${Object.entries(TIENDA).map(([n, i]) => `${i.emoji} ${n} — ${i.precio} 🪙`).join('\n')}\n\nCompra con *${p}comprar* <objeto>` }));
-cmd('comprar', async ({ input, reply }) => {
-  const item = input.toLowerCase().trim();
-  const data = TIENDA[item];
-  if (!data) throw new Error(`Ejemplo: *${p}comprar* katana (mira *${p}tienda*)`);
-  if (state.inventario.includes(item)) throw new Error(`Ya tienes ${data.emoji} ${item}.`);
-  if (state.monedas < data.precio) throw new Error(`Te faltan ${data.precio - state.monedas} monedas. Gana con *${p}trabajar* y *${p}diario*.`);
-  state.monedas -= data.precio;
-  state.inventario.push(item);
-  save();
-  await reply({ text: `✅ Compraste ${data.emoji} *${item}* por ${data.precio} 🪙\nSaldo: *${state.monedas}*` });
-});
-cmd('inventario', async ({ reply }) => reply({ text: `🎒 Inventario: ${state.inventario.length ? state.inventario.map((i) => `${TIENDA[i]?.emoji || '📦'} ${i}`).join(', ') : 'vacío. Mira *' + p + 'tienda*'}` }));
-cmd('apostar', async ({ input, reply }) => {
-  const apuesta = Math.floor(Number(input));
-  if (!apuesta || apuesta <= 0) throw new Error(`Ejemplo: *${p}apostar* 50`);
-  if (apuesta > state.monedas) throw new Error(`Solo tienes ${state.monedas} monedas.`);
-  const gana = Math.random() < 0.45;
-  state.monedas += gana ? apuesta : -apuesta;
-  save();
-  await reply({ text: gana
-    ? `🎰 ¡Ganaste *${apuesta} monedas*! 🪙 Saldo: *${state.monedas}*`
-    : `💀 Perdiste *${apuesta} monedas*. Saldo: *${state.monedas}*` });
-});
-cmd('ranking', async ({ reply }) => reply({ text:
-`🏆 *Ranking de hechiceros*
-🥇 ${config.ownerName} — grado ${nivel()} · ${state.xp} XP
-🥈 Yuta Okkotsu — grado especial
-🥉 Satoru Gojo — grado especial` }));
 
 // ------------------------------------------------- recordatorios/notas
 // Recordatorios persistentes: se guardan en DATA_DIR y se rearman
@@ -280,8 +229,7 @@ cmd('ahorcado', async ({ input, reply }) => {
   if (!vista.includes('_')) {
     const palabra = ahorcado.palabra;
     ahorcado = null;
-    state.monedas += 50; save();
-    await reply({ text: `🏆 ¡Ganaste! La palabra era *${palabra}*. +50 monedas 🪙` });
+    await reply({ text: `🏆 ¡Ganaste! La palabra era *${palabra}*.` });
   } else if (ahorcado.fallos >= 6) {
     const palabra = ahorcado.palabra;
     ahorcado = null;
@@ -334,8 +282,8 @@ cmd('tateti', async ({ input, reply }) => {
   }
   const vista = vistaTateti(tateti.tablero);
   if (fin === 'X') {
-    tateti = null; state.monedas += 30; save();
-    await reply({ text: `🎮 ${vista}\n🏆 ¡Ganaste! +30 monedas 🪙 Nuevo: *${p}tateti* nuevo` });
+    tateti = null;
+    await reply({ text: `🎮 ${vista}\n🏆 ¡Ganaste! Nuevo: *${p}tateti* nuevo` });
   } else if (fin === 'O') {
     tateti = null;
     await reply({ text: `🎮 ${vista}\n💀 Ganó YUTA. Revancha: *${p}tateti* nuevo` });
@@ -370,7 +318,8 @@ cmd(['menu2', 'extras', 'comandos2'], async ({ reply }) => reply({ text:
 🌸 *Anime:* ${p}yuta ${p}gojo ${p}sukuna ${p}rika ${p}dominio ${p}energia ${p}personaje
 🛠️ *Utilidades:* ${p}clima ${p}wiki ${p}qr ${p}acortar ${p}traducir ${p}dolar ${p}cripto ${p}noticias ${p}definicion
 🎨 *Efectos:* ${p}gris ${p}sepia ${p}invertir ${p}espejo ${p}bass ${p}lento ${p}rapido ${p}reversa
-🪙 *Economía:* ${p}perfil ${p}diario ${p}trabajar ${p}tienda ${p}comprar ${p}apostar ${p}ranking
+👤 *Perfil:* ${p}perfil ${p}profile ${p}marry ${p}setdesc
+💾 *Respaldo:* ${p}backup (te manda el archivo) · ${p}restaurar (citando el backup)
 📝 *Personal:* ${p}recordar 5m texto · ${p}recordatorios · ${p}borrarrecordatorio <n> · ${p}nota · ${p}notas · ${p}afk · ${p}volver
 👥 *Grupo:* ${p}admins ${p}infogrupo ${p}linkgrupo ${p}miembros
 

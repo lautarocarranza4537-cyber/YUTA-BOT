@@ -278,3 +278,33 @@ incluye un archivo idéntico, no pasa nada.)
   Queda: extracción yt-dlp ~31 s TTFB en la primera vez, tarjeta al
   instante, envío en streaming solapado y repeticiones desde caché
   instantáneas. Límite 20 MB activo en play.
+
+## Ronda 6 (2026-12-29) — sin economía, portada en audio, backup
+- Economía eliminada por pedido de Lautaro: fuera diario/trabajar/
+  tienda/comprar/apostar/ranking/monedas/nivel/xp/inventario (v3) y
+  work/crimen/cofre/semanal/mensual/cartera/banco/depositar/retirar/
+  minar/aventura/cazar/curar/mazmorra/explorar/gremio/mision (v4),
+  XP por comando y premios en monedas de ahorcado/tateti. Estado sin
+  esos campos (se descartan al cargar). ¢perfil queda simple (notas,
+  recordatorios, AFK). Gacha queda como colección sin monedas
+  (roll/claim/harem/charinfo/gachainfo). Comandos: 264 -> 239
+  (-27 economía, +2 backup/restaurar). Menú dice +230, sin fantasmas.
+- Portada + metadatos en play: jpegThumbnail (miniatura 320px
+  preparada en paralelo a la descarga), fileName con el título y
+  metadatos título/artista con ffmpeg -c copy en streaming para
+  Ogg/Opus y MP3 (verificado con ffprobe). En m4a se omite el
+  remux (muxer MP4 por pipe) y van portada + nombre. La caché guarda
+  sidecar .json (título/artista/miniatura) para que la repetición
+  también lleve portada; el audio cacheado ya va con metadatos.
+- Backup automático del estado (src/backup.js): al arrancar, diario
+  y al apagar (SIGTERM/SIGINT), JSON gzip en DATA_DIR/backups con
+  rotación de 7. Incluye v3/v4-state, ia-memoria, historial y banner
+  personalizado (nunca sesión ni caché). ¢backup lo manda como
+  documento (copia fuera del servidor); ¢restaurar citando el
+  documento valida (app, lista blanca, JSON, tamaño), escribe
+  atómico y recarga estado/recordatorios/historial sin reiniciar.
+  Sin subir datos a servicios externos ni al repo público.
+- Bonus: wiki/githubsearch/npmjs ya no muestran undefined si la API
+  cambia de forma. Harness: 428/428 comandos responden, play con
+  portada+metadatos OK, backup/restaurar OK, rotación OK.
+  npm run check OK (incluye src/backup.js).

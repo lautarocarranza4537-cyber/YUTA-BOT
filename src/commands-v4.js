@@ -1,5 +1,5 @@
-// YUTA BOT v4: comandos estilo bots grandes (buscadores, economía,
-// gacha, herramientas, grupo, juegos y reacciones anime).
+// YUTA BOT v4: comandos estilo bots grandes (buscadores, colección
+// gacha sin monedas, herramientas, grupo, juegos y reacciones anime).
 // Se omiten a propósito: NSFW, spam, OSINT/doxeo y contenido adulto.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,15 +15,15 @@ const need = (input, ejemplo) => {
 
 const stateFile = join(config.dataDir, 'v4-state.json');
 let state = {
-  banco: 0, monedasExtra: 0, cofre: 0, semanal: 0, mensual: 0, salud: 100,
   harem: [], pareja: '', descripcion: '', warns: {}, muted: [],
   welcome: '', bye: '',
 };
 try {
   if (existsSync(stateFile)) state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) };
 } catch {}
-for (const k of ['banco', 'monedasExtra', 'cofre', 'semanal', 'mensual', 'salud']) if (!Number.isFinite(state[k])) state[k] = k === 'salud' ? 100 : 0;
 for (const k of ['harem', 'muted']) if (!Array.isArray(state[k])) state[k] = [];
+// Campos de la economía eliminada: se descartan del estado guardado.
+for (const k of ['banco', 'monedasExtra', 'cofre', 'semanal', 'mensual', 'salud']) delete state[k];
 if (!state.warns || typeof state.warns !== 'object' || Array.isArray(state.warns)) state.warns = {};
 for (const k of ['pareja', 'descripcion', 'welcome', 'bye']) if (typeof state[k] !== 'string') state[k] = '';
 let saveTimer = null;
@@ -38,7 +38,28 @@ function save() {
   }, 1500);
   saveTimer.unref?.();
 }
-const ganar = (n) => { state.monedasExtra += n; save(); return state.monedasExtra; };
+// Para ¢restaurar: relee estado e IA desde disco sin reiniciar.
+export function recargarEstadoV4() {
+  try {
+    const leido = JSON.parse(readFileSync(stateFile, 'utf8'));
+    state = {
+      harem: Array.isArray(leido.harem) ? leido.harem.filter((x) => typeof x === 'string') : [],
+      pareja: typeof leido.pareja === 'string' ? leido.pareja : '',
+      descripcion: typeof leido.descripcion === 'string' ? leido.descripcion : '',
+      warns: leido.warns && typeof leido.warns === 'object' && !Array.isArray(leido.warns) ? leido.warns : {},
+      muted: Array.isArray(leido.muted) ? leido.muted.filter((x) => typeof x === 'string') : [],
+      welcome: typeof leido.welcome === 'string' ? leido.welcome : '',
+      bye: typeof leido.bye === 'string' ? leido.bye : '',
+    };
+  } catch {}
+  try {
+    const leida = JSON.parse(readFileSync(iaMemFile, 'utf8'));
+    for (const k of ['gustos', 'canciones', 'notas']) {
+      iaMemoria[k] = Array.isArray(leida[k])
+        ? leida[k].filter((x) => typeof x === 'string').slice(0, 20) : [];
+    }
+  } catch {}
+}
 
 export const V4_COMMANDS = {};
 const cmd = (names, fn) => { for (const n of [].concat(names)) V4_COMMANDS[n] = fn; };
@@ -53,7 +74,8 @@ cmd(['githubsearch'], async ({ input, reply }) => {
     headers: { 'user-agent': 'YUTA-BOT' }, signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) throw new Error('Usuario de GitHub no encontrado.');
-  const u = await res.json();
+  const u = await res.json().catch(() => null);
+  if (!u?.login) throw new Error('Usuario de GitHub no encontrado.');
   await reply({ image: { url: u.avatar_url }, caption:
 `🐙 *${u.login}*${u.name ? ` — ${u.name}` : ''}
 📦 Repos: ${u.public_repos} · 👥 Seguidores: ${u.followers}
@@ -91,63 +113,11 @@ cmd(['npmjs'], async ({ input, reply }) => {
     signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) throw new Error('Paquete no encontrado en npm.');
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
+  if (!data?.name) throw new Error('Paquete no encontrado en npm.');
   await reply({ text: `📦 *${data.name}* v${data['dist-tags']?.latest || '?'}\n📝 ${data.description || 'Sin descripción'}\n🔗 https://www.npmjs.com/package/${data.name}` });
 });
 cmd(['mfsearch'], guide(`🗂️ Pega el enlace de MediaFire con *${p}mediafire* <enlace> y lo descargo.`));
-
-// ------------------------------------------------------------- economía
-cmd(['work'], async ({ reply }) => reply({ text: `💼 Trabajaste y ganaste *+${ganar(20 + Math.floor(Math.random() * 61))} monedas* extra 🪙` }));
-cmd(['crimen'], async ({ reply }) => {
-  const ok = Math.random() < 0.5;
-  await reply({ text: ok
-    ? `🦹 Crimen perfecto: *+${ganar(80 + Math.floor(Math.random() * 121))} monedas* 🪙`
-    : '🚨 Te atraparon exorcizando sin permiso. Sin botín.' });
-});
-cmd(['cofre'], async ({ reply }) => {
-  const espera = 20 * 3600000 - (Date.now() - state.cofre);
-  if (espera > 0) throw new Error(`El cofre se recarga en ${Math.ceil(espera / 3600000)} h.`);
-  state.cofre = Date.now(); save();
-  await reply({ text: `🧰 Abriste el cofre: *+${ganar(150 + Math.floor(Math.random() * 151))} monedas* 🪙` });
-});
-cmd(['semanal'], async ({ reply }) => {
-  const espera = 7 * 24 * 3600000 - (Date.now() - state.semanal);
-  if (espera > 0) throw new Error(`El regalo semanal vuelve en ${Math.ceil(espera / 86400000)} días.`);
-  state.semanal = Date.now(); save();
-  await reply({ text: `🎁 Regalo semanal: *+${ganar(500)} monedas* 🪙` });
-});
-cmd(['mensual'], async ({ reply }) => {
-  const espera = 30 * 24 * 3600000 - (Date.now() - state.mensual);
-  if (espera > 0) throw new Error(`El regalo mensual vuelve en ${Math.ceil(espera / 86400000)} días.`);
-  state.mensual = Date.now(); save();
-  await reply({ text: `🎁 Regalo mensual: *+${ganar(2000)} monedas* 🪙` });
-});
-cmd(['cartera'], async ({ reply }) => reply({ text: `👛 Cartera (extra v4): *${state.monedasExtra} monedas* · 🏦 Banco: *${state.banco}*` }));
-cmd(['banco'], async ({ reply }) => reply({ text: `🏦 Banco: *${state.banco} monedas*` }));
-cmd(['depositar'], async ({ input, reply }) => {
-  const n = Math.floor(Number(input));
-  if (!n || n <= 0 || n > state.monedasExtra) throw new Error(`Ejemplo: *${p}depositar* 100 (tienes ${state.monedasExtra} en cartera extra)`);
-  state.monedasExtra -= n; state.banco += n; save();
-  await reply({ text: `🏦 Depositaste ${n} 🪙 · Banco: *${state.banco}*` });
-});
-cmd(['retirar'], async ({ input, reply }) => {
-  const n = Math.floor(Number(input));
-  if (!n || n <= 0 || n > state.banco) throw new Error(`Ejemplo: *${p}retirar* 100 (banco: ${state.banco})`);
-  state.banco -= n; state.monedasExtra += n; save();
-  await reply({ text: `👛 Retiraste ${n} 🪙 · Cartera extra: *${state.monedasExtra}*` });
-});
-cmd(['minar'], async ({ reply }) => reply({ text: `⛏️ Minaste ${pick(['💎 un diamante', '🪨 carbón', '🥇 oro', '🔮 un cristal de energía'])}: *+${ganar(30 + Math.floor(Math.random() * 71))} monedas* 🪙` }));
-cmd(['aventura'], async ({ reply }) => {
-  state.salud = Math.max(10, state.salud - Math.floor(Math.random() * 25)); save();
-  await reply({ text: `🗺️ Aventura completada: *+${ganar(60 + Math.floor(Math.random() * 91))} monedas* 🪙 · ❤️ Salud: ${state.salud}%` });
-});
-cmd(['cazar'], async ({ reply }) => reply({ text: `🏹 Cazaste ${pick(['🦌 un ciervo', '🐗 un jabalí', '🐰 un conejo', '👻 una maldición menor'])}: *+${ganar(40 + Math.floor(Math.random() * 61))} monedas* 🪙` }));
-cmd(['curar'], async ({ reply }) => {
-  state.salud = 100; save();
-  await reply({ text: '💚 Salud restaurada al 100% con energía inversa.' });
-});
-cmd(['mazmorra', 'explorar'], async ({ reply }) => reply({ text: `🏰 Mazmorra explorada: *+${ganar(90 + Math.floor(Math.random() * 121))} monedas* 🪙` }));
-cmd(['gremio', 'mision'], async ({ reply }) => reply({ text: `📜 Misión del gremio completada: *+${ganar(70 + Math.floor(Math.random() * 81))} monedas* 🪙` }));
 
 // ---------------------------------------------------------------- gacha
 const PERSONAJES = ['Yuta Okkotsu ⚔️', 'Rika Orimoto 👻', 'Satoru Gojo 🕶️', 'Megumi Fushiguro 🐺',
@@ -173,7 +143,7 @@ cmd(['harem'], async ({ reply }) => reply({ text: state.harem.length
   : `💖 Colección vacía. Tira con *${p}roll*` }));
 cmd(['charinfo'], async ({ input, reply }) => {
   const nombre = need(input, 'charinfo yuta');
-  await reply({ text: `🎭 *${nombre}*\n⭐ Rareza: ${pick(['SSR', 'SR', 'R'])} · 💎 Valor: ${100 + Math.floor(Math.random() * 900)} monedas` });
+  await reply({ text: `🎭 *${nombre}*\n⭐ Rareza: ${pick(['SSR', 'SR', 'R'])}` });
 });
 cmd(['gachainfo'], async ({ reply }) => reply({ text: `🎰 Gacha: ${state.harem.length} personajes reclamados.` }));
 

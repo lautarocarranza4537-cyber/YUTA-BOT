@@ -19,7 +19,7 @@ export function menuText(state = 'conectado') {
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +250 · ✎ Prefijo » *${p}*
+│✧ Comandos » +230 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}play • ${p}mp4* > ✦ Música/video de YouTube
@@ -29,13 +29,13 @@ export function menuText(state = 'conectado') {
 • :･ﾟ⊹˚• \`『 Stickers 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
 ᰔᩚ *${p}setbanner* > ✦ Cambia esta foto (cita imagen/GIF)
-• :･ﾟ⊹˚• \`『 Economía y Juegos 』\` •˚⊹:･ﾟ•
-ᰔᩚ *${p}perfil • ${p}diario • ${p}tienda • ${p}apostar*
-ᰔᩚ *${p}roll • ${p}claim • ${p}ppt • ${p}ahorcado • ${p}tateti*
+• :･ﾟ⊹˚• \`『 Juegos y Colección 』\` •˚⊹:･ﾟ•
+ᰔᩚ *${p}roll • ${p}claim • ${p}harem* > ✦ Colección de personajes
+ᰔᩚ *${p}ppt • ${p}ahorcado • ${p}tateti • ${p}slot*
 • :･ﾟ⊹˚• \`『 Herramientas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
 ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
-ᰔᩚ *${p}ia • ${p}ayuda • ${p}cache • ${p}botinfo • ${p}ping*
+ᰔᩚ *${p}ia • ${p}ayuda • ${p}backup • ${p}botinfo • ${p}ping*
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}tagall • ${p}admins • ${p}close • ${p}encuesta*
 ✿ *${p}menu2* = todos los comandos · Ej: *${p}play* lofi`;

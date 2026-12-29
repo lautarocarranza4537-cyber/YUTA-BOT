@@ -204,7 +204,8 @@ cmd('wiki', async ({ input, reply }) => {
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error('No encontré eso en Wikipedia.');
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
+  if (!data?.title) throw new Error('No encontré eso en Wikipedia.');
   const texto = `📚 *${data.title}*\n${(data.extract || '').slice(0, 700)}\n🔗 ${data.content_urls?.desktop?.page || ''}`;
   if (data.thumbnail?.source) {
     await reply({ image: { url: data.thumbnail.source }, caption: texto });
