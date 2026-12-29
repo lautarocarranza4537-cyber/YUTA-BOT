@@ -231,9 +231,12 @@ function sapisidHash(cookie) {
 }
 
 const INNERTUBE_CLIENTS = [
-  { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
-  { clientName: 'TVHTML5', clientVersion: '7.20250101.00.00' },
   { clientName: 'ANDROID_VR', clientVersion: '1.62.27', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12' },
+  { clientName: 'TVHTML5', clientVersion: '7.20250101.00.00' },
+  { clientName: 'ANDROID', clientVersion: '19.44.38', osName: 'Android', osVersion: '14' },
+  { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iOS', osVersion: '18.1' },
+  { clientName: 'MWEB', clientVersion: '2.20250101.00.00' },
+  { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
 ];
 
 async function innertube(endpoint, body, client) {
@@ -241,7 +244,7 @@ async function innertube(endpoint, body, client) {
   const headers = {
     'content-type': 'application/json',
     'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-    'x-youtube-client-name': client.clientName === 'WEB' ? '1' : client.clientName === 'TVHTML5' ? '7' : '28',
+    'x-youtube-client-name': { WEB: '1', MWEB: '2', ANDROID: '3', IOS: '5', TVHTML5: '7', ANDROID_VR: '28' }[client.clientName] || '1',
     'x-youtube-client-version': client.clientVersion,
     origin: 'https://www.youtube.com',
   };
@@ -290,9 +293,11 @@ async function youtubeDirectAudio(videoId) {
       const formats = (data?.streamingData?.adaptiveFormats || [])
         .filter((f) => f.url && /^audio\//.test(f.mimeType || ''));
       if (status !== 'OK' || !formats.length) {
+        console.log(`⚡ Innertube ${client.clientName}: status=${status} formatos=${formats.length} cipher=${(data?.streamingData?.adaptiveFormats || []).filter((f) => f.signatureCipher).length}`);
         ultimoError = new Error(data?.playabilityStatus?.reason || 'Sin formatos de audio');
         continue;
       }
+      console.log(`⚡ Innertube ${client.clientName}: OK, audio directo`);
       // m4a (itag 140) se envía tal cual a WhatsApp, sin ffmpeg.
       const elegido = formats.find((f) => f.itag === 140)
         || formats.filter((f) => /mp4a/.test(f.mimeType)).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]
