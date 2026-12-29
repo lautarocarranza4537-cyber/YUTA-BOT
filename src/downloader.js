@@ -441,7 +441,7 @@ export async function openYouTubeAudioFast(rawUrl) {
 
 /** Búsqueda rápida por Innertube; null si falla (fallback yt-dlp). */
 async function searchInnertube(query, limit) {
-  const data = await innertube('search', { query }, INNERTUBE_CLIENTS[0]);
+  const data = await innertube('search', { query }, { clientName: 'WEB', clientVersion: '2.20250101.00.00' });
   const results = [];
   const walk = (node) => {
     if (!node || typeof node !== 'object' || results.length >= limit) return;
