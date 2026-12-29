@@ -164,6 +164,12 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     throw new Error('Eso no parece un enlace. Pega el link completo (https://…).');
   }
 
+  // La descarga arranca ya, en paralelo con la tarjeta.
+  const descargaPromise = fetchStreamFromApi({
+    url: target, type, document: asDocument, fast: Boolean(knownTitle),
+  });
+  descargaPromise.catch(() => {});
+
   // Tarjeta estilo bots grandes: banner de la canción + información.
   if (type === 'audio' || type === 'video') {
     let info = found;
@@ -191,9 +197,18 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
 ┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*
 ┊⚖️ Peso: *${peso}*
 ┊🔗 Link: ${target}`;
+    let enviada = false;
     if (info?.thumbnail) {
-      await sock.sendMessage(jid, { image: { url: info.thumbnail }, caption: tarjeta }, { quoted: message });
-    } else {
+      try {
+        const thumbRes = await fetch(info.thumbnail, { signal: AbortSignal.timeout(10_000) });
+        if (thumbRes.ok) {
+          const thumb = Buffer.from(await thumbRes.arrayBuffer());
+          await sock.sendMessage(jid, { image: thumb, caption: tarjeta }, { quoted: message });
+          enviada = true;
+        }
+      } catch {}
+    }
+    if (!enviada) {
       await sock.sendMessage(jid, { text: tarjeta }, { quoted: message });
     }
   } else {
@@ -202,13 +217,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     }, { quoted: message });
   }
 
-  const { stream, filename, title } = await fetchStreamFromApi({
-    url: target,
-    type,
-    document: asDocument,
-    // Si ya sabemos el título (búsqueda), saltamos la llamada de info.
-    fast: Boolean(knownTitle),
-  });
+  const { stream, filename, title } = await descargaPromise;
   const caption = `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
 
   if (asDocument) {
@@ -317,6 +326,8 @@ export async function handleCommand(sock, message, getState) {
       await V4_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
       });
       return true;
     }
@@ -324,6 +335,7 @@ export async function handleCommand(sock, message, getState) {
       await V3_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
       });
       return true;
     }
@@ -332,6 +344,7 @@ export async function handleCommand(sock, message, getState) {
       await EXTRA_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
       });
       return true;
     }
@@ -360,8 +373,11 @@ export async function handleCommand(sock, message, getState) {
       case 'help':
       case 'comandos': {
         const banner = getBanner();
-        if (banner) await reply(banner);
-        await reply({ text: menuText(getState()) });
+        if (banner) {
+          await reply({ ...banner, caption: menuText(getState()) });
+        } else {
+          await reply({ text: menuText(getState()) });
+        }
         break;
       }
 

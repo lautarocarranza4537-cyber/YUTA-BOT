@@ -327,6 +327,48 @@ const REACCIONES = {
   dias: '☀️ ¡Buenos días!', days: '☀️', noches: '🌙 ¡Buenas noches!', nights: '🌙',
   bath: '🛁 *Se baña*', 'bañarse': '🛁', drunk: '🥴', eat2: '🍜',
 };
+const GIF_MAP = {
+  bite:'bite', morder:'bite', bleh:'bleh', meh:'bleh', blowkiss:'blowkiss', besito:'blowkiss',
+  bonk:'bonk', golpe:'bonk', bored:'bored', aburrido:'bored', bully:'bully', molestar:'bully',
+  call:'call', llamar:'call', clap:'clap', aplaudir:'clap', coffee:'coffee', cafe:'coffee',
+  cold:'cold', comfort:'comfort', consolar:'comfort', cringe:'cringe', cuddle:'cuddle',
+  acurrucar:'cuddle', curious:'think', curioso:'think', dramatic:'dramatic', drama:'dramatic',
+  draw:'draw', dibujar:'draw', facepalm:'facepalm', gaming:'gaming', jugar:'gaming',
+  handhold:'handhold', happy:'happy', feliz:'happy', heat:'heat', calor:'heat',
+  highfive:'highfive', chocar:'highfive', jump:'jump', saltar:'jump', kill:'kill', matar:'kill',
+  kisscheek:'kiss', lick:'lick', lamer:'lick', nope:'nope', nop:'nope', peek:'peek',
+  pout:'pout', mueca:'pout', punch:'punch', golpear:'punch', push:'push', empujar:'push',
+  sad:'sad', triste:'sad', scared:'scared', asustado:'scared', shy:'shy', timido:'shy',
+  smile:'smile', sonreir:'smile', smug:'smug', presumir:'smug', sniff:'sniff', oler:'sniff',
+  snuggle:'snuggle', stare:'stare', mirar:'stare', think:'think', pensar:'think',
+  tickle:'tickle', cosquillas:'tickle', trip:'trip', tropezar:'trip', walk:'walk',
+  caminar:'walk', wave:'wave', saludar:'wave', bath:'bath', 'bañarse':'bath', drunk:'drunk',
+  hug:'hug', abrazar:'hug', kiss:'kiss', besar:'kiss', slap:'slap', pat:'pat',
+  poke:'poke', dance:'dance', bailar:'dance', cry:'cry', llorar:'cry', laugh:'laugh',
+  wink:'wink', blush:'blush', angry:'angry', sleep:'sleep', dormir:'sleep', eat:'eat',
+  comer:'eat', run:'run', correr:'run', sing:'sing', cantar:'sing', love:'love', amor:'love',
+};
+async function gifReaccion(nombre, texto, { reply, mentions }) {
+  const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
+  try {
+    const res = await fetch(`https://nekos.best/api/v2/${GIF_MAP[nombre] || nombre}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = await res.json().catch(() => null);
+    const url = data?.results?.[0]?.url;
+    if (!url) throw new Error('sin gif');
+    await reply({
+      video: { url }, gifPlayback: true,
+      caption: `${texto}${destino}`,
+      mentions: mentions || [],
+    });
+  } catch {
+    await reply({ text: `${texto}${destino}`, mentions: mentions || [] });
+  }
+}
 for (const [nombre, texto] of Object.entries(REACCIONES)) {
-  cmd([nombre], say([texto]));
+  cmd([nombre], (ctx) => gifReaccion(nombre, texto, ctx));
+}
+for (const nombre of ['hug','abrazar','kiss','besar','slap','pat','poke','dance','bailar','cry','llorar','laugh','wink','blush','angry','sleep','dormir','eat','comer','run','correr','sing','cantar']) {
+  if (!V4_COMMANDS[nombre]) cmd([nombre], (ctx) => gifReaccion(nombre, '🌸', ctx));
 }

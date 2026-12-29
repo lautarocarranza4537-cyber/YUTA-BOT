@@ -20,7 +20,7 @@ const VIDEO_FORMAT =
   'best[ext=mp4][vcodec!=none][acodec!=none]/' +
   'best[vcodec!=none][acodec!=none]/best';
 
-const AUDIO_FORMAT = 'bestaudio[ext=m4a]/bestaudio/best';
+const AUDIO_FORMAT = 'bestaudio[abr<=160]/bestaudio/best';
 
 let activeStreams = 0;
 export const getActiveStreams = () => activeStreams;

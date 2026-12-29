@@ -1,3 +1,6 @@
+process.on('uncaughtException', (e) => console.error('⚠️ Error no capturado:', e.message));
+process.on('unhandledRejection', (e) => console.error('⚠️ Promesa rechazada:', e?.message || e));
+
 // YUTA BOT — arranque.
 // 1) API HTTP (Render necesita un puerto abierto y el /health).
 // 2) Conexión a WhatsApp con código de vinculación de 8 dígitos.
