@@ -308,7 +308,8 @@ const GIF_MAP = {
   comer:'eat', run:'run', correr:'run', sing:'sing', cantar:'sing', love:'love', amor:'love',
 };
 const gifCache = new Map();
-async function gifReaccion(nombre, texto, { reply, mentions }) {
+async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant }) {
+  if (!mentions?.length && quotedParticipant) mentions = [quotedParticipant];
   const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
   const claveGif = GIF_MAP[nombre] || nombre;
   const cacheado = gifCache.get(claveGif);
