@@ -313,12 +313,56 @@ function sugerencia(command) {
   return ordenados[0][0] <= 3 ? ordenados[0][1] : null;
 }
 
+// "IA local" por reglas: entiende órdenes naturales sin prefijo.
+// Ej: "yuta descarga montagem melodia" / "yuta descarga esto <link tt>"
+function interpretarYuta(text) {
+  const limpio = text.trim().replace(/^[¡!¿?\s]+/, '');
+  const match = limpio.match(/^yuta\b[\s,:-]*(.*)$/i);
+  if (!match) return null;
+  const orden = match[1].trim();
+  if (!orden) return { command: 'hola', input: '' };
+  const url = orden.match(/https?:\/\/\S+/)?.[0];
+  const sinUrl = orden.replace(/https?:\/\/\S+/, '').trim();
+  const quiereVideo = /\b(video|vídeo|mp4)\b/i.test(orden);
+  const quiereAudio = /\b(audio|musica|música|cancion|canción|mp3)\b/i.test(orden);
+  if (/^(descarga|descargar|baja|bajar|pon|pone|reproduce|quiero|dame|pasame|pásame)\b/i.test(orden)) {
+    const resto = orden.replace(/^(descarga|descargar|baja|bajar|pon|pone|reproduce|quiero|dame|pasame|pásame)\s*/i, '')
+      .replace(/^(esto|eso|esta|este|la|el|una|un)\s+/i, '').trim();
+    if (url) {
+      const esTikTokIg = /tiktok|instagram|facebook|twitter|x\.com|pinterest/i.test(url);
+      return { command: esTikTokIg || quiereVideo ? 'dl' : 'play', input: url };
+    }
+    const busqueda = resto.replace(/^(musica|música|cancion|canción|audio|video|vídeo)\s+/i, '').trim();
+    if (busqueda) return { command: quiereVideo && !quiereAudio ? 'mp4' : 'play', input: busqueda };
+    return { command: 'ayuda', input: 'play' };
+  }
+  if (url) return { command: 'dl', input: url };
+  const primera = sinUrl.split(/\s+/)[0].toLowerCase();
+  const mapa = {
+    menu: 'menu', menú: 'menu', ayuda: 'menu', comandos: 'menu2',
+    hola: 'hola', chau: 'chau', gracias: 'gracias', ping: 'ping',
+    sticker: 'sticker', saud: 'saud', owner: 'owner', creador: 'owner',
+    perfil: 'perfil', clima: 'clima', dolar: 'dolar', dólar: 'dolar',
+    noticias: 'noticias', chiste: 'chiste', abrazo: 'hug', beso: 'kiss',
+  };
+  if (mapa[primera]) {
+    return { command: mapa[primera], input: sinUrl.slice(primera.length).trim() };
+  }
+  return { command: 'hola', input: '' };
+}
+
 export async function handleCommand(sock, message, getState) {
   const jid = message.key.remoteJid;
   const text = getText(message);
-  if (!text.startsWith(p)) return false;
+  let interpretado = null;
+  if (!text.startsWith(p)) {
+    interpretado = interpretarYuta(text);
+    if (!interpretado) return false;
+  }
 
-  const body = text.slice(p.length).trim();
+  const body = interpretado
+    ? `${interpretado.command} ${interpretado.input}`.trim()
+    : text.slice(p.length).trim();
   const [rawCommand, ...rest] = body.split(/\s+/);
   const command = (rawCommand || '').toLowerCase();
   const input = rest.join(' ').trim();
