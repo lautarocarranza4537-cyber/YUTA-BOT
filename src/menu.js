@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { totalmem, freemem, cpus, loadavg } from 'node:os';
 
 const p = config.prefix;
 
@@ -39,12 +40,26 @@ export function menuText(state = 'conectado') {
 }
 
 export function botInfoText(state) {
+  const mem = process.memoryUsage();
+  const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+  const total = totalmem();
+  const libre = freemem();
+  const usoPct = ((total - libre) / total * 100).toFixed(0);
+  const barra = '█'.repeat(Math.round(usoPct / 10)) + '░'.repeat(10 - Math.round(usoPct / 10));
   return `• :･ﾟ⊹˚• \`『 Info-Bot 』\` •˚⊹:･ﾟ•
 ❍ Información completa de *${config.botName}*
 ᰔᩚ *Owner:* ${config.ownerName}
 > ✦ Número: +${config.phoneNumber}
 ᰔᩚ *Estado:* ${state}
 > ✦ Activado hace ${uptime()} · ${horaArgentina()}
-ᰔᩚ *Prefijo:* ${p}
-> ✦ Comandos: +300 · Render · stream directo`;
+ᰔᩚ *Prefijo:* ${p} · Comandos: +430
+> ✦ Render · stream directo · cookies YT ✅
+
+• :･ﾟ⊹˚• \`『 Servidor en vivo 』\` •˚⊹:･ﾟ•
+ᰔᩚ *RAM del bot:* ${mb(mem.rss)}
+> ✦ Heap: ${mb(mem.heapUsed)} / ${mb(mem.heapTotal)}
+ᰔᩚ *RAM del servidor:* ${mb(total - libre)} / ${mb(total)} (${usoPct}%)
+> ✦ ${barra}
+ᰔᩚ *CPU:* ${cpus().length} núcleo(s) · carga ${loadavg()[0].toFixed(2)}
+> ✦ Node ${process.version}`;
 }

@@ -62,7 +62,7 @@ export const config = {
   // queda en /etc/secrets/cookies.txt. Nunca subirlas al repo.
   ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt',
   // PO Token provider (bgutil) corriendo en el mismo contenedor.
-  potProviderUrl: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
+  potProviderUrl: process.env.POT_PROVIDER_URL || '',
 
   // Proveedores públicos de descarga como respaldo para YouTube
   // cuando yt-dlp cae en el bloqueo anti-bot de la IP de Render.
