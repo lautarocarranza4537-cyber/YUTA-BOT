@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      AUTH_DIR: /data/session
+      DATA_DIR: /data/data
+    volumes:
+      - yuta-data:/data
+volumes:
+  yuta-data:
