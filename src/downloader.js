@@ -84,6 +84,9 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
   const args = [
     '--no-playlist', '--no-warnings', '--no-progress',
     '--retries', '3', '--fragment-retries', '3',
+    '--concurrent-fragments', '4',
+    '--buffer-size', '64K',
+    '--http-chunk-size', '10M',
     '--geo-bypass',
     // Imita el TLS de Chrome (curl-cffi) para parecer un navegador real.
     '--impersonate', 'chrome',
@@ -163,12 +166,16 @@ function normalizeInfo(info, fallbackUrl) {
     ext: info.ext || '',
     filesize: info.filesize || info.filesize_approx || 0,
     extractor: info.extractor_key || info.extractor || '',
+    views: info.view_count || 0,
   };
 }
 
 /** Información de un enlace sin descargar nada. */
+const infoCache = new Map();
 export async function getInfo(rawUrl) {
   const url = assertPublicUrl(rawUrl);
+  const cached = infoCache.get(url);
+  if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.info;
   let lastError = null;
   for (const clients of YOUTUBE_CLIENT_SETS.slice(0, 2)) {
     try {
@@ -201,6 +208,8 @@ export async function searchYouTube(query, limit = 10) {
         : `https://www.youtube.com/watch?v=${entry.id}`,
       duration: entry.duration || 0,
       uploader: entry.uploader || entry.channel || '',
+      thumbnail: entry.thumbnails?.[entry.thumbnails.length - 1]?.url || '',
+      views: entry.view_count || 0,
     }));
 }
 

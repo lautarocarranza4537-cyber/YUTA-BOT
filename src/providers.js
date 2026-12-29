@@ -69,49 +69,46 @@ function findTitle(node, depth = 0) {
 }
 
 // Devuelve { stream (web ReadableStream), title, provider } o null.
+// Todos los proveedores se prueban EN PARALELO y gana el primero que
+// responda con un enlace válido: mucho más rápido que en cadena.
 export async function openProviderStream(url, { type }) {
   if (!config.providersEnabled || !isYouTube(url)) return null;
   const kind = type === 'audio' ? 'mp3' : 'mp4';
 
-  for (const template of config.providerUrls) {
+  const intentar = async (template) => {
     const endpoint = template
       .replace('{type}', kind)
       .replace('{url}', encodeURIComponent(url));
-    try {
-      const response = await fetch(endpoint, {
-        headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) {
-        console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: HTTP ${response.status}`);
-        continue;
-      }
-      const data = await response.json().catch(() => null);
-      const downloadUrl = data && findDownloadUrl(data);
-      if (!downloadUrl) {
-        console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: sin enlace en la respuesta`);
-        continue;
-      }
-
-      const media = await fetch(downloadUrl, {
-        headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-        signal: AbortSignal.timeout(config.streamTimeoutMs),
-      });
-      const contentType = media.headers.get('content-type') || '';
-      if (!media.ok || !media.body || /text\/html|application\/json/.test(contentType)) {
-        continue;
-      }
-      console.log(`⬇️ Descarga vía proveedor de respaldo: ${new URL(endpoint).hostname}`);
-      return {
-        stream: media.body,
-        title: findTitle(data),
-        contentLength: media.headers.get('content-length'),
-        provider: new URL(endpoint).hostname,
-      };
-    } catch (error) {
-      // Proveedor caído o lento: probar el siguiente.
-      console.log(`⬇️ Proveedor ${new URL(endpoint).hostname}: ${error.message}`);
+    const host = new URL(endpoint).hostname;
+    const response = await fetch(endpoint, {
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) throw new Error(`${host}: HTTP ${response.status}`);
+    const data = await response.json().catch(() => null);
+    const downloadUrl = data && findDownloadUrl(data);
+    if (!downloadUrl) throw new Error(`${host}: sin enlace`);
+    const media = await fetch(downloadUrl, {
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
+      signal: AbortSignal.timeout(config.streamTimeoutMs),
+    });
+    const contentType = media.headers.get('content-type') || '';
+    if (!media.ok || !media.body || /text\/html|application\/json/.test(contentType)) {
+      throw new Error(`${host}: media inválida`);
     }
+    console.log(`⬇️ Descarga vía proveedor de respaldo: ${host}`);
+    return {
+      stream: media.body,
+      title: findTitle(data),
+      contentLength: media.headers.get('content-length'),
+      provider: host,
+    };
+  };
+
+  try {
+    return await Promise.any(config.providerUrls.map(intentar));
+  } catch {
+    console.log('⬇️ Ningún proveedor de respaldo respondió.');
+    return null;
   }
-  return null;
 }

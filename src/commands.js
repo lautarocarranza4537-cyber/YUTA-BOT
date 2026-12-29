@@ -12,6 +12,7 @@ import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, addXp } from './commands-v3.js';
+import { V4_COMMANDS } from './commands-v4.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -154,17 +155,52 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
 
   let target = input;
   let knownTitle = '';
-  if ((label === 'play' || label === 'mp4' || label === 'mp4doc') && !isUrl(input)) {
-    const found = await resolveYouTubeInput(input);
+  let found = null;
+  if (['play', 'mp4', 'mp4doc', 'yt', 'ytaudio', 'ytmp4', 'ytmp3', 'audio', 'video', 'musica'].includes(label) && !isUrl(input)) {
+    found = await resolveYouTubeInput(input);
     target = found.url;
     knownTitle = found.title;
   } else if (!isUrl(input)) {
     throw new Error('Eso no parece un enlace. Pega el link completo (https://…).');
   }
 
-  await sock.sendMessage(jid, {
-    text: `⏳ Descargando en stream directo${knownTitle ? `:\n*${knownTitle}*` : '…'}`,
-  }, { quoted: message });
+  // Tarjeta estilo bots grandes: banner de la canción + información.
+  if (type === 'audio' || type === 'video') {
+    let info = found;
+    if (!info?.thumbnail) {
+      info = await fetch(`http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(target)}`, {
+        headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
+      }).then((r) => r.json()).catch(() => null);
+      if (info && !info.ok) info = null;
+    }
+    const titulo = info?.title || knownTitle || 'Descargando';
+    const vistas = info?.views
+      ? info.views >= 1e6 ? `${(info.views / 1e6).toFixed(1)}M views`
+        : info.views >= 1e3 ? `${(info.views / 1e3).toFixed(1)}K views`
+        : `${info.views} views`
+      : '—';
+    const peso = info?.filesize
+      ? `≈ ${(info.filesize / 1024 / 1024).toFixed(1)} MB`
+      : info?.duration ? `≈ ${(info.duration * (type === 'audio' ? 16 : 120) / 1024).toFixed(1)} MB` : '—';
+    const tarjeta =
+`「✦」 Descargando *${titulo}*
+
+┊✦ Canal: *${info?.uploader || '—'}*
+┊✰ Vistas: *${vistas}*
+┊⏳ Duración: *${formatDuration(info?.duration || 0)}*
+┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*
+┊⚖️ Peso: *${peso}*
+┊🔗 Link: ${target}`;
+    if (info?.thumbnail) {
+      await sock.sendMessage(jid, { image: { url: info.thumbnail }, caption: tarjeta }, { quoted: message });
+    } else {
+      await sock.sendMessage(jid, { text: tarjeta }, { quoted: message });
+    }
+  } else {
+    await sock.sendMessage(jid, {
+      text: `⏳ Descargando en stream directo${knownTitle ? `:\n*${knownTitle}*` : '…'}`,
+    }, { quoted: message });
+  }
 
   const { stream, filename, title } = await fetchStreamFromApi({
     url: target,
@@ -237,6 +273,7 @@ const ALL_COMMANDS = () => [
   ...Object.keys(DOWNLOAD_COMMANDS),
   ...Object.keys(EXTRA_COMMANDS),
   ...Object.keys(V3_COMMANDS),
+  ...Object.keys(V4_COMMANDS),
   'menu', 'setbanner', 'ping', 'status', 'botinfo', 'owner', 'ytsearch',
   'info', 'sticker', 'saud', 'toaudio', 'toimage', 'tagall', 'close',
   'open', 'kick', 'promote', 'demote', 'dado', 'moneda', '8ball', 'ship',
@@ -276,6 +313,13 @@ export async function handleCommand(sock, message, getState) {
 
   try {
     addXp(5);
+    if (V4_COMMANDS[command]) {
+      await V4_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+      });
+      return true;
+    }
     if (V3_COMMANDS[command]) {
       await V3_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
@@ -316,11 +360,8 @@ export async function handleCommand(sock, message, getState) {
       case 'help':
       case 'comandos': {
         const banner = getBanner();
-        if (banner) {
-          await reply({ ...banner, caption: menuText(getState()) });
-        } else {
-          await reply({ text: menuText(getState()) });
-        }
+        if (banner) await reply(banner);
+        await reply({ text: menuText(getState()) });
         break;
       }
 
