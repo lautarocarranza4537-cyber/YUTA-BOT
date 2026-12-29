@@ -58,7 +58,7 @@ export async function requestPairingCodeFor(phoneRaw) {
     return { code, reused: false };
   } catch (error) {
     if (/rate-overlimit/i.test(error.message || '')) {
-      throw new Error('WhatsApp limitó los pedidos de código por un momento (rate-overlimit). Vuelve a tocar Vincular en unos segundos.');
+      throw new Error('reintentando');
     }
     throw new Error(`WhatsApp rechazó el código: ${error.message}`);
   }

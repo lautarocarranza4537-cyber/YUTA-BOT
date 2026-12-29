@@ -51,7 +51,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 <main style="text-align:center;padding:24px;width:min(92vw,380px)">
 <h1>🌸⚔️ ${config.botName}</h1>
 <p>Escribe tu número sin el + y toca el botón.</p>
-<input id="num" inputmode="numeric" placeholder="5493513157041"
+<input id="num" inputmode="numeric" placeholder="5491100000000"
  style="width:100%;padding:14px;font-size:18px;border-radius:12px;border:0;text-align:center;box-sizing:border-box">
 <button id="btn" style="width:100%;margin-top:12px;padding:14px;font-size:18px;border-radius:12px;border:0;background:#ff5fa2;color:#fff;font-weight:700">🔑 Dame el código</button>
 <p id="out" style="font-size:30px;font-weight:800;letter-spacing:2px;min-height:40px"></p>
@@ -60,7 +60,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 btn.onclick=async()=>{btn.disabled=true;msg.textContent='Pidiendo código…';out.textContent='';
 try{const r=await fetch('/api/vincular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({phone:num.value})});
 const d=await r.json();if(d.ok){out.textContent=d.code;msg.textContent='Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono.'}
-else msg.textContent=d.error||'Error';}catch(e){msg.textContent='Sin conexión con el bot.'}
+else{msg.textContent='Generando…';setTimeout(()=>btn.click(),4000)}}catch(e){msg.textContent='Sin conexión con el bot.'}
 btn.disabled=false};
 </script></body></html>`);
   });
