@@ -229,22 +229,19 @@ function sapisidHash(cookie) {
 }
 
 const INNERTUBE_CLIENTS = [
-  { clientName: 'ANDROID_VR', clientVersion: '1.62.27', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12' },
+  { clientName: 'ANDROID_VR', clientVersion: '1.65.10', deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L', userAgent: 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip' },
+  { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 30, osName: 'Android', osVersion: '11', userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip' },
+  { clientName: 'IOS', clientVersion: '20.10.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iOS', osVersion: '18.3.2.22D82', userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)' },
   { clientName: 'TVHTML5', clientVersion: '7.20250101.00.00' },
-  { clientName: 'ANDROID', clientVersion: '19.44.38', osName: 'Android', osVersion: '14' },
-  { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iOS', osVersion: '18.1' },
   { clientName: 'MWEB', clientVersion: '2.20250101.00.00' },
   { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
-  { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0' },
-  { clientName: 'WEB_EMBEDDED_PLAYER', clientVersion: '1.20250101.00.00' },
-  { clientName: 'ANDROID_MUSIC', clientVersion: '7.27.52', osName: 'Android', osVersion: '14' },
 ];
 
 async function innertube(endpoint, body, client) {
   const cookie = youtubeCookies();
   const headers = {
     'content-type': 'application/json',
-    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    'user-agent': client.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
     'x-youtube-client-name': { WEB: '1', MWEB: '2', ANDROID: '3', IOS: '5', TVHTML5: '7', ANDROID_VR: '28', TVHTML5_SIMPLY_EMBEDDED_PLAYER: '85', WEB_EMBEDDED_PLAYER: '56', ANDROID_MUSIC: '21' }[client.clientName] || '1',
     'x-youtube-client-version': client.clientVersion,
     origin: 'https://www.youtube.com',
