@@ -1001,7 +1001,7 @@ export async function handleCommand(sock, message, getState) {
             '-hide_banner', '-loglevel', 'error', '-i', input,
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
             '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
-            '-movflags', '+faststart', '-f', 'mp4', 'pipe:1',
+            '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
           ]).catch(() => null);
           if (mp4?.length) {
             mediasPin.push({ tipo: 'video', buffer: mp4, caption: `📌 *${r.titulo.slice(0, 80)}*` });
@@ -1625,7 +1625,7 @@ export async function handleCommand(sock, message, getState) {
           webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
             '-hide_banner', '-loglevel', 'error', '-i', input,
             '-t', String(dur),
-            '-vf', `crop=min(iw\,ih):min(iw\,ih),scale=512:512,fps=${fps},format=rgba`,
+            '-vf', `crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=${fps},format=rgba`,
             '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
             '-loop', '0', '-preset', 'default', '-an',
             '-f', 'webp', 'pipe:1',
