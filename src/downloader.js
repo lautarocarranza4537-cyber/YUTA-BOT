@@ -248,9 +248,10 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
   if (type === 'audio') {
     ffmpeg = spawn(
       config.ffmpegPath,
-      // Copia directa sin recodificar: mucho más rápido que MP3.
+      // Opus rápido (sin recodificar a MP3, que era lo lento).
       ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
-       '-vn', '-codec:a', 'copy', '-f', 'ogg', 'pipe:1'],
+       '-vn', '-codec:a', 'libopus', '-b:a', '96k', '-application', 'audio',
+       '-f', 'ogg', 'pipe:1'],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     );
     ytdlp.stdout.pipe(ffmpeg.stdin);
