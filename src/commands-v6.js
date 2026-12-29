@@ -6,7 +6,7 @@ const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.pr
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const need = (input, ej) => { if (!input) throw new Error(`Ejemplo: *${p}${ej}*`); return input; };
 const num = (input, ej) => { const n = parseFloat(String(need(input, ej)).replace(',', '.')); if (!Number.isFinite(n)) throw new Error(`Ejemplo: *${p}${ej}*`); return n; };
-const nums = (input, ej, cant) => { const a = need(input, ej).split(/\s+/).map((x) => parseFloat(x.replace(',', '.'))); if (a.length < cant || a.some((x) => !Number.isFinite(x))) throw new Error(`Ejemplo: *${p}${ej}*`); return a; };
+const nums = (input, ej, cant) => { const a = need(input, ej).split(/\s+/).map((x) => parseFloat(x.replace(',', '.'))).filter(Number.isFinite); if (a.length < cant) throw new Error(`Ejemplo: *${p}${ej}*`); return a; };
 const fmt = (n) => Math.abs(n) >= 1e12 || (Math.abs(n) < 1e-6 && n !== 0) ? n.toExponential(4) : String(Math.round(n * 1e6) / 1e6);
 
 export const V6_COMMANDS = {};

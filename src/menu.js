@@ -19,7 +19,7 @@ export function menuText(state = 'conectado') {
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +230 · ✎ Prefijo » *${p}*
+│✧ Comandos » +800 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}play • ${p}play5 • ${p}playaudio • ${p}mp4* > ✦ YouTube
@@ -34,7 +34,9 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
 ᰔᩚ *${p}ttsticker* <link> > ✦ Stickers de comentarios TikTok
 ᰔᩚ *${p}pin* <nombre|link> > ✦ Pinterest en álbum
-ᰔᩚ *${p}hd* (cita imagen) > ✦ Mejora la calidad
+ᰔᩚ *${p}hd* (cita imagen/video) > ✦ Mejora calidad y 60 fps
+ᰔᩚ *${p}hug • ${p}kiss • ${p}punch • ${p}angry • ${p}sad* > ✦ +100 reacciones GIF (cita o @)
+ᰔᩚ *${p}imagina • ${p}voz • ${p}sinfondo • ${p}musicaia* > ✦ IA: imagen, voz, fondo, música
 ᰔᩚ *${p}setbanner* > ✦ Cambia esta foto (cita imagen/GIF)
 • :･ﾟ⊹˚• \`『 Juegos y Colección 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}roll • ${p}claim • ${p}harem* > ✦ Colección de personajes
@@ -43,6 +45,8 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
 ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
 ᰔᩚ *${p}ia • ${p}ayuda • ${p}backup • ${p}botinfo • ${p}ping*
+ᰔᩚ *${p}qr • ${p}contraseña • ${p}temporizador • ${p}traducir • ${p}velocidad*
+ᰔᩚ *${p}pokemon • ${p}trivia • ${p}horoscopo • ${p}frase* + 500 conversores/calculadoras
 ᰔᩚ *${p}reload • ${p}salud • ${p}pfp* > ✦ Conexión, estado, foto de perfil
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}tagall • ${p}admins • ${p}close • ${p}encuesta*

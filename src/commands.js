@@ -36,6 +36,8 @@ import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSyn
 try {
   const _pf = `${config.dataDir}/prefix.txt`;
   if (_ex(_pf)) { const v = _rf2(_pf, 'utf8').trim(); if (v) { config.prefixes = v.split(',').filter((x) => /^[!#*+.\/\-_~$%&?¢]$/.test(x)); if (config.prefixes.length) config.prefix = config.prefixes[0]; } }
+  const _nf = `${config.dataDir}/botname.txt`;
+  if (_ex(_nf)) { const n = _rf2(_nf, 'utf8').trim(); if (n) config.botName = n.slice(0, 40); }
 } catch {}
 
 // ---------------------------------------------------------------- helpers
