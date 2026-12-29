@@ -28,6 +28,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}historial • ${p}otravez • ${p}ultimas* > ✦ Repetir descargas
 • :･ﾟ⊹˚• \`『 Stickers 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
+ᰔᩚ *${p}ttsticker* <link> > ✦ Stickers de comentarios TikTok
 ᰔᩚ *${p}setbanner* > ✦ Cambia esta foto (cita imagen/GIF)
 • :･ﾟ⊹˚• \`『 Juegos y Colección 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}roll • ${p}claim • ${p}harem* > ✦ Colección de personajes

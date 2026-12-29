@@ -309,6 +309,7 @@ cmd(['menu2', 'extras', 'comandos2'], async ({ reply }) => reply({ text:
 `🌸⚔️ *Comandos extra de ${config.botName}* ⚔️🌸
 
 📥 *Descargas:* ${p}play ${p}mp4 ${p}dl ${p}tiktok ${p}instagram ${p}historial ${p}otravez ${p}ultimas ${p}cache ${p}limpiarcache
+🎭 *Stickers:* ${p}sticker ${p}saud ${p}ttsticker <link TikTok>
 🤖 *IA:* ${p}ia (o di "yuta ..." sin prefijo) · ${p}ayuda <comando> · ${p}botinfo
 💬 *Diversión:* ${p}hola ${p}chiste ${p}dato ${p}abrazo ${p}dance ${p}amor ${p}suerte
 🔤 *Texto:* ${p}mayus ${p}reverso ${p}binario ${p}base64 ${p}morse ${p}contar

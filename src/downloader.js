@@ -237,8 +237,8 @@ const INNERTUBE_CLIENTS = [
   { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
 ];
 
-async function innertube(endpoint, body, client) {
-  const cookie = youtubeCookies();
+async function innertube(endpoint, body, client, { usarCookies = true } = {}) {
+  const cookie = usarCookies ? youtubeCookies() : '';
   const headers = {
     'content-type': 'application/json',
     'user-agent': client.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
@@ -285,12 +285,24 @@ async function youtubeDirectAudio(videoId) {
   const cached = directCache.get(videoId);
   if (cached && Date.now() - cached.at < 4 * 3600_000) return cached;
   let ultimoError = null;
-  for (const client of INNERTUBE_CLIENTS) {
+  // En Render los clientes nativos con cookies devolvían
+  // LOGIN_REQUIRED; sin cookies a veces pasan (probado en local:
+  // ANDROID_VR entrega audio directo en <1 s). Se prueban ambas.
+  // Solo ANDROID_VR (con y sin cookies): probar los 6 clientes
+  // sumaba ~2 s muertos a cada play antes de caer a yt-dlp, y el
+  // resto ya se sabe que no entrega formatos desde Render. Ojo:
+  // googlevideo corta en 1 MB sin PO token (probado 2026-12-29),
+  // así que esta ruta solo sirve si eso cambia; yt-dlp manda.
+  const intentos = [
+    { client: INNERTUBE_CLIENTS[0], usarCookies: false },
+    { client: INNERTUBE_CLIENTS[0], usarCookies: true },
+  ];
+  for (const { client, usarCookies } of intentos) {
     try {
       const data = await innertube('player', {
         videoId,
         playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
-      }, client);
+      }, client, { usarCookies });
       const status = data?.playabilityStatus?.status;
       const formats = (data?.streamingData?.adaptiveFormats || [])
         .filter((f) => f.url && /^audio\//.test(f.mimeType || ''));
@@ -326,13 +338,16 @@ async function youtubeDirectAudio(videoId) {
 }
 
 // Descarga por rangos en paralelo y emite en orden (streaming real).
-function parallelRangeStream(url, size, { chunkSize = 512 * 1024, parallel = 4, maxBytes = MAX_AUDIO_BYTES } = {}) {
+function parallelRangeStream(url, size, { chunkSize = 512 * 1024, parallel = 2, maxBytes = MAX_AUDIO_BYTES } = {}) {
   const out = new PassThrough({ highWaterMark: 1024 * 1024 });
   let cancelled = false;
   (async () => {
     try {
       if (!size) {
-        const res = await fetch(url, { signal: AbortSignal.timeout(config.streamTimeoutMs) });
+        const res = await fetch(url, {
+          headers: { 'user-agent': 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L) gzip' },
+          signal: AbortSignal.timeout(config.streamTimeoutMs),
+        });
         if (!res.ok || !res.body) throw new Error(`googlevideo ${res.status}`);
         let total = 0;
         for await (const chunk of Readable.fromWeb(res.body)) {
@@ -352,10 +367,13 @@ function parallelRangeStream(url, size, { chunkSize = 512 * 1024, parallel = 4, 
         const start = i * chunkSize;
         const end = Math.min(size - 1, start + chunkSize - 1);
         const res = await fetch(url, {
-          headers: { range: `bytes=${start}-${end}` },
+          headers: {
+            range: `bytes=${start}-${end}`,
+            'user-agent': 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L) gzip',
+          },
           signal: AbortSignal.timeout(60_000),
         });
-        if (!res.ok) throw new Error(`googlevideo ${res.status}`);
+        if (!res.ok) { console.log(`⚡ googlevideo respondió ${res.status} al rango`); throw new Error(`googlevideo ${res.status}`); }
         return Buffer.from(await res.arrayBuffer());
       };
       const workers = Array.from({ length: Math.min(parallel, totalChunks) }, async () => {
@@ -404,13 +422,12 @@ export async function openYouTubeAudioFast(rawUrl) {
   if (direct.ext === 'm4a') {
     ({ stream, cancel } = parallelRangeStream(direct.url, direct.size));
   } else {
-    // Opus/webm: se convierte a Ogg/Opus con ffmpeg en streaming.
+    // Opus/webm: remux copy a Ogg/Opus (sin recodificar).
     const ranged = parallelRangeStream(direct.url, direct.size);
     cancel = ranged.cancel;
     const ffmpeg = spawn(config.ffmpegPath, [
       '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
-      '-vn', '-codec:a', 'libopus', '-b:a', '96k', '-application', 'audio',
-      '-f', 'ogg', 'pipe:1',
+      '-vn', '-codec:a', 'copy', '-f', 'ogg', 'pipe:1',
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
     ranged.stream.pipe(ffmpeg.stdin);
     ffmpeg.stdin.on('error', () => {});
@@ -468,22 +485,133 @@ async function searchInnertube(query, limit) {
   return results.length ? results : null;
 }
 
+
+// Info de YouTube en <1 s vía Innertube: videoDetails viene aunque
+// el cliente no pueda reproducir (MWEB/WEB en Render). Evita lanzar
+// un yt-dlp de info compitiendo por la 0.1 CPU con la descarga.
+async function youtubeInfoRapida(videoId, url) {
+  for (const client of [
+    { clientName: 'MWEB', clientVersion: '2.20250101.00.00' },
+    { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
+  ]) {
+    try {
+      const data = await innertube('player', { videoId }, client);
+      const d = data?.videoDetails;
+      if (d?.title) {
+        return {
+          id: videoId, title: d.title, url,
+          duration: Number(d.lengthSeconds) || 0,
+          uploader: d.author || '',
+          thumbnail: d.thumbnail?.thumbnails?.at(-1)?.url
+            || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          ext: 'm4a', filesize: 0, extractor: 'Youtube',
+          views: Number(d.viewCount) || 0,
+        };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+
+// ------------------------------------------------- ruta rápida TikTok
+// yt-dlp tarda ~8 s al primer byte en Render (arranque + extracción
+// en 0.1 CPU). La API pública de tikwm devuelve el CDN directo en
+// ~2 s y el video baja de ahí; si falla, se cae a yt-dlp.
+export function esTikTok(url) {
+  try {
+    return /(^|\.)tiktok\.com$/.test(new URL(url).hostname);
+  } catch { return false; }
+}
+const tikwmCache = new Map();
+async function tikwmDatos(url) {
+  const cached = tikwmCache.get(url);
+  if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.data;
+  const res = await fetch(
+    `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`,
+    {
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (!res.ok) throw new Error(`tikwm ${res.status}`);
+  const json = await res.json().catch(() => null);
+  const data = json?.code === 0 ? json.data : null;
+  if (!data?.play && !data?.music) throw new Error('tikwm sin media');
+  if (tikwmCache.size > 50) tikwmCache.clear();
+  tikwmCache.set(url, { at: Date.now(), data });
+  return data;
+}
+async function tiktokInfoRapida(url) {
+  const d = await tikwmDatos(url);
+  return {
+    id: d.id || '', title: d.title || 'TikTok', url,
+    duration: d.duration || 0,
+    uploader: d.author?.unique_id || d.author?.nickname || '',
+    thumbnail: d.cover || d.origin_cover || '',
+    ext: 'mp4', filesize: d.size || 0, extractor: 'TikTok',
+    views: d.play_count || 0,
+  };
+}
+/**
+ * Stream de TikTok vía tikwm (video sin marca de agua o música).
+ * Devuelve null si no es TikTok; lanza si tikwm falla (fallback yt-dlp).
+ */
+export async function openTikTokFast(rawUrl, { type = 'video' } = {}) {
+  const url = assertPublicUrl(rawUrl);
+  if (!esTikTok(url)) return null;
+  if (activeStreams >= config.maxConcurrentStreams) {
+    const error = new Error('Ya hay descargas en curso, espera a que termine una.');
+    error.status = 429;
+    throw error;
+  }
+  const d = await tikwmDatos(url);
+  const mediaUrl = type === 'audio' ? d.music : (d.hdplay || d.play);
+  if (!mediaUrl) throw new Error('tikwm sin ese tipo de media');
+  assertPublicUrl(mediaUrl);
+  const res = await fetchPublico(mediaUrl, {
+    headers: {
+      'user-agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
+      referer: 'https://www.tiktok.com/',
+    },
+    signal: AbortSignal.timeout(config.streamTimeoutMs),
+  });
+  if (!res.ok || !res.body) throw new Error(`CDN TikTok ${res.status}`);
+  activeStreams += 1;
+  const stream = Readable.fromWeb(res.body);
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    activeStreams = Math.max(0, activeStreams - 1);
+  };
+  stream.on('close', finish);
+  stream.on('error', finish);
+  console.log('⚡ TikTok vía tikwm (ruta rápida)');
+  return {
+    stream,
+    kill: () => { stream.destroy(); finish(); },
+    done: Promise.resolve({ stderr: '' }),
+    contentType: type === 'audio' ? 'audio/mpeg' : 'video/mp4',
+    ext: type === 'audio' ? 'mp3' : 'mp4',
+    title: d.title || 'TikTok',
+    contentLength: Number(res.headers.get('content-length')) || (type === 'video' ? d.size || 0 : 0),
+    duration: d.duration || 0,
+  };
+}
+
 /** Información de un enlace sin descargar nada. */
 const infoCache = new Map();
 export async function getInfo(rawUrl) {
   const url = assertPublicUrl(rawUrl);
   const videoId = youtubeId(url);
   if (videoId) {
-    try {
-      const direct = await youtubeDirectAudio(videoId);
-      return {
-        id: videoId, title: direct.title || 'Sin título', url,
-        duration: direct.duration, uploader: direct.uploader,
-        thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-        ext: direct.ext, filesize: direct.size, extractor: 'Youtube',
-        views: direct.views,
-      };
-    } catch {}
+    const rapida = await youtubeInfoRapida(videoId, url).catch(() => null);
+    if (rapida) return rapida;
+  }
+  if (esTikTok(url)) {
+    const tt = await tiktokInfoRapida(url).catch(() => null);
+    if (tt) return tt;
   }
   const cached = infoCache.get(url);
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.info;
@@ -567,20 +695,58 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
 
   let stream = ytdlp.stdout;
   let ffmpeg = null;
+  // ext/contentType se completan al oler el primer chunk (audio):
+  // api.js los lee recién cuando llega el primer byte.
+  const salida = { ext: type === 'audio' ? 'ogg' : 'mp4', contentType: null };
   if (type === 'audio') {
-    ffmpeg = spawn(
-      config.ffmpegPath,
-      // Opus rápido (sin recodificar a MP3, que era lo lento).
-      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
-       '-vn', '-codec:a', 'libopus', '-b:a', '96k', '-application', 'audio',
-       '-f', 'ogg', 'pipe:1'],
-      { stdio: ['pipe', 'pipe', 'pipe'] },
-    );
-    ytdlp.stdout.pipe(ffmpeg.stdin);
-    ffmpeg.stdin.on('error', () => {});
-    ffmpeg.stderr.on('data', () => {});
-    ffmpeg.stdout.on('error', () => {});
-    stream = ffmpeg.stdout;
+    // Recodificar a Opus en la 0.1 CPU de Render costaba ~27 s de
+    // reloj para una canción de 3:30. Según el formato real:
+    //  - WebM/Opus (lo normal en YouTube): remux copy a Ogg, sin
+    //    recodificar (~12x menos CPU, probado en local).
+    //  - M4A/MP3: pasa tal cual, WhatsApp los reproduce.
+    //  - Otro: recodifica con compression_level 0 (mitad de CPU).
+    const passthrough = new PassThrough({ highWaterMark: 1024 * 1024 });
+    stream = passthrough;
+    let decidido = false;
+    const decidir = (primerChunk) => {
+      if (decidido) return;
+      decidido = true;
+      const head = primerChunk || Buffer.alloc(0);
+      const esWebm = head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+      const esM4a = head.subarray(4, 8).toString() === 'ftyp';
+      const esMp3 = head.subarray(0, 3).toString() === 'ID3'
+        || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0);
+      if (esM4a || esMp3) {
+        salida.ext = esM4a ? 'm4a' : 'mp3';
+        salida.contentType = esM4a ? 'audio/mp4' : 'audio/mpeg';
+        if (head.length) passthrough.write(head);
+        ytdlp.stdout.pipe(passthrough);
+        return;
+      }
+      ffmpeg = spawn(
+        config.ffmpegPath,
+        esWebm
+          ? ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+             '-vn', '-codec:a', 'copy', '-f', 'ogg', 'pipe:1']
+          : ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+             '-vn', '-codec:a', 'libopus', '-b:a', '96k', '-application', 'audio',
+             '-compression_level', '0', '-f', 'ogg', 'pipe:1'],
+        { stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      ffmpeg.stdin.on('error', () => {});
+      ffmpeg.stderr.on('data', () => {});
+      ffmpeg.stdout.on('error', () => {});
+      ffmpeg.stdout.pipe(passthrough);
+      if (head.length) ffmpeg.stdin.write(head);
+      ytdlp.stdout.pipe(ffmpeg.stdin);
+    };
+    ytdlp.stdout.once('data', (chunk) => {
+      ytdlp.stdout.pause();
+      decidir(chunk);
+      ytdlp.stdout.resume();
+    });
+    ytdlp.stdout.once('end', () => { decidir(null); passthrough.end(); });
+    ytdlp.stdout.once('error', () => passthrough.destroy());
   }
 
   let finished = false;
@@ -601,26 +767,32 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
   timer.unref?.();
 
   const done = new Promise((resolve) => {
-    // Un proceso que falla emite 'error' Y 'close': contar una sola vez
-    // por proceso, si no done resolvía antes de que ffmpeg terminara.
-    const restantes = new Set(ffmpeg ? ['ytdlp', 'ffmpeg'] : ['ytdlp']);
-    const onClose = (quien) => () => {
-      restantes.delete(quien);
-      if (restantes.size === 0) {
-        finish();
-        resolve({ stderr: cleanYtdlpError(stderr) });
-      }
+    // yt-dlp cierra y, si hubo ffmpeg (puede nacer tras oler el
+    // primer chunk), se espera también su cierre.
+    let resuelto = false;
+    const cerrar = () => {
+      if (resuelto) return;
+      resuelto = true;
+      finish();
+      resolve({ stderr: cleanYtdlpError(stderr) });
     };
-    ytdlp.on('close', onClose('ytdlp'));
-    ytdlp.on('error', onClose('ytdlp'));
-    if (ffmpeg) {
-      ffmpeg.on('close', onClose('ffmpeg'));
-      ffmpeg.on('error', onClose('ffmpeg'));
-    }
+    const alCerrarYtdlp = () => {
+      if (ffmpeg && ffmpeg.exitCode === null && !ffmpeg.killed) {
+        ffmpeg.once('close', cerrar);
+        ffmpeg.once('error', cerrar);
+        setTimeout(cerrar, 5_000).unref?.();
+      } else cerrar();
+    };
+    ytdlp.once('close', alCerrarYtdlp);
+    ytdlp.once('error', alCerrarYtdlp);
   });
 
   stream.on('close', finish);
-  return { stream, kill, done };
+  return {
+    stream, kill, done,
+    get ext() { return salida.ext; },
+    get contentType() { return salida.contentType; },
+  };
 }
 
 /**

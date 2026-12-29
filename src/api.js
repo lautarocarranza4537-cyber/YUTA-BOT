@@ -19,7 +19,7 @@ import { Readable } from 'node:stream';
 import {
   getInfo, searchYouTube, openStream, openMediaFireStream,
   getActiveStreams, safeFilename, YOUTUBE_CLIENT_SETS,
-  openYouTubeAudioFast, MAX_AUDIO_BYTES,
+  openYouTubeAudioFast, openTikTokFast, MAX_AUDIO_BYTES,
 } from './downloader.js';
 import { Transform } from 'node:stream';
 import { openProviderStream } from './providers.js';
@@ -152,7 +152,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       // Esperar el primer byte antes de responder: si yt-dlp falla al
       // arrancar, se prueba el siguiente conjunto de clientes de
       // YouTube y recién al final los proveedores de respaldo.
-      const waitFirstChunk = (opened) => new Promise((resolve) => {
+      const waitFirstChunk = (opened, timeoutMs = 75_000) => new Promise((resolve) => {
         let settled = false;
         const settle = (chunk) => {
           if (settled) return;
@@ -168,7 +168,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         opened.done.then(() => setTimeout(() => settle(null), 250));
         // Si en 75 s no llega ni un byte, se abandona ese intento
         // en vez de dejar la petición colgada 10 minutos.
-        setTimeout(() => settle(null), 75_000).unref?.();
+        setTimeout(() => settle(null), timeoutMs).unref?.();
       });
 
       let opened = null;
@@ -178,6 +178,19 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         ? [null]
         : YOUTUBE_CLIENT_SETS.slice(0, 3);
       for (const clients of attempts) {
+        if (clients === attempts[0] && type !== 'file') {
+          // Ruta rápida TikTok (tikwm): primer byte en ~3 s vs ~8 s
+          // de yt-dlp en Render. Si no entrega en 12 s, yt-dlp.
+          try {
+            opened = await openTikTokFast(url, { type });
+          } catch { opened = null; }
+          if (opened) {
+            firstChunk = await waitFirstChunk(opened, 12_000);
+            if (firstChunk) break;
+            opened.kill();
+            opened = null;
+          }
+        }
         if (type === 'audio' && clients === attempts[0]) {
           // Ruta rápida Innertube (sin extracción yt-dlp de ~30 s).
           try {

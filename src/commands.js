@@ -16,6 +16,9 @@ import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-
 import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
+  resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
+} from './tiktok-stickers.js';
+import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
 
@@ -336,6 +339,22 @@ function encolarDescarga(sock, jid, message, fn) {
   return tarea.finally(() => { enCola -= 1; });
 }
 
+// Bloque de información de una descarga (canal, vistas, duración…).
+// En audio va en la tarjeta con imagen; en video va como caption
+// debajo del video, sin imagen previa (pedido de Lautaro).
+function textoInfoDescarga(info, target, type, tituloFallback = '') {
+  const titulo = info?.title || tituloFallback || 'Descarga';
+  const vistas = info?.views
+    ? info.views >= 1e6 ? `${(info.views / 1e6).toFixed(1)}M views`
+      : info.views >= 1e3 ? `${(info.views / 1e3).toFixed(1)}K views`
+      : `${info.views} views`
+    : '—';
+  const peso = info?.filesize
+    ? `≈ ${(info.filesize / 1024 / 1024).toFixed(1)} MB`
+    : info?.duration ? `≈ ${(info.duration * (type === 'audio' ? 16 : 120) / 1024).toFixed(1)} MB` : '—';
+  return `「✦」 *${titulo}*\n\n┊✦ Canal: *${info?.uploader || '—'}*\n┊✰ Vistas: *${vistas}*\n┊⏳ Duración: *${formatDuration(info?.duration || 0)}*\n┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*\n┊⚖️ Peso: *${peso}*\n┊🔗 Link: ${target}`;
+}
+
 async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false }) {
   if (!input) {
     return sock.sendMessage(jid, {
@@ -377,7 +396,9 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
     }
     registrarDescarga(tituloAudio || target, target, type);
-    const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${tituloAudio || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
+    const caption = sinTarjeta ? '✅ ¡Listo! 🌸'
+      : meta?.captionInfo ? `${meta.captionInfo}\n┊⚡ Desde caché`
+      : `🎬 *${tituloAudio || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
     if (type === 'audio') {
       const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
@@ -405,40 +426,37 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   });
   descargaPromise.catch(() => {});
 
-  // Tarjeta estilo bots grandes: banner de la canción + información.
-  if (!sinTarjeta && (type === 'audio' || type === 'video')) {
-    let info = found;
-    if (!info?.thumbnail) {
-      info = await fetch(`http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(target)}`, {
-        headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
-        signal: AbortSignal.timeout(30_000),
-      }).then((r) => r.json()).catch(() => null);
-      if (info && !info.ok) info = null;
-    }
-    const titulo = info?.title || knownTitle || 'Descargando';
+  // Información de la descarga, en paralelo con el stream.
+  // Audio (play): tarjeta con imagen + info, como siempre.
+  // Video (tt/ig/fb/mp4…): SIN imagen; la info va en el caption
+  // debajo del video (pedido de Lautaro el 2026-12-29).
+  let infoDescarga = null;
+  const infoPromise = (!sinTarjeta && (type === 'audio' || type === 'video'))
+    ? (async () => {
+      let info = found;
+      if (!info?.thumbnail) {
+        info = await fetch(`http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(target)}`, {
+          headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
+          signal: AbortSignal.timeout(30_000),
+        }).then((r) => r.json()).catch(() => null);
+        if (info && !info.ok) info = null;
+      }
+      return info;
+    })()
+    : Promise.resolve(null);
+  infoPromise.catch(() => {});
+
+  if (!sinTarjeta && type === 'audio') {
+    const info = await infoPromise;
+    infoDescarga = info;
     tituloAudio = tituloAudio || info?.title || '';
     artistaAudio = artistaAudio || info?.uploader || '';
-    if (type === 'audio' && !thumbUrl && info?.thumbnail) {
+    if (!thumbUrl && info?.thumbnail) {
       thumbUrl = info.thumbnail;
       portadaPromise = prepararPortada(thumbUrl);
     }
-    const vistas = info?.views
-      ? info.views >= 1e6 ? `${(info.views / 1e6).toFixed(1)}M views`
-        : info.views >= 1e3 ? `${(info.views / 1e3).toFixed(1)}K views`
-        : `${info.views} views`
-      : '—';
-    const peso = info?.filesize
-      ? `≈ ${(info.filesize / 1024 / 1024).toFixed(1)} MB`
-      : info?.duration ? `≈ ${(info.duration * (type === 'audio' ? 16 : 120) / 1024).toFixed(1)} MB` : '—';
-    const tarjeta =
-`「✦」 Descargando *${titulo}*
-
-┊✦ Canal: *${info?.uploader || '—'}*
-┊✰ Vistas: *${vistas}*
-┊⏳ Duración: *${formatDuration(info?.duration || 0)}*
-┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*
-┊⚖️ Peso: *${peso}*
-┊🔗 Link: ${target}`;
+    const tarjeta = textoInfoDescarga(info, target, type, knownTitle)
+      .replace('「✦」 *', '「✦」 Descargando *');
     let enviada = false;
     if (info?.thumbnail) {
       try {
@@ -458,16 +476,28 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     if (!enviada) {
       await sock.sendMessage(jid, { text: tarjeta }, { quoted: message });
     }
-  } else {
+  } else if (sinTarjeta || type === 'file') {
     await sock.sendMessage(jid, {
       text: `⏳ Descargando en stream directo${knownTitle ? `:\n*${knownTitle}*` : '…'}`,
     }, { quoted: message });
   }
+  // Video sin tarjeta: no se manda nada antes; el video llega con
+  // la información en su caption.
 
   const { stream, filename, title } = await descargaPromise;
   registrarDescarga(title || knownTitle || filename, target, type);
   const segundos = Math.max(1, Math.round((Date.now() - inicioDescarga) / 1000));
-  const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
+  let caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
+  if (!sinTarjeta && type === 'video') {
+    // La info se esperó en paralelo; tope corto para no frenar el
+    // envío si /api/info tarda (el stream ya viene descargando).
+    infoDescarga = await Promise.race([
+      infoPromise,
+      new Promise((r) => setTimeout(() => r(null), 12_000)),
+    ]).catch(() => null);
+    tituloAudio = tituloAudio || infoDescarga?.title || '';
+    caption = `${textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename)}\n┊🤖 ${config.botName} · ⏱️ ${segundos}s`;
+  }
 
   if ((type === 'audio' || type === 'video') && !asDocument) {
     // Streaming con tee a caché: WhatsApp sube mientras se descarga
@@ -546,6 +576,12 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     }
     origen.pipe(tee).pipe(salida);
     tee.on('error', (e) => salida.destroy(e));
+    if (type === 'video' && !sinTarjeta) {
+      guardarMetaCache(target, type, {
+        titulo: tituloAudio || title || '',
+        captionInfo: textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename),
+      });
+    }
     if (type === 'audio') {
       guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
       const portada = await portadaPromise?.catch(() => null);
@@ -626,7 +662,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -784,7 +820,7 @@ export async function handleCommand(sock, message, getState) {
     switch (command) {
       case 'ayuda': {
         let buscado = sinAcentos(input.toLowerCase().replace(/^¢/, '').trim().split(/\s+/)[0] || '');
-        const ALIAS_AYUDA = { s: 'sticker', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu2', misrecordatorios: 'recordatorios' };
+        const ALIAS_AYUDA = { s: 'sticker', ttstickers: 'ttsticker', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu2', misrecordatorios: 'recordatorios' };
         if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
           await reply({ text: `📋 Escribe *${p}menu* para el menú principal y *${p}menu2* para todos los comandos extra.\nEjemplo: *${p}ayuda* play` });
@@ -804,6 +840,7 @@ export async function handleCommand(sock, message, getState) {
           ultimas: 'Últimas canciones que pediste (memoria de la IA).',
           cache: 'Muestra cuánto ocupa la caché de descargas.',
           limpiarcache: 'Borra la caché de descargas.',
+          ttsticker: 'Trae los stickers de los comentarios de un TikTok (animados y estáticos). Ej: *' + p + 'ttsticker* <link del video>',
           sticker: 'Cita una imagen/video y escribe *' + p + 'sticker* (atajo: *' + p + 's*)',
           saud: 'Cita un video con sonido y escribe *' + p + 'saud* (sticker con audio, hasta 30s)',
           toaudio: 'Cita un video y te devuelve el audio MP3.',
@@ -1009,6 +1046,55 @@ export async function handleCommand(sock, message, getState) {
         await reply({
           text: `🎬 *${data.title}*\n👤 ${data.uploader || '—'}\n⏱️ ${formatDuration(data.duration)}\n💾 ${formatBytes(data.filesize)}\n🔗 ${data.url}`,
         });
+        break;
+      }
+
+      case 'ttsticker':
+      case 'ttstickers': {
+        const link = input.match(/https?:\/\/\S+/)?.[0];
+        if (!link) {
+          throw new Error(`Pega el link del TikTok. Ejemplo: *${p}ttsticker* https://vt.tiktok.com/…`);
+        }
+        await reply({ text: '🎭 Buscando stickers en los comentarios de ese TikTok…' });
+        const { id } = await resolverVideoTikTok(link);
+        const { stickers, totalComentarios, revisados } = await buscarStickersTikTok(id);
+        if (!stickers.length) {
+          await reply({
+            text: `😕 No encontré stickers en los comentarios de ese video (revisé ${revisados} de ${totalComentarios || revisados}). Puede que nadie haya comentado con stickers o que TikTok no los exponga en ese video.`,
+          });
+          break;
+        }
+        const aEnviar = stickers.slice(0, MAX_STICKERS_TT);
+        await reply({
+          text: `🎭 Encontré *${stickers.length}* sticker${stickers.length === 1 ? '' : 's'} único${stickers.length === 1 ? '' : 's'} en los comentarios${stickers.length > aEnviar.length ? `; te mando los primeros ${aEnviar.length}` : ''}. Van como stickers de WhatsApp (animados si el original se mueve)…`,
+        });
+        let enviados = 0;
+        for (const stickerTt of aEnviar) {
+          try {
+            const original = await descargarStickerTikTok(stickerTt.url);
+            // 512x512 con transparencia, conservando la animación.
+            // Si queda pesado, se reintenta con menos fps/calidad.
+            let webp = null;
+            for (const [fps, quality] of [[20, 70], [15, 55], [12, 40], [10, 28]]) {
+              webp = await ffmpegFromBuffer(original, 'webp', (inputFile) => [
+                '-hide_banner', '-loglevel', 'error', '-i', inputFile,
+                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,'
+                  + `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps},format=rgba`,
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
+                '-loop', '0', '-preset', 'default', '-an',
+                '-f', 'webp', 'pipe:1',
+              ]);
+              if (webp.length && webp.length <= 900_000) break;
+            }
+            if (!webp?.length) continue;
+            await sock.sendMessage(jid, { sticker: await conMetadataSticker(webp) });
+            enviados += 1;
+            await new Promise((r) => setTimeout(r, 350));
+          } catch {}
+        }
+        if (!enviados) {
+          throw new Error('Encontré stickers pero no pude descargarlos/convertirlos. Prueba de nuevo en un rato.');
+        }
         break;
       }
 

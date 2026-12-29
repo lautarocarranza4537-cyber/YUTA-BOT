@@ -308,3 +308,38 @@ incluye un archivo idéntico, no pasa nada.)
   cambia de forma. Harness: 428/428 comandos responden, play con
   portada+metadatos OK, backup/restaurar OK, rotación OK.
   npm run check OK (incluye src/backup.js).
+
+## Ronda 2026-12-29 05:51 — video sin imagen + ¢ttsticker
+- Descargas de video (tt/ig/fb/mp4/dl): ya no se manda la imagen/tarjeta
+  previa; el video llega solo con la información en el caption
+  (título, canal, vistas, duración, calidad, peso, link, tiempo).
+  La info se pide en paralelo al stream (tope 12 s) y queda guardada
+  en la meta de caché para repeticiones. `¢play` (audio) conserva su
+  tarjeta con imagen.
+- Nuevo `¢ttsticker <link TikTok>` (alias `¢ttstickers`): trae los
+  stickers de los comentarios (principales + respuestas), únicos,
+  hasta 30, animados o estáticos, convertidos a sticker WhatsApp
+  512x512 con metadata. Clave: la API web de comentarios solo expone
+  `cmt_sticker_struct` con User-Agent móvil. Nuevo módulo
+  `src/tiktok-stickers.js`.
+- Probado en local con el link real de Lautaro
+  (vt.tiktok.com/ZStMrreSe): 10 stickers únicos (7 animados,
+  3 estáticos), todos convertidos OK; `¢dl` de ese TikTok mandó solo
+  el video (1.68 MB) con la info en el caption, sin imagen.
+
+## Ronda velocidad 2026-12-29 06:00
+- Medido en Render: play primer byte 31 s / total 48 s; TikTok
+  primer byte 7.9 s (la transferencia es 0.6 s: manda la extracción
+  yt-dlp en 0.1 CPU). Separar la API a otro servicio free de Render
+  NO conviene: 750 h gratis/mes por workspace no alcanzan para dos
+  servicios despiertos, misma CPU e IP de datacenter.
+- TikTok rápido vía tikwm (info+stream, caché compartida 5 min,
+  fallback yt-dlp si no entrega en 12 s): dl local 18 s -> 4 s.
+- Info YouTube vía Innertube MWEB/WEB (<1 s, con duración/vistas) y
+  TikTok vía tikwm: ya no compite un yt-dlp de info con la descarga.
+- Audio sin recodificar: WebM/Opus remux copy a Ogg (~12x menos CPU
+  que libopus; en 0.1 CPU recodificar 3:30 costaba ~27 s de reloj),
+  M4A/MP3 pasan tal cual, resto libopus compression_level 0.
+- Innertube directo: googlevideo corta en 1 MB sin PO token
+  (probado); intentos recortados a ANDROID_VR con/sin cookies para
+  no sumar ~2 s muertos por play.
