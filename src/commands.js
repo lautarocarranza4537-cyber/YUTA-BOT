@@ -481,8 +481,8 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     if (type === 'audio') {
       const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
-        audio: cacheado, mimetype: voz ? 'audio/ogg; codecs=opus' : mimetypeAudio(cacheado),
-        ...(voz ? { ptt: true } : {}),
+        audio: cacheado, mimetype: mimetypeAudio(cacheado),
+        ...(voz && mimetypeAudio(cacheado).startsWith('audio/ogg') ? { ptt: true } : {}),
         fileName: safeFilename(tituloAudio || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : mimetypeAudio(cacheado) === 'audio/mp4' ? 'm4a' : 'ogg'),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
@@ -637,7 +637,20 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     const mimeAudio = type === 'audio' ? mimetypeAudio(primerChunk) : '';
     const tituloFinal = tituloAudio || title || '';
     let origen = fuente;
-    if (type === 'audio' && tituloFinal && (mimeAudio.startsWith('audio/ogg') || mimeAudio === 'audio/mpeg')) {
+    if (type === 'audio' && voz && !mimeAudio.startsWith('audio/ogg')) {
+      // Nota de voz: WhatsApp exige Ogg/Opus real; SoundCloud entrega
+      // MP3 y etiquetarlo como opus hace que el archivo falle.
+      const ff = spawn(config.ffmpegPath, [
+        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
+        '-ac', '1', '-ar', '48000', '-codec:a', 'libopus',
+        '-b:a', '64k', '-compression_level', '0', '-f', 'ogg', 'pipe:1',
+      ], { stdio: ['pipe', 'pipe', 'pipe'] });
+      ff.stderr.on('data', () => {});
+      ff.stdin.on('error', () => {});
+      ff.on('error', (e) => salida.destroy(e));
+      fuente.pipe(ff.stdin);
+      origen = ff.stdout;
+    } else if (type === 'audio' && tituloFinal && (mimeAudio.startsWith('audio/ogg') || mimeAudio === 'audio/mpeg')) {
       const ff = spawn(config.ffmpegPath, [
         '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
         '-codec:a', 'copy',
