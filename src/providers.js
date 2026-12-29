@@ -214,3 +214,51 @@ export async function openAlyacoreStream(url, { type }) {
     provider: 'alyacore',
   };
 }
+
+/** Invidious público con API viva (verificado 2026-12-29 con
+ * sgjA4O76lSc: metadata + audio googlevideo 206 ftyp). Sin key.
+ * Instancias configurables con INVIDIOUS_INSTANCES (coma). */
+export async function openInvidiousStream(url, { type }) {
+  if (!isYouTube(url)) return null;
+  let videoId = '';
+  try {
+    const u = new URL(url);
+    videoId = u.searchParams.get('v') || u.pathname.split('/').filter(Boolean).pop() || '';
+  } catch { return null; }
+  if (!/^[\w-]{6,20}$/.test(videoId)) return null;
+  const instancias = (process.env.INVIDIOUS_INSTANCES
+    || 'https://yt.chocolatemoo53.com').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const base of instancias) {
+    try {
+      const res = await fetch(`${base}/api/v1/videos/${videoId}`, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok) continue;
+      const datos = await res.json().catch(() => null);
+      const formatos = datos?.adaptiveFormats || [];
+      const candidatos = formatos.filter((f) => f.url
+        && (type === 'audio' ? /^audio\//.test(f.type || '') : /^video\//.test(f.type || '')));
+      candidatos.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      // Audio: preferir m4a (itag 140) si existe; si no, el de mayor bitrate.
+      const elegido = type === 'audio'
+        ? (candidatos.find((f) => String(f.itag) === '140') || candidatos[0])
+        : candidatos.find((f) => /mp4/.test(f.type || '')) || candidatos[0];
+      if (!elegido?.url) continue;
+      assertPublicUrl(elegido.url);
+      const media = await fetchPublico(elegido.url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
+        signal: AbortSignal.timeout(config.streamTimeoutMs),
+      });
+      if (!media.ok || !media.body) continue;
+      console.log(`⬇️ Descarga vía Invidious: ${new URL(base).hostname}`);
+      return {
+        stream: media.body,
+        title: datos.title || '',
+        contentLength: media.headers.get('content-length'),
+        provider: 'invidious',
+      };
+    } catch { /* siguiente instancia */ }
+  }
+  return null;
+}
