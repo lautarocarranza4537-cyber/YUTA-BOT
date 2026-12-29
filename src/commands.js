@@ -380,7 +380,7 @@ function textoInfoDescarga(info, target, type, tituloFallback = '') {
   return `「✦」 *${titulo}*\n\n┊✦ Canal: *${info?.uploader || '—'}*\n┊✰ Vistas: *${vistas}*\n┊⏳ Duración: *${formatDuration(info?.duration || 0)}*\n┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*\n┊⚖️ Peso: *${peso}*\n┊🔗 Link: ${target}`;
 }
 
-async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false }) {
+async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false }) {
   if (!input) {
     return sock.sendMessage(jid, {
       text: `✿ Escribe un enlace o una búsqueda.\nEjemplo: *${p}${label}* lofi hip hop`,
@@ -481,7 +481,8 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     if (type === 'audio') {
       const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
-        audio: cacheado, mimetype: mimetypeAudio(cacheado),
+        audio: cacheado, mimetype: voz ? 'audio/ogg; codecs=opus' : mimetypeAudio(cacheado),
+        ...(voz ? { ptt: true } : {}),
         fileName: safeFilename(tituloAudio || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : mimetypeAudio(cacheado) === 'audio/mp4' ? 'm4a' : 'ogg'),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
@@ -662,7 +663,8 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
       const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
-        audio: { stream: salida }, mimetype: mimeAudio,
+        audio: { stream: salida }, mimetype: voz ? 'audio/ogg; codecs=opus' : mimeAudio,
+        ...(voz ? { ptt: true } : {}),
         fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), mimeAudio === 'audio/mpeg' ? 'mp3' : mimeAudio === 'audio/mp4' ? 'm4a' : 'ogg'),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
@@ -684,6 +686,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     return sock.sendMessage(jid, {
       audio: { stream },
       mimetype: 'audio/ogg; codecs=opus',
+      ...(voz ? { ptt: true } : {}),
       fileName: filename,
     }, { quoted: message });
   }
@@ -704,6 +707,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
 
 const DOWNLOAD_COMMANDS = {
   play: { type: 'audio' },
+  playaudio: { type: 'audio', voz: true },
   yt: { type: 'audio' },
   ytaudio: { type: 'audio' },
   mp4: { type: 'video' },
