@@ -759,7 +759,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1608,7 +1608,7 @@ export async function handleCommand(sock, message, getState) {
           // wa-sticker-formatter: re-codifica con sharp y mata la
           // animación (quedaba estático/en blanco).
           webp = null;
-          for (const [fps, quality, dur] of [[12, 55, 10], [10, 40, 8], [8, 30, 6], [6, 20, 5]]) {
+          for (const [fps, quality, dur] of [[12, 55, 10], [10, 40, 8], [8, 30, 6], [6, 20, 5], [5, 12, 4]]) {
             webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
               '-hide_banner', '-loglevel', 'error', '-i', input,
               '-t', String(dur),
@@ -1617,10 +1617,10 @@ export async function handleCommand(sock, message, getState) {
               '-loop', '0', '-preset', 'default', '-an',
               '-f', 'webp', 'pipe:1',
             ]).catch(() => null);
-            if (webp?.length && webp.length <= 480_000) break;
+            if (webp?.length && webp.length <= 450_000) break;
           }
           if (!webp?.length) throw new Error('No se pudo crear el sticker de ese video.');
-          await reply({ sticker: webp });
+          await reply({ sticker: webp, isAnimated: true });
         } else {
           webp = await ffmpegFromBuffer(media.buffer, 'jpg', (input) => [
             '-hide_banner', '-loglevel', 'error', '-i', input,
@@ -1649,7 +1649,7 @@ export async function handleCommand(sock, message, getState) {
         // reintentos bajando fps/calidad/duración hasta entrar.
         let webp = null;
         let duracion = 15;
-        for (const [fps, quality, dur] of [[12, 55, 15], [10, 40, 12], [8, 30, 10], [6, 20, 8], [5, 15, 6]]) {
+        for (const [fps, quality, dur] of [[12, 55, 15], [10, 40, 12], [8, 30, 10], [6, 20, 8], [5, 15, 6], [5, 10, 4]]) {
           duracion = dur;
           webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
             '-hide_banner', '-loglevel', 'error', '-i', input,
@@ -1677,7 +1677,45 @@ export async function handleCommand(sock, message, getState) {
           await reply({ text: '⚠️ Ese video no tiene audio, te lo dejé como sticker normal.' });
           break;
         }
-        await reply({ sticker: webp, sound });
+        await reply({ sticker: webp, isAnimated: true, sound });
+        break;
+      }
+
+      case 'shazam': {
+        const media = await downloadQuotedMedia(sock, message);
+        if (!media || !['video', 'audio'].includes(media.kind)) {
+          throw new Error(`Cita un video o audio con música y escribe *${p}shazam*.`);
+        }
+        await reply({ text: '🎧 Escuchando… identificando la canción.' });
+        const { writeFileSync, unlinkSync } = await import('node:fs');
+        const { tmpdir } = await import('node:os');
+        const { join } = await import('node:path');
+        const wav = await ffmpegFromBuffer(media.buffer, media.kind === 'video' ? 'mp4' : 'ogg', (input) => [
+          '-hide_banner', '-loglevel', 'error', '-i', input,
+          '-t', '12', '-vn', '-ac', '1', '-ar', '44100', '-f', 'wav', 'pipe:1',
+        ]).catch(() => null);
+        if (!wav?.length) throw new Error('Ese archivo no tiene audio para identificar.');
+        const tmp = join(tmpdir(), `yuta-shazam-${Date.now()}.wav`);
+        writeFileSync(tmp, wav);
+        try {
+          const { Shazam } = await import('node-shazam');
+          const res = await new Shazam().recognise(tmp, 'es-ES');
+          const track = res?.track;
+          if (!track) {
+            await reply({ text: '😕 No pude identificar la canción. Prueba con un fragmento donde la música se escuche más clara.' });
+            break;
+          }
+          const album = track.sections?.flatMap((sec) => sec.metadata || [])
+            .find((m) => /album|álbum/i.test(m.title || ''))?.text;
+          const genero = track.genres?.primary;
+          await reply({ text:
+            `🎵 *${track.title}*\n👤 ${track.subtitle}` +
+            (album ? `\n💿 Álbum: ${album}` : '') +
+            (genero ? `\n🎼 Género: ${genero}` : '') +
+            (track.url ? `\n🔗 ${track.url}` : '') +
+            `\n\n▶️ Escúchala: *${p}play* ${track.subtitle} ${track.title}`,
+          });
+        } finally { try { unlinkSync(tmp); } catch {} }
         break;
       }
 

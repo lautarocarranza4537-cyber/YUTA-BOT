@@ -28,6 +28,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}tt • ${p}ig • ${p}fb • ${p}x* <link> · *${p}mf • ${p}mg • ${p}drive*
 ᰔᩚ *${p}ytsearch • ${p}ttsearch* <nombre> > ✦ Buscar y elegir
 ᰔᩚ *${p}apk • ${p}mcpedl • ${p}imagen • ${p}letra* <nombre>
+ᰔᩚ *${p}shazam* (cita un video con música)
 ᰔᩚ *${p}historial • ${p}otravez • ${p}ultimas* > ✦ Repetir descargas
 • :･ﾟ⊹˚• \`『 Stickers 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
