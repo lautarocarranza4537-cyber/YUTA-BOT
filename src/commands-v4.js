@@ -307,10 +307,35 @@ const GIF_MAP = {
   wink:'wink', blush:'blush', angry:'angry', sleep:'sleep', dormir:'sleep', eat:'eat',
   comer:'eat', run:'run', correr:'run', sing:'sing', cantar:'sing', love:'love', amor:'love',
 };
+
+const FRASES = {
+  hug:'abrazó a', abrazar:'abrazó a', kiss:'besó a', besar:'besó a', slap:'le dio una bofetada a',
+  punch:'le dio un puñetazo a', golpear:'le dio un puñetazo a', pat:'acarició a', poke:'tocó a',
+  bite:'mordió a', morder:'mordió a', kick:'pateó a', kill:'mató a', matar:'mató a',
+  tickle:'le hizo cosquillas a', cosquillas:'le hizo cosquillas a', cuddle:'se acurrucó con',
+  acurrucar:'se acurrucó con', handhold:'le agarró la mano a', lick:'lamió a', lamer:'lamió a',
+  bully:'molestó a', molestar:'molestó a', bonk:'le dio un bonk a', push:'empujó a', empujar:'empujó a',
+  highfive:'chocó los cinco con', chocar:'chocó los cinco con', wave:'saludó a', saludar:'saludó a',
+  comfort:'consoló a', consolar:'consoló a', blowkiss:'le mandó un besito a', besito:'le mandó un besito a',
+  happy:'está feliz', feliz:'está feliz', sad:'está triste', triste:'está triste',
+  angry:'está enojado', cry:'está llorando', llorar:'está llorando', laugh:'se está riendo',
+  dance:'está bailando', bailar:'está bailando', sleep:'se durmió', dormir:'se durmió',
+  blush:'está sonrojado', wink:'guiñó el ojo', smile:'está sonriendo', sonreir:'está sonriendo',
+  love:'está enamorado', amor:'está enamorado', shy:'está tímido', timido:'está tímido',
+  scared:'está asustado', asustado:'está asustado', bored:'está aburrido', aburrido:'está aburrido',
+};
+
 const gifCache = new Map();
-async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant }) {
+async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, message }) {
   if (!mentions?.length && quotedParticipant) mentions = [quotedParticipant];
   const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
+  const remitente = message?.key?.participant || message?.key?.remoteJid || '';
+  const frase = FRASES[nombre];
+  if (frase) {
+    const yo = remitente ? `@${remitente.split('@')[0]}` : 'Alguien';
+    texto = destino ? `${yo} ${frase}${destino} (づ｡•́‿•̀｡)づ` : `${yo} ${frase} (✿◠‿◠)`;
+    mentions = [...new Set([remitente, ...(mentions || [])].filter(Boolean))];
+  }
   const claveGif = GIF_MAP[nombre] || nombre;
   const cacheado = gifCache.get(claveGif);
   if (cacheado) {
