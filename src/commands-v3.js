@@ -305,7 +305,7 @@ cmd('velocidad', async ({ reply }) => {
 });
 
 // ------------------------------------------------------------- menú v3
-cmd(['menu2', 'extras', 'comandos2'], async ({ reply }) => reply({ text:
+cmd(['extras', 'comandos2'], async ({ reply }) => reply({ text:
 `🌸⚔️ *Comandos extra de ${config.botName}* ⚔️🌸
 
 📥 *Descargas:* ${p}play ${p}mp4 ${p}dl ${p}tiktok ${p}instagram ${p}historial ${p}otravez ${p}ultimas ${p}cache ${p}limpiarcache

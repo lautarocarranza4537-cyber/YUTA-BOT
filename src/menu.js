@@ -50,7 +50,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}reload • ${p}salud • ${p}pfp* > ✦ Conexión, estado, foto de perfil
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}tagall • ${p}admins • ${p}close • ${p}encuesta*
-✿ *${p}menu2* = todos los comandos · Ej: *${p}play* lofi`;
+✿ Ej: *${p}play* lofi`;
 }
 
 export function botInfoText(state) {

@@ -856,7 +856,7 @@ function interpretarCocardo(text) {
   if (criptoMatch) return { command: 'cripto', input: criptoMatch[1].toLowerCase() };
   const primera = sinUrl.split(/\s+/)[0].toLowerCase();
   const mapa = {
-    menu: 'menu', menú: 'menu', ayuda: 'menu', comandos: 'menu2',
+    menu: 'menu', menú: 'menu', ayuda: 'menu', comandos: 'menu',
     hola: 'hola', chau: 'chau', gracias: 'gracias', ping: 'ping',
     sticker: 'sticker', saud: 'saud', owner: 'owner', creador: 'owner',
     perfil: 'perfil', clima: 'clima', dolar: 'dolar', dólar: 'dolar',
@@ -1332,7 +1332,7 @@ export async function handleCommand(sock, message, getState) {
     const CATEGORIAS = {
       descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}sp* <link|nombre> > Spotify · *${p}sc* <link|nombre> > SoundCloud rápido\nᰔᩚ *${p}ttsearch* <nombre> > Buscar TikTok y descargar\nᰔᩚ *${p}fb* <link|nombre> > Facebook (álbum si es nombre)\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
       stickers: ['🌸 Stickers', `ᰔᩚ *${p}sticker* (cita imagen/video) o *${p}s*\nᰔᩚ *${p}saud* (cita video) > Sticker con audio\nᰔᩚ *${p}hd* (cita imagen) > Mejorar calidad\nᰔᩚ *${p}toaudio* / *${p}toimage* (cita media)\nᰔᩚ *${p}setbanner* (cita imagen/GIF) > Foto del menú`],
-      juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*\nᰔᩚ *${p}menu2* > Todos los juegos y extras`],
+      juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*`],
       herramientas: ['🛠️ Herramientas', `ᰔᩚ *${p}clima* <ciudad> · *${p}dolar* · *${p}noticias*\nᰔᩚ *${p}wiki* <tema> · *${p}recordar* · *${p}notas*\nᰔᩚ *${p}ia* <pregunta> · *${p}ayuda* <comando>\nᰔᩚ *${p}backup* · *${p}botinfo* · *${p}ping*`],
       grupos: ['👥 Grupos', `ᰔᩚ *${p}tagall* · *${p}admins* · *${p}close* / *${p}open*\nᰔᩚ *${p}encuesta* · *${p}kick* · *${p}promote*`],
       ia: ['🤖 IA', `ᰔᩚ *${p}ia* <pregunta> > Habla con la IA\nᰔᩚ Sin prefijo: *cocardo, hola* / *cocardo descarga* <canción>\nᰔᩚ *${p}ultimas* > Canciones que pediste`],
@@ -1377,10 +1377,10 @@ export async function handleCommand(sock, message, getState) {
     switch (command) {
       case 'ayuda': {
         let buscado = sinAcentos(input.toLowerCase().replace(/^¢/, '').trim().split(/\s+/)[0] || '');
-        const ALIAS_AYUDA = { s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu2', misrecordatorios: 'recordatorios' };
+        const ALIAS_AYUDA = { s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu', misrecordatorios: 'recordatorios' };
         if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
-          await reply({ text: `📋 Escribe *${p}menu* para el menú principal y *${p}menu2* para todos los comandos extra.\nEjemplo: *${p}ayuda* play` });
+          await reply({ text: `📋 Escribe *${p}menu* para ver el menú.\nEjemplo: *${p}ayuda* play` });
           break;
         }
         const DESCRIPCIONES = {
