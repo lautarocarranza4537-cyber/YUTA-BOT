@@ -43,6 +43,17 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 </main></body></html>`);
   });
 
+  app.get('/codigo', (_req, res) => {
+    const code = globalThis.__yutaCodigo?.();
+    res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Código ${config.botName}</title></head>
+<body style="font-family:system-ui;background:#1a0512;color:#ffe4f1;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center">
+<main><h1>🌸⚔️ ${config.botName}</h1>
+${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weight:800;letter-spacing:3px">${code.slice(0,4)}-${code.slice(4)}</p><p>Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono.</p>`
+: `<p>Generando código… esta página se recarga sola.</p><script>setTimeout(()=>location.reload(),10000)</script>`}
+</main></body></html>`);
+  });
+
   app.get('/health', (_req, res) => {
     res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState() });
   });

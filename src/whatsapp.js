@@ -25,6 +25,7 @@ let lastPairingCodeAt = 0;
 let pairingBackoffUntil = 0;
 export const getWhatsAppState = () => state;
 globalThis.__yutaPairing = (phone) => requestPairingCodeFor(phone);
+globalThis.__yutaCodigo = () => (lastPairingCode && Date.now() - lastPairingCodeAt < 2*60*1000) ? lastPairingCode : null;
 
 /**
  * Pide un código de vinculación para la página web. Solo acepta el
@@ -54,6 +55,7 @@ export async function requestPairingCodeFor(phoneRaw) {
     lastPairingCode = code;
     lastPairingCodeAt = Date.now();
     state = 'esperando código de vinculación';
+    lastPairingCode = code; lastPairingCodeAt = Date.now();
     printPairingCode(code);
     return { code, reused: false };
   } catch (error) {
