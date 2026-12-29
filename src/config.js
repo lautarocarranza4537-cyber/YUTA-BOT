@@ -45,7 +45,7 @@ export const config = {
   maxDownloadMb: intEnv('MAX_DOWNLOAD_MB', 50),
   maxDocumentMb: intEnv('MAX_DOCUMENT_MB', 100),
   maxDurationSec: intEnv('MAX_DURATION_SEC', 900),
-  maxConcurrentStreams: intEnv('MAX_CONCURRENT_STREAMS', 2),
+  maxConcurrentStreams: intEnv('MAX_CONCURRENT_STREAMS', 1),
   streamTimeoutMs: intEnv('STREAM_TIMEOUT_MS', 10 * 60 * 1000),
 
   ytdlpPath: process.env.YTDLP_PATH || 'yt-dlp',

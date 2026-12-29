@@ -19,7 +19,7 @@ export function menuText(state = 'conectado') {
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +440 · ✎ Prefijo » *${p}*
+│✧ Comandos » +250 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}play • ${p}mp4* > ✦ Música/video de YouTube

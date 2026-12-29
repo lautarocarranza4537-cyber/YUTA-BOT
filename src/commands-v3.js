@@ -362,8 +362,8 @@ cmd(['menu2', 'extras', 'comandos2'], async ({ reply }) => reply({ text:
 
 📥 *Descargas:* ${p}play ${p}mp4 ${p}dl ${p}tiktok ${p}instagram ${p}historial ${p}otravez ${p}ultimas ${p}cache ${p}limpiarcache
 🤖 *IA:* ${p}ia (o di "yuta ..." sin prefijo) · ${p}ayuda <comando> · ${p}botinfo
-💬 *Diversión:* ${p}hola ${p}chiste ${p}dato ${p}abrazo ${p}dance ${p}amor ${p}suerte ${p}destino
-🔤 *Texto:* ${p}mayus ${p}reverso ${p}leet ${p}binario ${p}base64 ${p}morse ${p}contar
+💬 *Diversión:* ${p}hola ${p}chiste ${p}dato ${p}abrazo ${p}dance ${p}amor ${p}suerte
+🔤 *Texto:* ${p}mayus ${p}reverso ${p}binario ${p}base64 ${p}morse ${p}contar
 🧮 *Matemática:* ${p}suma ${p}calcular ${p}raiz ${p}primo ${p}fibonacci ${p}d20 ${p}random
 🔄 *Conversiones:* ${p}celsius ${p}kmamillas ${p}kgalibras ${p}segundos
 🎮 *Juegos:* ${p}ppt ${p}adivina ${p}slot ${p}ruleta ${p}ahorcado ${p}tateti ${p}trivia

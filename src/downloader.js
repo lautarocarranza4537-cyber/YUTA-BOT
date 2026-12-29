@@ -10,7 +10,9 @@
 // queremos evitar en Render.
 
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import { Readable } from 'node:stream';
 import { config } from './config.js';
 
@@ -189,10 +191,293 @@ function normalizeInfo(info, fallbackUrl) {
   };
 }
 
+
+// ------------------------------------------------- ruta rápida YouTube
+// yt-dlp tarda ~30 s solo en extraer (arranque Python + desafíos JS).
+// La API interna de YouTube (Innertube) con las cookies del owner da la
+// URL directa de audio en <1 s; después se baja por rangos en paralelo
+// (googlevideo limita cada conexión, con rangos va mucho más rápido).
+// Si algo falla, se cae a yt-dlp como antes.
+export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+
+let cookieHeaderCache = null;
+function youtubeCookies() {
+  if (cookieHeaderCache !== null) return cookieHeaderCache;
+  cookieHeaderCache = '';
+  try {
+    const file = writableCookies();
+    if (!file) return cookieHeaderCache;
+    const pares = [];
+    for (const linea of readFileSync(file, 'utf8').split('\n')) {
+      const limpia = linea.replace(/^#HttpOnly_/, '');
+      if (!limpia || limpia.startsWith('#')) continue;
+      const partes = limpia.split('\t');
+      if (partes.length >= 7 && /youtube\.com$/.test(partes[0].replace(/^\./, ''))) {
+        pares.push(`${partes[5]}=${partes[6].trim()}`);
+      }
+    }
+    cookieHeaderCache = pares.join('; ');
+  } catch {}
+  return cookieHeaderCache;
+}
+
+function sapisidHash(cookie) {
+  const sapisid = cookie.match(/(?:^|;\s*)SAPISID=([^;]+)/)?.[1]
+    || cookie.match(/(?:^|;\s*)__Secure-3PAPISID=([^;]+)/)?.[1];
+  if (!sapisid) return '';
+  const ts = Math.floor(Date.now() / 1000);
+  const hash = createHash('sha1').update(`${ts} ${sapisid} https://www.youtube.com`).digest('hex');
+  return `SAPISIDHASH ${ts}_${hash}`;
+}
+
+const INNERTUBE_CLIENTS = [
+  { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
+  { clientName: 'TVHTML5', clientVersion: '7.20250101.00.00' },
+  { clientName: 'ANDROID_VR', clientVersion: '1.62.27', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12' },
+];
+
+async function innertube(endpoint, body, client) {
+  const cookie = youtubeCookies();
+  const headers = {
+    'content-type': 'application/json',
+    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    'x-youtube-client-name': client.clientName === 'WEB' ? '1' : client.clientName === 'TVHTML5' ? '7' : '28',
+    'x-youtube-client-version': client.clientVersion,
+    origin: 'https://www.youtube.com',
+  };
+  if (cookie) {
+    headers.cookie = cookie;
+    const auth = sapisidHash(cookie);
+    if (auth) headers.authorization = auth;
+  }
+  const res = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    method: 'POST', headers, signal: AbortSignal.timeout(12_000),
+    body: JSON.stringify({
+      context: { client: { ...client, hl: 'es', gl: 'AR' } },
+      ...body,
+    }),
+  });
+  if (!res.ok) throw new Error(`Innertube ${res.status}`);
+  return res.json();
+}
+
+export function youtubeId(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname === 'youtu.be') return u.pathname.slice(1) || null;
+    if (/(^|\.)youtube\.com$/.test(u.hostname)) {
+      return u.searchParams.get('v')
+        || u.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)/)?.[1]
+        || null;
+    }
+  } catch {}
+  return null;
+}
+
+// URL directa cacheada (las de googlevideo duran ~6 h).
+const directCache = new Map();
+async function youtubeDirectAudio(videoId) {
+  const cached = directCache.get(videoId);
+  if (cached && Date.now() - cached.at < 4 * 3600_000) return cached;
+  let ultimoError = null;
+  for (const client of INNERTUBE_CLIENTS) {
+    try {
+      const data = await innertube('player', {
+        videoId,
+        playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
+      }, client);
+      const status = data?.playabilityStatus?.status;
+      const formats = (data?.streamingData?.adaptiveFormats || [])
+        .filter((f) => f.url && /^audio\//.test(f.mimeType || ''));
+      if (status !== 'OK' || !formats.length) {
+        ultimoError = new Error(data?.playabilityStatus?.reason || 'Sin formatos de audio');
+        continue;
+      }
+      // m4a (itag 140) se envía tal cual a WhatsApp, sin ffmpeg.
+      const elegido = formats.find((f) => f.itag === 140)
+        || formats.filter((f) => /mp4a/.test(f.mimeType)).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]
+        || formats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+      const info = {
+        at: Date.now(),
+        url: elegido.url,
+        mimeType: (elegido.mimeType || 'audio/mp4').split(';')[0],
+        ext: /mp4a|audio\/mp4/.test(elegido.mimeType) ? 'm4a' : 'webm',
+        size: Number(elegido.contentLength) || 0,
+        title: data.videoDetails?.title || '',
+        duration: Number(data.videoDetails?.lengthSeconds) || 0,
+        uploader: data.videoDetails?.author || '',
+        views: Number(data.videoDetails?.viewCount) || 0,
+      };
+      if (directCache.size > 100) directCache.clear();
+      directCache.set(videoId, info);
+      return info;
+    } catch (error) {
+      ultimoError = error;
+    }
+  }
+  throw ultimoError || new Error('Innertube no entregó el audio.');
+}
+
+// Descarga por rangos en paralelo y emite en orden (streaming real).
+function parallelRangeStream(url, size, { chunkSize = 512 * 1024, parallel = 4, maxBytes = MAX_AUDIO_BYTES } = {}) {
+  const out = new PassThrough({ highWaterMark: 1024 * 1024 });
+  let cancelled = false;
+  (async () => {
+    try {
+      if (!size) {
+        const res = await fetch(url, { signal: AbortSignal.timeout(config.streamTimeoutMs) });
+        if (!res.ok || !res.body) throw new Error(`googlevideo ${res.status}`);
+        let total = 0;
+        for await (const chunk of Readable.fromWeb(res.body)) {
+          if (cancelled) return;
+          total += chunk.length;
+          if (total > maxBytes) throw new Error(`Pesa más de ${Math.round(maxBytes / 1024 / 1024)} MB, el límite de play.`);
+          if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        }
+        out.end();
+        return;
+      }
+      const totalChunks = Math.ceil(size / chunkSize);
+      const pending = new Map();
+      let nextFetch = 0;
+      let nextEmit = 0;
+      const fetchChunk = async (i) => {
+        const start = i * chunkSize;
+        const end = Math.min(size - 1, start + chunkSize - 1);
+        const res = await fetch(url, {
+          headers: { range: `bytes=${start}-${end}` },
+          signal: AbortSignal.timeout(60_000),
+        });
+        if (!res.ok) throw new Error(`googlevideo ${res.status}`);
+        return Buffer.from(await res.arrayBuffer());
+      };
+      const workers = Array.from({ length: Math.min(parallel, totalChunks) }, async () => {
+        while (!cancelled && nextFetch < totalChunks) {
+          const i = nextFetch++;
+          pending.set(i, await fetchChunk(i));
+          while (pending.has(nextEmit)) {
+            const buf = pending.get(nextEmit);
+            pending.delete(nextEmit);
+            nextEmit += 1;
+            if (!out.write(buf)) await new Promise((r) => out.once('drain', r));
+          }
+        }
+      });
+      await Promise.all(workers);
+      if (!cancelled) out.end();
+    } catch (error) {
+      if (!cancelled) out.destroy(error);
+    }
+  })();
+  return { stream: out, cancel: () => { cancelled = true; out.destroy(); } };
+}
+
+/**
+ * Audio de YouTube por la ruta rápida. Devuelve null si no aplica
+ * (no es YouTube) y lanza si Innertube falla (el caller cae a yt-dlp).
+ */
+export async function openYouTubeAudioFast(rawUrl) {
+  const videoId = youtubeId(rawUrl);
+  if (!videoId) return null;
+  if (activeStreams >= config.maxConcurrentStreams) {
+    const error = new Error('Ya hay descargas en curso, espera a que termine una.');
+    error.status = 429;
+    throw error;
+  }
+  const direct = await youtubeDirectAudio(videoId);
+  if (direct.size > MAX_AUDIO_BYTES) {
+    const error = new Error(`Esa canción pesa ${(direct.size / 1024 / 1024).toFixed(1)} MB y el límite de play es 20 MB.`);
+    error.status = 413;
+    error.definitivo = true;
+    throw error;
+  }
+  activeStreams += 1;
+  let stream;
+  let cancel = () => {};
+  if (direct.ext === 'm4a') {
+    ({ stream, cancel } = parallelRangeStream(direct.url, direct.size));
+  } else {
+    // Opus/webm: se convierte a Ogg/Opus con ffmpeg en streaming.
+    const ranged = parallelRangeStream(direct.url, direct.size);
+    cancel = ranged.cancel;
+    const ffmpeg = spawn(config.ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+      '-vn', '-codec:a', 'libopus', '-b:a', '96k', '-application', 'audio',
+      '-f', 'ogg', 'pipe:1',
+    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+    ranged.stream.pipe(ffmpeg.stdin);
+    ffmpeg.stdin.on('error', () => {});
+    ffmpeg.stderr.on('data', () => {});
+    stream = ffmpeg.stdout;
+    const killFfmpeg = cancel;
+    cancel = () => { killFfmpeg(); try { ffmpeg.kill('SIGKILL'); } catch {} };
+  }
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    activeStreams = Math.max(0, activeStreams - 1);
+  };
+  stream.on('close', finish);
+  stream.on('error', finish);
+  return {
+    stream,
+    kill: () => { cancel(); finish(); },
+    done: Promise.resolve({ stderr: '' }),
+    contentType: direct.ext === 'm4a' ? 'audio/mp4' : 'audio/ogg; codecs=opus',
+    ext: direct.ext === 'm4a' ? 'm4a' : 'ogg',
+    title: direct.title,
+    contentLength: direct.ext === 'm4a' ? direct.size : 0,
+    duration: direct.duration,
+  };
+}
+
+/** Búsqueda rápida por Innertube; null si falla (fallback yt-dlp). */
+async function searchInnertube(query, limit) {
+  const data = await innertube('search', { query }, INNERTUBE_CLIENTS[0]);
+  const results = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || results.length >= limit) return;
+    const v = node.videoRenderer;
+    if (v?.videoId) {
+      const titulo = v.title?.runs?.map((r) => r.text).join('') || v.title?.simpleText || '';
+      const durTexto = v.lengthText?.simpleText || '';
+      const partes = durTexto.split(':').map(Number);
+      const duration = partes.length ? partes.reduce((a, n) => a * 60 + (n || 0), 0) : 0;
+      results.push({
+        id: v.videoId,
+        title: titulo,
+        url: `https://www.youtube.com/watch?v=${v.videoId}`,
+        duration,
+        uploader: v.ownerText?.runs?.[0]?.text || v.longBylineText?.runs?.[0]?.text || '',
+        thumbnail: v.thumbnail?.thumbnails?.at(-1)?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        views: Number((v.viewCountText?.simpleText || '').replace(/[^\d]/g, '')) || 0,
+      });
+      return;
+    }
+    for (const valor of Object.values(node)) walk(valor);
+  };
+  walk(data);
+  return results.length ? results : null;
+}
+
 /** Información de un enlace sin descargar nada. */
 const infoCache = new Map();
 export async function getInfo(rawUrl) {
   const url = assertPublicUrl(rawUrl);
+  const videoId = youtubeId(url);
+  if (videoId) {
+    try {
+      const direct = await youtubeDirectAudio(videoId);
+      return {
+        id: videoId, title: direct.title || 'Sin título', url,
+        duration: direct.duration, uploader: direct.uploader,
+        thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        ext: direct.ext, filesize: direct.size, extractor: 'Youtube',
+        views: direct.views,
+      };
+    } catch {}
+  }
   const cached = infoCache.get(url);
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.info;
   let lastError = null;
@@ -220,6 +505,12 @@ export async function searchYouTube(query, limit = 10) {
   const key = `${limit}:${query.toLowerCase()}`;
   const cached = searchCache.get(key);
   if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.results;
+  const rapidos = await searchInnertube(query, limit).catch(() => null);
+  if (rapidos) {
+    if (searchCache.size > 100) searchCache.clear();
+    searchCache.set(key, { at: Date.now(), results: rapidos });
+    return rapidos;
+  }
   const info = await runYtdlpJson([
     ...baseArgs(), '--flat-playlist', '--dump-single-json',
     `ytsearch${limit}:${query}`,

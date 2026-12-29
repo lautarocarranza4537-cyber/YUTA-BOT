@@ -3,12 +3,11 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
@@ -88,6 +87,7 @@ async function downloadQuotedMedia(sock, message) {
   const quoted = quotedMessage(message);
   const source = quoted && mediaOf(quoted) ? quoted : mediaOf(message) ? message : null;
   if (!source) return null;
+  const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
   const buffer = await downloadMediaMessage(
     source,
     'buffer',
@@ -138,6 +138,7 @@ function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000) {
 // Detecta el formato real del audio (los proveedores de respaldo
 // entregan MP3 aunque la ruta principal entrega Ogg/Opus).
 function mimetypeAudio(buffer) {
+  if (buffer?.subarray(4, 8).toString() === 'ftyp') return 'audio/mp4';
   if (buffer?.subarray(0, 4).toString() === 'OggS') return 'audio/ogg; codecs=opus';
   if (buffer?.subarray(0, 3).toString() === 'ID3'
     || (buffer?.[0] === 0xff && (buffer?.[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
@@ -217,11 +218,8 @@ function leerCache(url, type) {
   } catch {}
   return null;
 }
-function guardarCache(url, type, buffer) {
+function podarCache() {
   try {
-    if (buffer.length > 25 * 1024 * 1024) return; // muy pesado para caché
-    mkdirSync(cacheDir, { recursive: true });
-    writeFileSync(cachePath(url, type), buffer);
     // Limpieza: máximo 30 archivos y ~200 MB en total (disco de Render).
     const files = readdirSync(cacheDir)
       .map((f) => {
@@ -235,6 +233,14 @@ function guardarCache(url, type, buffer) {
       total -= viejo.size;
       unlinkSync(join(cacheDir, viejo.f));
     }
+  } catch {}
+}
+function guardarCache(url, type, buffer) {
+  try {
+    if (buffer.length > 25 * 1024 * 1024) return;
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(cachePath(url, type), buffer);
+    podarCache();
   } catch {}
 }
 function estadoCache() {
@@ -306,6 +312,11 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     throw new Error('Eso no parece un enlace. Pega el link completo (https://…).');
   }
 
+  if (type === 'audio' && !asDocument && found?.duration
+      && found.duration * 16 * 1024 > 20 * 1024 * 1024) {
+    throw new Error('Esa canción es demasiado larga: supera los 20 MB de límite de play. Prueba con una más corta.');
+  }
+
   const cacheado = (type === 'audio' || type === 'video') && !asDocument
     ? leerCache(target, type) : null;
   if (cacheado) {
@@ -314,7 +325,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     if (type === 'audio') {
       return sock.sendMessage(jid, {
         audio: cacheado, mimetype: mimetypeAudio(cacheado),
-        fileName: safeFilename(knownTitle || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : 'ogg'),
+        fileName: safeFilename(knownTitle || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : mimetypeAudio(cacheado) === 'audio/mp4' ? 'm4a' : 'ogg'),
       }, { quoted: message });
     }
     return sock.sendMessage(jid, {
@@ -395,23 +406,67 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
 
   if ((type === 'audio' || type === 'video') && !asDocument) {
-    const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    const buffer = Buffer.concat(chunks);
-    // Un proveedor caído a veces devuelve una página HTML/JSON con
-    // HTTP 200: eso no es media y no debe llegar al chat ni a la caché.
-    const inicio = buffer.subarray(0, 64).toString('utf8').trimStart();
-    if (buffer.length < 1024 || inicio.startsWith('<') || inicio.startsWith('{')) {
+    // Streaming con tee a caché: WhatsApp sube mientras se descarga
+    // (antes se bufferizaba todo en RAM y recién ahí se enviaba).
+    const iterador = stream[Symbol.asyncIterator]();
+    const primero = await iterador.next();
+    const primerChunk = primero.value || Buffer.alloc(0);
+    // Un proveedor caído a veces devuelve HTML/JSON con HTTP 200.
+    const inicio = primerChunk.subarray(0, 64).toString('utf8').trimStart();
+    if (primerChunk.length < 64 || inicio.startsWith('<') || inicio.startsWith('{')) {
+      stream.destroy?.();
       throw new Error('La plataforma devolvió una página en vez del archivo. Prueba de nuevo o con otro enlace.');
     }
-    guardarCache(target, type, buffer);
+    const limiteBytes = type === 'audio' ? 20 * 1024 * 1024 : 50 * 1024 * 1024;
+    let total = 0;
+    let cacheStream = null;
+    let cacheTmp = null;
+    try {
+      mkdirSync(cacheDir, { recursive: true });
+      cacheTmp = `${cachePath(target, type)}.tmp-${Date.now()}`;
+      cacheStream = createWriteStream(cacheTmp);
+      cacheStream.on('error', () => { cacheStream = null; });
+    } catch {}
+    const tee = new Transform({
+      transform(chunk, _enc, cb) {
+        total += chunk.length;
+        if (total > limiteBytes) {
+          cb(new Error(type === 'audio'
+            ? 'Esa canción supera los 20 MB de límite de play.'
+            : 'Ese archivo es demasiado pesado.'));
+          return;
+        }
+        cacheStream?.write(chunk);
+        cb(null, chunk);
+      },
+      flush(cb) {
+        if (cacheStream && cacheTmp) {
+          cacheStream.end(() => {
+            try {
+              if (total > 10_000) {
+                renameSync(cacheTmp, cachePath(target, type));
+                podarCache();
+              } else unlinkSync(cacheTmp);
+            } catch {}
+          });
+        }
+        cb();
+      },
+    });
+    const salida = new PassThrough({ highWaterMark: 1024 * 1024 });
+    Readable.from((async function* () {
+      yield primerChunk;
+      let paso;
+      while (!(paso = await iterador.next()).done) yield paso.value;
+    })()).pipe(tee).pipe(salida);
+    tee.on('error', (e) => salida.destroy(e));
     if (type === 'audio') {
       return sock.sendMessage(jid, {
-        audio: buffer, mimetype: mimetypeAudio(buffer), fileName: filename,
+        audio: { stream: salida }, mimetype: mimetypeAudio(primerChunk), fileName: filename,
       }, { quoted: message });
     }
     return sock.sendMessage(jid, {
-      video: buffer, mimetype: 'video/mp4', caption,
+      video: { stream: salida }, mimetype: 'video/mp4', caption,
     }, { quoted: message });
   }
 

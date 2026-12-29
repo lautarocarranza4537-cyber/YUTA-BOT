@@ -19,7 +19,9 @@ import { Readable } from 'node:stream';
 import {
   getInfo, searchYouTube, openStream, openMediaFireStream,
   getActiveStreams, safeFilename, YOUTUBE_CLIENT_SETS,
+  openYouTubeAudioFast, MAX_AUDIO_BYTES,
 } from './downloader.js';
+import { Transform } from 'node:stream';
 import { openProviderStream } from './providers.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
@@ -112,7 +114,9 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
     const url = String(req.query.url || '');
     const type = ['audio', 'file'].includes(req.query.type) ? req.query.type : 'video';
     const asDocument = req.query.document === '1';
-    const maxMb = asDocument ? config.maxDocumentMb : config.maxDownloadMb;
+    // play/audio: límite duro de 20 MB pedido por el owner.
+    const maxMb = type === 'audio' && !asDocument ? 20
+      : asDocument ? config.maxDocumentMb : config.maxDownloadMb;
 
     try {
       // Primero la info: sirve para nombrar el archivo y frenar a tiempo
@@ -129,7 +133,16 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         if (info?.filesize && info.filesize > maxMb * 1024 * 1024) {
           return res.status(413).json({
             ok: false,
-            error: `Pesa más de ${maxMb} MB, el límite configurado.`,
+            error: type === 'audio'
+              ? `Esa canción pesa más de 20 MB, el límite de play.`
+              : `Pesa más de ${maxMb} MB, el límite configurado.`,
+          });
+        }
+        // Estimación por duración para audio (96-128 kbps ≈ 16 KB/s).
+        if (type === 'audio' && info?.duration && info.duration * 16 * 1024 > MAX_AUDIO_BYTES) {
+          return res.status(413).json({
+            ok: false,
+            error: 'Esa canción es demasiado larga: supera los 20 MB de límite de play.',
           });
         }
       }
@@ -165,6 +178,23 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         ? [null]
         : YOUTUBE_CLIENT_SETS.slice(0, 3);
       for (const clients of attempts) {
+        if (type === 'audio' && clients === attempts[0]) {
+          // Ruta rápida Innertube (sin extracción yt-dlp de ~30 s).
+          try {
+            opened = await openYouTubeAudioFast(url);
+          } catch (error) {
+            if (error.definitivo || error.status === 413) {
+              return res.status(413).json({ ok: false, error: error.message });
+            }
+            opened = null;
+          }
+          if (opened) {
+            firstChunk = await waitFirstChunk(opened);
+            if (firstChunk) break;
+            opened.kill();
+            opened = null;
+          }
+        }
         opened = type === 'file'
           ? await openMediaFireStream(url)
           : openStream(url, { type, clients });
@@ -181,8 +211,9 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 
       const filename = type === 'file'
         ? opened.filename
-        : safeFilename(info?.title || 'descarga', type === 'audio' ? 'ogg' : 'mp4');
-      const finalContentType = type === 'file' ? opened.contentType : contentType;
+        : safeFilename(opened.title || info?.title || 'descarga',
+          opened.ext || (type === 'audio' ? 'ogg' : 'mp4'));
+      const finalContentType = opened.contentType || contentType;
 
       if (!firstChunk) {
         // Respaldo: proveedores públicos de descarga (YouTube).
@@ -223,7 +254,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       );
       res.setHeader('Accept-Ranges', 'none');
       res.setHeader('Cache-Control', 'no-store');
-      if (info?.title) res.setHeader('X-Title', encodeURIComponent(info.title));
+      if (opened.title || info?.title) res.setHeader('X-Title', encodeURIComponent(opened.title || info.title));
       if (opened.contentLength) res.setHeader('Content-Length', opened.contentLength);
 
       // Si el cliente corta (WhatsApp terminó, el navegador canceló),
@@ -235,7 +266,24 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         else res.destroy();
       });
       res.write(firstChunk);
-      opened.stream.pipe(res);
+      if (type === 'audio' && !asDocument) {
+        let enviados = firstChunk.length;
+        const limite = new Transform({
+          transform(chunk, _enc, cb) {
+            enviados += chunk.length;
+            if (enviados > MAX_AUDIO_BYTES) {
+              opened.kill();
+              cb(new Error('Supera los 20 MB de límite de play.'));
+              return;
+            }
+            cb(null, chunk);
+          },
+        });
+        limite.on('error', () => res.destroy());
+        opened.stream.pipe(limite).pipe(res);
+      } else {
+        opened.stream.pipe(res);
+      }
       opened.stream.resume();
       return undefined;
     } catch (error) {

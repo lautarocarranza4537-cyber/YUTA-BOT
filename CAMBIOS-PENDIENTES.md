@@ -250,3 +250,23 @@ incluye un archivo idéntico, no pasa nada.)
 8. `¢hug` (GIF), `¢botinfo` (solo servidor en vivo), reacción ⚔️.
 9. "yuta, me gusta el phonk" y después preguntarle qué te gusta (IA).
 10. `¢MENÚ` con acento y `¢` solo.
+
+## Ronda 5 (2026-12-29) — velocidad play, límite 20 MB, RAM
+- Diagnóstico Render: búsqueda 7,2 s; stream audio TTFB 31,2 s + total 40 s
+  (canción de 1:44, 1,29 MB). El cuello era la extracción de yt-dlp.
+- Ruta rápida Innertube con cookies del owner: URL directa de audio
+  (m4a itag 140 sin ffmpeg) + descarga por rangos paralelos (4×512 KB),
+  caché de URL directa 4 h. Búsqueda e info también por Innertube.
+  yt-dlp queda de respaldo si Innertube falla.
+- Envío a WhatsApp en streaming con tee a caché (antes bufferizaba todo
+  en RAM y recién ahí subía).
+- Límite duro 20 MB en play/audio: pre-chequeo por tamaño/duración,
+  corte real durante el stream y mensaje claro.
+- Poda de comandos: 445 → 264 nombres (reacciones duplicadas de 90+ a
+  ~40 con GIF, alias absurdos, guías sin función, texto/matemática de
+  relleno). Menú dice +250, sin comandos fantasma.
+- RAM: Baileys carga diferida en commands.js (RSS local de importar
+  comandos: 120 → 64 MB), jimp fuera de dependencias directas,
+  heap cap 256 MB + semi-space 4 MB, 1 stream concurrente por defecto.
+- Harness: 264 comandos ×2 = 525/528 OK (3 con undefined solo por el
+  fetch simulado: wiki/githubsearch/npmjs). npm run check OK.

@@ -47,39 +47,14 @@ const numCmd = (ejemplo, fn) => async ({ input, reply }) =>
 cmd('hola', say(['👋 ¡Hola! ¿Qué descargamos hoy?', '🌸 ¡Hola! Escribe *' + p + 'menu* para ver todo.', '⚔️ ¡Hola, hechicero!']));
 cmd('chau', say(['👋 ¡Chau! Vuelve pronto.', '🌸 Nos vemos, cuida tu energía maldita.']));
 cmd('gracias', say(['💖 ¡De nada!', '🌸 Para eso estoy.']));
-cmd('buenosdias', say(['☀️ ¡Buenos días! Que tengas un gran día.']));
-cmd('buenasnoches', say(['🌙 ¡Buenas noches! Descansa bien.']));
 cmd('amor', async ({ reply }) => reply({ text: `💘 Nivel de amor de hoy: *${Math.floor(Math.random() * 101)}%*` }));
 cmd('suerte', async ({ reply }) => reply({ text: `🍀 Tu suerte hoy: *${Math.floor(Math.random() * 101)}%*` }));
-cmd('destino', say(['🔮 Tu destino se está escribiendo… hoy es buen día para arriesgar.', '🔮 Las estrellas dicen: paciencia, viene algo bueno.', '🔮 Veo descargas y stickers en tu futuro cercano.']));
-cmd('consejo', say(['💡 Consejo: haz una cosa a la vez y termínala.', '💡 Consejo: si dudas, prueba. Aprendes más rápido.', '💡 Consejo: descansa, tu energía maldita se recarga durmiendo.']));
-cmd('frase', say(['🌸 «La energía maldita nace de las emociones.»', '⚔️ «Proteger a los que amas también es una técnica.» — Yuta', '✨ «Hoy es un buen día para empezar de nuevo.»']));
 cmd('chiste', say(['😂 ¿Por qué el libro de matemáticas estaba triste? Porque tenía muchos problemas.', '😂 ¿Qué hace una abeja en el gimnasio? ¡Zum-ba!', '😂 ¿Cómo se despiden los químicos? Ácido un placer.']));
 cmd('dato', say(['🧠 Dato: el corazón de un camarón está en su cabeza.', '🧠 Dato: los pulpos tienen tres corazones.', '🧠 Dato: la miel nunca se echa a perder.']));
-cmd('verdad', say(['🤔 Verdad: ¿cuál es tu mayor miedo?', '🤔 Verdad: ¿qué es lo más vergonzoso que te pasó?', '🤔 Verdad: ¿a quién admiras en secreto?']));
-cmd('reto', say(['🔥 Reto: manda un audio cantando 10 segundos.', '🔥 Reto: escribe tu nombre con los ojos cerrados.', '🔥 Reto: haz 10 flexiones ahora.']));
-cmd('piropo', say(['🌹 Si la belleza fuera tiempo, tú serías la eternidad.', '🌹 ¿Eres energía maldita? Porque me dejaste sin defensas.']));
-cmd('abrazo', say(['🤗 *Te abraza fuerte*', '🫂 Abrazo enviado con energía rosa.']));
-cmd('beso', say(['😘 *Mua*', '💋 Beso enviado.']));
-cmd('slap', say(['👋💥 ¡Cachetada de energía maldita!']));
-cmd('pat', say(['🐾 *Te acaricia la cabeza* bien hecho.']));
-cmd('poke', say(['👉 ¡Poke!']));
-cmd('dance', say(['💃🕺 ¡A bailar!', '🎶 *Baila con energía rosa*']));
-cmd('cry', say(['😭 *Llora* ¿qué pasó?', '🥺 Aquí estoy, cuéntame.']));
-cmd('laugh', say(['😂😂😂', '🤣 ¡No puedo parar de reír!']));
-cmd('wink', say(['😉']));
-cmd('blush', say(['😳🌸']));
-cmd('angry', say(['😤 ¡Energía maldita liberada!']));
-cmd('sleep', say(['😴💤 *Se duerme*']));
-cmd('eat', say(['🍜 ¡A comer! Itadakimasu.']));
-cmd('drink', say(['🧃 *Toma jugo* refrescante.']));
-cmd('run', say(['🏃💨 ¡Corre, hechicero, corre!']));
-cmd('sing', say(['🎤🎶 *Canta desafinado pero con pasión*']));
 
 // --------------------------------------------------------------- texto
 cmd('mayus', textCmd('mayus hola mundo', (t) => t.toUpperCase()));
 cmd('minus', textCmd('minus HOLA MUNDO', (t) => t.toLowerCase()));
-cmd('capitalizar', textCmd('capitalizar hola mundo', (t) => t.replace(/\b\w/g, (c) => c.toUpperCase())));
 cmd('reverso', textCmd('reverso hola', (t) => [...t].reverse().join('')));
 cmd('contar', textCmd('contar hola mundo', (t) => `🔤 ${t.length} caracteres · ${t.trim().split(/\s+/).length} palabras`));
 cmd('repetir', async ({ input, reply }) => {
@@ -89,11 +64,7 @@ cmd('repetir', async ({ input, reply }) => {
   if (!text) throw new Error(`Ejemplo: *${p}repetir* 3 hola`);
   await reply({ text: Array(n).fill(text.slice(0, 200)).join('\n') });
 });
-cmd('eco', textCmd('eco hola', (t) => `📣 ${t}`));
-cmd('espaciado', textCmd('espaciado hola', (t) => [...t].join(' ')));
-cmd('leet', textCmd('leet hola', (t) => t.replace(/a/gi, '4').replace(/e/gi, '3').replace(/i/gi, '1').replace(/o/gi, '0').replace(/s/gi, '5').replace(/t/gi, '7')));
 cmd('binario', textCmd('binario hola', (t) => [...t].map((c) => c.charCodeAt(0).toString(2).padStart(8, '0')).join(' ')));
-cmd('hex', textCmd('hex hola', (t) => [...t].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ')));
 cmd('base64', textCmd('base64 hola', (t) => Buffer.from(t, 'utf8').toString('base64')));
 cmd('desbase64', textCmd('desbase64 aG9sYQ==', (t) => Buffer.from(t, 'base64').toString('utf8')));
 cmd('rot13', textCmd('rot13 hola', (t) => t.replace(/[a-z]/gi, (c) => {
@@ -102,10 +73,6 @@ cmd('rot13', textCmd('rot13 hola', (t) => t.replace(/[a-z]/gi, (c) => {
 })));
 const MORSE = { a:'.-',b:'-...',c:'-.-.',d:'-..',e:'.',f:'..-.',g:'--.',h:'....',i:'..',j:'.---',k:'-.-',l:'.-..',m:'--',n:'-.',o:'---',p:'.--.',q:'--.-',r:'.-.',s:'...',t:'-',u:'..-',v:'...-',w:'.--',x:'-..-',y:'-.--',z:'--..','0':'-----','1':'.----','2':'..---','3':'...--','4':'....-','5':'.....','6':'-....','7':'--...','8':'---..','9':'----.',' ':'/' };
 cmd('morse', textCmd('morse hola', (t) => [...t.toLowerCase()].map((c) => MORSE[c] || '').join(' ')));
-cmd('slug', textCmd('slug Hola Mundo!', (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')));
-cmd('sinvocales', textCmd('sinvocales hola mundo', (t) => t.replace(/[aeiouáéíóú]/gi, '')));
-cmd('gritar', textCmd('gritar hola', (t) => `📢 ${t.toUpperCase()}!!!`));
-cmd('susurrar', textCmd('susurrar hola', (t) => `🤫 _${t.toLowerCase()}…_`));
 
 // ---------------------------------------------------------- matemática
 const math2 = (ejemplo, fn, simbolo) => async ({ input, reply }) => {
@@ -114,11 +81,6 @@ const math2 = (ejemplo, fn, simbolo) => async ({ input, reply }) => {
   await reply({ text: `🧮 ${a} ${simbolo} ${b} = *${fn(a, b)}*` });
 };
 cmd('suma', math2('suma 2 3', (a, b) => a + b, '+'));
-cmd('resta', math2('resta 5 3', (a, b) => a - b, '−'));
-cmd('multiplica', math2('multiplica 4 5', (a, b) => a * b, '×'));
-cmd('divide', math2('divide 10 4', (a, b) => (b === 0 ? '∞ (no se divide por cero)' : a / b), '÷'));
-cmd('potencia', math2('potencia 2 10', (a, b) => a ** b, '^'));
-cmd('porcentaje', math2('porcentaje 20 150', (a, b) => `${(a / 100) * b} (el ${a}% de ${b})`, '% de'));
 cmd('raiz', numCmd('raiz 144', (n) => (n < 0 ? '⚠️ No hay raíz real de un número negativo.' : `√${n} = *${Math.sqrt(n)}*`)));
 cmd('promedio', async ({ input, reply }) => {
   const list = nums(input);
@@ -143,7 +105,6 @@ cmd('fibonacci', numCmd('fibonacci 10', (n) => {
   while (seq.length < count) seq.push(seq[seq.length - 1] + seq[seq.length - 2]);
   return `🌀 ${seq.slice(0, count).join(', ')}`;
 }));
-cmd('redondear', numCmd('redondear 3.14159', (n) => `🔢 ${n} → *${Math.round(n)}* (2 decimales: ${n.toFixed(2)})`));
 cmd('random', async ({ input, reply }) => {
   const [a, b] = nums(input);
   let min = a === undefined ? 1 : a;
@@ -151,9 +112,7 @@ cmd('random', async ({ input, reply }) => {
   if (min > max) [min, max] = [max, min];
   await reply({ text: `🎲 Número entre ${min} y ${max}: *${Math.floor(Math.random() * (max - min + 1)) + min}*` });
 });
-cmd('d6', async ({ reply }) => reply({ text: `🎲 Dado de 6: *${1 + Math.floor(Math.random() * 6)}*` }));
 cmd('d20', async ({ reply }) => reply({ text: `🎲 Dado de 20: *${1 + Math.floor(Math.random() * 20)}*` }));
-cmd('caraocruz', say(['🪙 ¡Cara!', '🪙 ¡Cruz!']));
 cmd('calcular', textCmd('calcular 2+3*4', (t) => {
   if (t.length > 100) return '⚠️ Cuenta demasiado larga.';
   if (!/^[\d+\-*/().\s%]+$/.test(t)) return '⚠️ Solo números y + − * / ( ) %';
@@ -167,15 +126,9 @@ cmd('calcular', textCmd('calcular 2+3*4', (t) => {
 
 // --------------------------------------------------------- conversiones
 cmd('kmamillas', numCmd('kmamillas 10', (n) => `🛣️ ${n} km = *${(n * 0.621371).toFixed(2)} millas*`));
-cmd('millasakm', numCmd('millasakm 10', (n) => `🛣️ ${n} millas = *${(n * 1.60934).toFixed(2)} km*`));
 cmd('celsius', numCmd('celsius 25', (n) => `🌡️ ${n}°C = *${(n * 9 / 5 + 32).toFixed(1)}°F*`));
-cmd('fahrenheit', numCmd('fahrenheit 77', (n) => `🌡️ ${n}°F = *${((n - 32) * 5 / 9).toFixed(1)}°C*`));
 cmd('kgalibras', numCmd('kgalibras 70', (n) => `⚖️ ${n} kg = *${(n * 2.20462).toFixed(2)} lb*`));
-cmd('librasakg', numCmd('librasakg 150', (n) => `⚖️ ${n} lb = *${(n / 2.20462).toFixed(2)} kg*`));
-cmd('mbagb', numCmd('mbagb 2048', (n) => `💾 ${n} MB = *${(n / 1024).toFixed(3)} GB*`));
 cmd('segundos', numCmd('segundos 3661', (n) => `⏱️ ${n}s = *${Math.floor(n / 3600)}h ${Math.floor(n % 3600 / 60)}m ${Math.floor(n % 60)}s*`));
-cmd('metros', numCmd('metros 100', (n) => `📏 ${n} m = *${(n * 3.28084).toFixed(2)} pies* · *${(n / 1000).toFixed(3)} km*`));
-cmd('litros', numCmd('litros 5', (n) => `🥤 ${n} L = *${(n * 0.264172).toFixed(2)} galones*`));
 
 // -------------------------------------------------------------- juegos
 cmd('ppt', async ({ input, reply }) => {
@@ -193,7 +146,6 @@ cmd('adivina', async ({ input, reply }) => {
   if (n === null) throw new Error(`Ejemplo: *${p}adivina* 7 (del 1 al 10)`);
   await reply({ text: n === secreto ? `🎉 ¡Acertaste! Era el *${secreto}*.` : `❌ Era el *${secreto}*. ¡Otra vez!` });
 });
-cmd('ruleta', async ({ reply }) => reply({ text: `🎡 Ruleta: *${Math.floor(Math.random() * 37)}* ${pick(['🔴', '⚫', '🟢'])}` }));
 cmd('slot', async ({ reply }) => {
   const simbolos = ['🌸', '⚔️', '🍒', '⭐', '💎', '🔔'];
   const tirada = [pick(simbolos), pick(simbolos), pick(simbolos)];
@@ -205,7 +157,6 @@ cmd('trivia', say([
   '🧠 Trivia: ¿Cuántos lados tiene un hexágono? ||6||',
   '🧠 Trivia: ¿Quién escribió Don Quijote? ||Miguel de Cervantes||',
 ]));
-cmd('batalla', async ({ reply }) => reply({ text: `⚔️ Poder de batalla: *${Math.floor(Math.random() * 9000) + 1000}* ${pick(['¡Nivel especial!', 'Grado 1, sólido.', 'Energía maldita en aumento…'])}` }));
 cmd('energia', async ({ reply }) => {
   const pct = Math.floor(Math.random() * 101);
   const barra = '█'.repeat(Math.round(pct / 10)) + '░'.repeat(10 - Math.round(pct / 10));
@@ -217,22 +168,11 @@ cmd('dominio', say(['🌸 *Expansión de dominio: Amor verdadero mutuo*', '⚔�
 cmd('yuta', say(['⚔️ Yuta Okkotsu: hechicero de grado especial, katana y Rika a su lado.', '🌸 «No voy a dejar que nadie más salga herido.» — Yuta']));
 cmd('gojo', say(['🕶️ Satoru Gojo: el más fuerte, Seis Ojos e Infinito.', '♾️ «No te preocupes, soy el más fuerte.» — Gojo']));
 cmd('sukuna', say(['👑 Ryomen Sukuna: el Rey de las Maldiciones.', '🔥 «Conoce tu lugar, tonto.» — Sukuna']));
-cmd('megumi', say(['🐺 Megumi Fushiguro: Técnica de las Diez Sombras.']));
-cmd('nobara', say(['🔨 Nobara Kugisaki: muñeco de paja y clavos con energía maldita.']));
 cmd('rika', say(['👻 Rika Orimoto: la Reina de las Maldiciones, siempre con Yuta.']));
-cmd('jjk', say(['📺 Jujutsu Kaisen: hechiceros contra maldiciones. Yuta es el protagonista de la película 0.']));
 cmd('personaje', say(['🎭 Hoy eres: *Yuta Okkotsu* ⚔️', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
-cmd('tecnica', say(['✨ Técnica: Copia — imitas la técnica de otro hechicero.', '✨ Técnica: Discurso maldito — tus palabras obligan.', '✨ Técnica: Energía inversa — curas con energía rosa.']));
-cmd('maldicion', say(['👻 Una maldición de grado 2 apareció cerca… ¡a exorcizar!', '👻 Sin maldiciones a la vista. Zona segura.']));
-cmd('hechicero', async ({ reply }) => reply({ text: `🧙 Tu grado de hechicero: *${pick(['Especial', '1', '2', '3', '4'])}*` }));
-cmd('katana', say(['⚔️ *Desenvaina la katana imbuida en energía rosa*']));
 
 // ------------------------------------------------------------ utilidades
 cmd('hora', async ({ reply }) => reply({ text: `🕐 Hora: *${new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Buenos_Aires' })}* (Argentina)` }));
-cmd('fecha', async ({ reply }) => reply({ text: `📅 ${new Date().toLocaleDateString('es-AR', { timeZone: 'America/Buenos_Aires', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}` }));
-cmd('uptime', async ({ reply }) => reply({ text: `⏱️ Activo hace *${Math.floor(process.uptime() / 60)} min*` }));
-cmd('version', async ({ reply }) => reply({ text: `🤖 *${config.botName}* v2.0 · Node ${process.version} · Render` }));
-cmd('comandos', async ({ reply }) => reply({ text: `📋 Escribe *${p}menu* para ver todos los comandos.` }));
 cmd('qr', async ({ input, reply }) => {
   const text = needText(input, 'qr https://ejemplo.com');
   const url = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&margin=16&color=1a0512&bgcolor=ffe4f1&data=${encodeURIComponent(text)}`;
@@ -297,7 +237,6 @@ cmd('ip', async ({ reply }) => {
   if (!data?.ip) throw new Error('No pude consultar la IP ahora, prueba de nuevo.');
   await reply({ text: `🌐 IP del servidor: *${data.ip}*` });
 });
-cmd('moneda2', say(['🪙 Cara', '🪙 Cruz']));
 
 // -------------------------------------------------------- efectos media
 const mediaEffect = (kind, ext, args, send) => async (ctx) => {
@@ -362,9 +301,6 @@ cmd('miembros', async ({ sock, jid, isGroup, reply }) => {
   const metadata = await sock.groupMetadata(jid);
   await reply({ text: `👥 Este grupo tiene *${metadata.participants.length}* miembros.` });
 });
-cmd('reglas', say(['📜 Reglas: respeto, nada de spam y a disfrutar.']));
-cmd('bienvenida', say(['🎉 ¡Bienvenido/a al grupo! Preséntate y lee las reglas.']));
-cmd('despedida', say(['👋 ¡Hasta luego! Te esperamos de vuelta.']));
 
 // ------------------------------------------- descargas extra (aliases)
 cmd(['soundcloud', 'reddit', 'twitch', 'threads', 'spotify'], async (ctx) => {
