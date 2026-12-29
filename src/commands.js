@@ -746,7 +746,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -853,7 +853,8 @@ export async function handleCommand(sock, message, getState) {
       const elegido = pendiente.results[n - 1];
       sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
       await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
-        input: elegido.url, label: 'mp4', type: 'video',
+        input: elegido.url, label: pendiente.tipo === 'audio' ? 'play' : 'mp4',
+        type: pendiente.tipo || 'video',
       }));
       return true;
     }
@@ -1142,6 +1143,43 @@ export async function handleCommand(sock, message, getState) {
           fileName: nombre, caption: `🎮 *${titulo}*`,
         }, { quoted: message });
       }
+      return true;
+    }
+
+    // ¢salud: estado del bot de un vistazo.
+    if (command === 'salud') {
+      const mem = process.memoryUsage();
+      const mb = (n) => `${(n / 1024 / 1024).toFixed(0)} MB`;
+      const up = Math.floor(process.uptime());
+      const cache = estadoCache();
+      await reply({ text: `🩺 *Salud de ${config.botName}*\n┊✦ Conexión: *${getState()}*\n┊✦ RAM del bot: *${mb(mem.rss)}* (heap ${mb(mem.heapUsed)}/${mb(mem.heapTotal)})\n┊✦ Encendido hace: *${Math.floor(up / 3600)}h ${Math.floor(up % 3600 / 60)}m ${up % 60}s*\n┊✦ Caché: *${cache.archivos} archivo(s) · ${cache.mb} MB*\n┊✦ Node ${process.version}` });
+      return true;
+    }
+
+    // ¢letra <canción>: letra completa (LRCLIB).
+    if (command === 'letra') {
+      if (!input) throw new Error(`Ejemplo: *${p}letra* never gonna give you up`);
+      const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(input)}`, {
+        headers: { 'user-agent': 'YUTA-BOT' }, signal: AbortSignal.timeout(20_000),
+      });
+      const datos = await res.json().catch(() => []);
+      const tema = (Array.isArray(datos) ? datos : []).find((d) => d.plainLyrics);
+      if (!tema) throw new Error('No encontré la letra de esa canción.');
+      const letra = tema.plainLyrics.slice(0, 3500);
+      await reply({ text: `🎤 *${tema.trackName}* — ${tema.artistName}\n\n${letra}${tema.plainLyrics.length > 3500 ? '\n\n…(letra recortada)' : ''}` });
+      return true;
+    }
+
+    // ¢play5 <canción>: 5 opciones numeradas, eliges el audio.
+    if (command === 'play5') {
+      if (!input) throw new Error(`Ejemplo: *${p}play5* lofi hip hop`);
+      await reply({ text: `🔎 Buscando: *${input}*…` });
+      const results = await searchYouTube(input, 5);
+      if (!results.length) throw new Error('Sin resultados.');
+      ytPendientes.set(jid, { results, tipo: 'audio', vence: Date.now() + 5 * 60_000 });
+      const lines = results.map((r, i) =>
+        `*${i + 1}.* ${r.title}\n   ⏱️ ${formatDuration(r.duration)} · ${r.uploader}`);
+      await reply({ text: `🎵 *Elige la versión:*\n\n${lines.join('\n\n')}\n\n👉 Responde solo el *número* (1-${results.length}) y te descargo ese audio.` });
       return true;
     }
 
