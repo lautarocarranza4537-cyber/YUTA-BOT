@@ -5,7 +5,7 @@
 
 import { config } from './config.js';
 
-const p = config.prefix;
+const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 // Caché corta de respuestas externas (menos espera y menos pedidos).
 const cacheExterna = new Map();
 async function conCache(clave, ms, fn) {

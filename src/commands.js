@@ -28,7 +28,12 @@ import {
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
 import { descargarMega } from './mega.js';
 
-const p = config.prefix;
+const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
+import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
+try {
+  const _pf = `${config.dataDir}/prefix.txt`;
+  if (_ex(_pf)) { const v = _rf2(_pf, 'utf8').trim(); if (v && v.length <= 3) config.prefix = v; }
+} catch {}
 
 // ---------------------------------------------------------------- helpers
 
@@ -759,7 +764,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1678,6 +1683,22 @@ export async function handleCommand(sock, message, getState) {
           break;
         }
         await reply({ sticker: webp, isAnimated: true, sound });
+        break;
+      }
+
+      case 'setprefix':
+      case 'prefix': {
+        const nuevo = input.trim().split(/\s+/)[0];
+        if (!nuevo) {
+          await reply({ text: `⌨️ Prefijo actual: *${config.prefix}*\nCámbialo con *${config.prefix}setprefix* ! (o # * + . / - _ ~ $ % & ?)` });
+          break;
+        }
+        if (!/^[!#*+./\-_~$%&?¢]$/.test(nuevo)) {
+          throw new Error('Elige un solo símbolo: ! # * + . / - _ ~ $ % & ? ¢');
+        }
+        config.prefix = nuevo;
+        try { _mk(config.dataDir, { recursive: true }); _wf(`${config.dataDir}/prefix.txt`, nuevo); } catch {}
+        await reply({ text: `✅ Prefijo cambiado a *${nuevo}*\nAhora usa *${nuevo}menu*, *${nuevo}play*, etc. Queda guardado.` });
         break;
       }
 

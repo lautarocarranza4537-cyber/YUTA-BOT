@@ -16,7 +16,7 @@ export const config = {
   phoneNumber: (process.env.PHONE_NUMBER || '5493513157041').replace(/\D/g, ''),
 
   // Prefijo obligatorio antes de cada comando. Ej: ¢menu
-  prefix: process.env.PREFIX || '¢',
+  prefix: process.env.PREFIX || '¢', // mutable vía ¢setprefix, persiste en DATA_DIR/prefix.txt
 
   // Código de vinculación fijo opcional (8 caracteres). Se pone solo como
   // variable de entorno en Render, nunca en el repo: así el código es

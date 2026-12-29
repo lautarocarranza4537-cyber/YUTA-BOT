@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
 
-const p = config.prefix;
+const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const need = (input, ejemplo) => {
   if (!input) throw new Error(`Ejemplo: *${p}${ejemplo}*`);

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
 
-const p = config.prefix;
+const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const cacheViva = new Map();
 async function conCache(clave, ms, fn) {
   const hit = cacheViva.get(clave);

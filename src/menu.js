@@ -1,7 +1,7 @@
 import { config } from './config.js';
 import { totalmem, freemem, cpus, loadavg } from 'node:os';
 
-const p = config.prefix;
+const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 
 function horaArgentina() {
   return new Date().toLocaleTimeString('es-AR', {
