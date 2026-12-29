@@ -92,7 +92,7 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
     '--concurrent-fragments', '4',
     '--buffer-size', '16K',
     '--http-chunk-size', '5M',
-    '--geo-bypass', '--no-check-certificates', '--socket-timeout', '15', '--extractor-retries', '1',
+    '--geo-bypass', '--no-check-certificates', '--impersonate', 'chrome', '--socket-timeout', '15', '--extractor-retries', '1',
   ];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
   if (clients) {
