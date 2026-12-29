@@ -246,11 +246,13 @@ async function innertube(endpoint, body, client) {
     'x-youtube-client-version': client.clientVersion,
     origin: 'https://www.youtube.com',
   };
-  if (cookie) {
+  const esWeb = ['WEB', 'MWEB', 'TVHTML5'].includes(client.clientName);
+  if (cookie && esWeb) {
     headers.cookie = cookie;
     const auth = sapisidHash(cookie);
     if (auth) headers.authorization = auth;
   }
+  if (!esWeb) delete headers.origin;
   const res = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
     method: 'POST', headers, signal: AbortSignal.timeout(12_000),
     body: JSON.stringify({
