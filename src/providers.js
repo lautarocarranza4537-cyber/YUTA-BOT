@@ -185,15 +185,20 @@ export async function openEsdeathStream(url, { type }) {
 export async function openAlyacoreStream(url, { type }) {
   const key = process.env.ALYACORE_API_KEY;
   if (!key || !isYouTube(url)) return null;
-  const ruta = type === 'audio' ? 'ytmp3' : 'ytmp4';
-  const endpoint = `https://api.alyacore.xyz/dl/${ruta}?url=${encodeURIComponent(url)}&apikey=${encodeURIComponent(key)}`;
-  const res = await fetch(endpoint, {
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-    signal: AbortSignal.timeout(60_000),
-  });
-  const datos = await res.json().catch(() => null);
-  const downloadUrl = datos && findDownloadUrl(datos);
-  if (!res.ok || !downloadUrl) return null;
+  const rutas = type === 'audio' ? ['fastytmp3', 'ytmp3'] : ['ytmp4'];
+  let datos = null; let downloadUrl = null;
+  for (const ruta of rutas) {
+    const endpoint = `https://api.alyacore.xyz/dl/${ruta}?url=${encodeURIComponent(url)}&apikey=${encodeURIComponent(key)}`;
+    const res = await fetch(endpoint, {
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
+      signal: AbortSignal.timeout(60_000),
+    }).catch(() => null);
+    datos = res && await res.json().catch(() => null);
+    downloadUrl = datos && findDownloadUrl(datos);
+    if (res?.ok && downloadUrl) break;
+    downloadUrl = null;
+  }
+  if (!downloadUrl) return null;
   assertPublicUrl(downloadUrl);
   const media = await fetchPublico(downloadUrl, {
     headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
