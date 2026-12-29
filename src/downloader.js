@@ -93,8 +93,6 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
     '--buffer-size', '64K',
     '--http-chunk-size', '10M',
     '--geo-bypass',
-    // Imita el TLS de Chrome (curl-cffi) para parecer un navegador real.
-    '--impersonate', 'chrome',
   ];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
   if (clients) {
@@ -237,6 +235,9 @@ const INNERTUBE_CLIENTS = [
   { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iOS', osVersion: '18.1' },
   { clientName: 'MWEB', clientVersion: '2.20250101.00.00' },
   { clientName: 'WEB', clientVersion: '2.20250101.00.00' },
+  { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0' },
+  { clientName: 'WEB_EMBEDDED_PLAYER', clientVersion: '1.20250101.00.00' },
+  { clientName: 'ANDROID_MUSIC', clientVersion: '7.27.52', osName: 'Android', osVersion: '14' },
 ];
 
 async function innertube(endpoint, body, client) {
@@ -244,7 +245,7 @@ async function innertube(endpoint, body, client) {
   const headers = {
     'content-type': 'application/json',
     'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-    'x-youtube-client-name': { WEB: '1', MWEB: '2', ANDROID: '3', IOS: '5', TVHTML5: '7', ANDROID_VR: '28' }[client.clientName] || '1',
+    'x-youtube-client-name': { WEB: '1', MWEB: '2', ANDROID: '3', IOS: '5', TVHTML5: '7', ANDROID_VR: '28', TVHTML5_SIMPLY_EMBEDDED_PLAYER: '85', WEB_EMBEDDED_PLAYER: '56', ANDROID_MUSIC: '21' }[client.clientName] || '1',
     'x-youtube-client-version': client.clientVersion,
     origin: 'https://www.youtube.com',
   };
@@ -260,7 +261,7 @@ async function innertube(endpoint, body, client) {
       ...body,
     }),
   });
-  if (!res.ok) throw new Error(`Innertube ${res.status}`);
+  if (!res.ok) { console.log(`⚡ Innertube ${endpoint} ${client.clientName}: HTTP ${res.status}`); throw new Error(`Innertube ${res.status}`); }
   return res.json();
 }
 
@@ -293,7 +294,7 @@ async function youtubeDirectAudio(videoId) {
       const formats = (data?.streamingData?.adaptiveFormats || [])
         .filter((f) => f.url && /^audio\//.test(f.mimeType || ''));
       if (status !== 'OK' || !formats.length) {
-        console.log(`⚡ Innertube ${client.clientName}: status=${status} formatos=${formats.length} cipher=${(data?.streamingData?.adaptiveFormats || []).filter((f) => f.signatureCipher).length}`);
+        console.log(`⚡ Innertube ${client.clientName}: status=${status} formatos=${formats.length} claves=${Object.keys(data?.streamingData || {}).join(',')}`);
         ultimoError = new Error(data?.playabilityStatus?.reason || 'Sin formatos de audio');
         continue;
       }

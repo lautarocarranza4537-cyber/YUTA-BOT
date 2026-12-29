@@ -56,7 +56,7 @@ export const config = {
   // Clientes de YouTube que yt-dlp prueba. Desde IPs de datacenter como
   // Render, el cliente web suele caer en "Sign in to confirm you're not
   // a bot"; android_vr y tv normalmente pasan sin iniciar sesión.
-  ytdlpPlayerClients: process.env.YTDLP_PLAYER_CLIENTS || 'android_vr,tv',
+  ytdlpPlayerClients: process.env.YTDLP_PLAYER_CLIENTS || 'android_vr',
   // Cookies opcionales (formato Netscape) para plataformas que piden
   // sesión. En Render se sube como Secret File llamado cookies.txt y
   // queda en /etc/secrets/cookies.txt. Nunca subirlas al repo.
