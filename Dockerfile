@@ -26,4 +26,4 @@ COPY assets ./assets
 ENV NODE_ENV=production
 EXPOSE 3000
 
-CMD ["node", "--max-old-space-size=192", "--max-semi-space-size=2", "--optimize-for-size", "src/index.js"]
+CMD ["node", "--max-old-space-size=512", "--max-semi-space-size=2", "--optimize-for-size", "src/index.js"]

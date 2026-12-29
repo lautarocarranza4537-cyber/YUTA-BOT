@@ -60,7 +60,7 @@ export const config = {
   // Cookies opcionales (formato Netscape) para plataformas que piden
   // sesión. En Render se sube como Secret File llamado cookies.txt y
   // queda en /etc/secrets/cookies.txt. Nunca subirlas al repo.
-  ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt',
+  ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || (process.env.RENDER ? '/etc/secrets/cookies.txt' : './cookies.txt'),
   // PO Token provider (bgutil) corriendo en el mismo contenedor.
   potProviderUrl: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
 

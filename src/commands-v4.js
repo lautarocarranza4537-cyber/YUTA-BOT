@@ -403,15 +403,32 @@ async function preguntarIA(pregunta) {
   const sistema = `Eres YUTA BOT, un asistente de WhatsApp con personalidad de Yuta Okkotsu de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: yuta descarga <nombre>. Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
   const contexto = iaHistorial.slice(-4).join('\n');
   const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nYUTA BOT:`;
-  let res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=openai`, {
-    signal: AbortSignal.timeout(45_000),
-  }).catch(() => null);
-  if (!res?.ok) {
-    res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(pregunta)}?model=openai-fast`, {
-      signal: AbortSignal.timeout(45_000),
-    }).catch(() => null);
+  // Multi-IA en paralelo: varios modelos a la vez, gana el primero
+  // que responda bien. Con keys en Render se suman Gemini y Groq.
+  const pedir = async (url, opciones = {}) => {
+    const r = await fetch(url, { signal: AbortSignal.timeout(45_000), ...opciones });
+    if (!r.ok) throw new Error(String(r.status));
+    const t = (await r.text()).trim();
+    if (!t || t.startsWith('<') || /^\{.*"(error|message)"/s.test(t)) throw new Error('vacio');
+    return t;
+  };
+  const tareas = ['openai', 'openai-fast', 'mistral'].map((modelo) =>
+    pedir(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=${modelo}`));
+  if (process.env.GEMINI_API_KEY) {
+    tareas.push(pedir(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+      { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) },
+    ).then((t) => JSON.parse(t).candidates?.[0]?.content?.parts?.[0]?.text?.trim() || Promise.reject(new Error('vacio'))));
   }
-  const texto = res?.ok ? (await res.text().catch(() => '')).trim() : '';
+  if (process.env.GROQ_API_KEY) {
+    tareas.push(pedir('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+      body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages: [{ role: 'user', content: prompt }] }),
+    }).then((t) => JSON.parse(t).choices?.[0]?.message?.content?.trim() || Promise.reject(new Error('vacio'))));
+  }
+  const texto = await Promise.any(tareas).catch(() => '');
   // Pollinations caído a veces devuelve HTML o un error en JSON.
   if (!texto || texto.startsWith('<') || /^\{.*"(error|message)"/s.test(texto)) {
     return 'Mi energía maldita está recargando y la IA no responde ahora 🌸 Prueba de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o dime *yuta descarga* <canción>.';
