@@ -32,7 +32,7 @@ const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.pr
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
 try {
   const _pf = `${config.dataDir}/prefix.txt`;
-  if (_ex(_pf)) { const v = _rf2(_pf, 'utf8').trim(); if (v && v.length <= 3) config.prefix = v; }
+  if (_ex(_pf)) { const v = _rf2(_pf, 'utf8').trim(); if (v) { config.prefixes = v.split(',').filter((x) => /^[!#*+.\/\-_~$%&?¢]$/.test(x)); if (config.prefixes.length) config.prefix = config.prefixes[0]; } }
 } catch {}
 
 // ---------------------------------------------------------------- helpers
@@ -878,14 +878,16 @@ export async function handleCommand(sock, message, getState) {
     }
     ytPendientes.delete(jid);
   }
-  if (!text.startsWith(p)) {
+  const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
+  const usado = prefijos.find((x) => text.startsWith(x));
+  if (!usado) {
     interpretado = interpretarYuta(text);
     if (!interpretado) return false;
   }
 
   const body = interpretado
     ? `${interpretado.command} ${interpretado.input}`.trim()
-    : text.slice(p.length).trim();
+    : text.slice(usado.length).trim();
   const [rawCommand, ...rest] = body.split(/\s+/);
   let command = (rawCommand || '').toLowerCase();
   const sinAcentos = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -1688,17 +1690,18 @@ export async function handleCommand(sock, message, getState) {
 
       case 'setprefix':
       case 'prefix': {
-        const nuevo = input.trim().split(/\s+/)[0];
-        if (!nuevo) {
-          await reply({ text: `⌨️ Prefijo actual: *${config.prefix}*\nCámbialo con *${config.prefix}setprefix* ! (o # * + . / - _ ~ $ % & ?)` });
+        const lista = input.split(',').map((x) => x.trim()).filter(Boolean);
+        if (!lista.length) {
+          await reply({ text: `⌨️ Prefijos actuales: *${(config.prefixes || [config.prefix]).join(' , ')}*\nCámbialos con *${config.prefix}setprefix* !,#,* (varios separados por coma)` });
           break;
         }
-        if (!/^[!#*+./\-_~$%&?¢]$/.test(nuevo)) {
-          throw new Error('Elige un solo símbolo: ! # * + . / - _ ~ $ % & ? ¢');
+        if (lista.some((x) => !/^[!#*+.\/\-_~$%&?¢]$/.test(x))) {
+          throw new Error('Elige símbolos separados por coma: ! # * + . / - _ ~ $ % & ? ¢');
         }
-        config.prefix = nuevo;
-        try { _mk(config.dataDir, { recursive: true }); _wf(`${config.dataDir}/prefix.txt`, nuevo); } catch {}
-        await reply({ text: `✅ Prefijo cambiado a *${nuevo}*\nAhora usa *${nuevo}menu*, *${nuevo}play*, etc. Queda guardado.` });
+        config.prefixes = [...new Set(lista)];
+        config.prefix = config.prefixes[0];
+        try { _mk(config.dataDir, { recursive: true }); _wf(`${config.dataDir}/prefix.txt`, config.prefixes.join(',')); } catch {}
+        await reply({ text: `✅ Prefijos activos: *${config.prefixes.join(' , ')}*\nFuncionan todos: ${config.prefixes.map((x) => `*${x}menu*`).join(' · ')}. Quedan guardados.` });
         break;
       }
 
