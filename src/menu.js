@@ -22,15 +22,16 @@ export function menuText(state = 'conectado') {
 │✧ Comandos » +230 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
-ᰔᩚ *${p}play • ${p}mp4* > ✦ Música/video de YouTube
-ᰔᩚ *${p}tiktok • ${p}instagram • ${p}facebook*
-ᰔᩚ *${p}dl • ${p}mediafire • ${p}ytsearch*
+ᰔᩚ *${p}play • ${p}play5 • ${p}playaudio • ${p}mp4* > ✦ YouTube
+ᰔᩚ *${p}sp • ${p}sc* <link|nombre> > ✦ Spotify / SoundCloud
+ᰔᩚ *${p}dl* <link> > ✦ Descarga global de cualquier sitio
+ᰔᩚ *${p}tt • ${p}ig • ${p}fb • ${p}x* <link> · *${p}mf • ${p}mg • ${p}drive*
+ᰔᩚ *${p}ytsearch • ${p}ttsearch* <nombre> > ✦ Buscar y elegir
+ᰔᩚ *${p}apk • ${p}mcpedl • ${p}imagen • ${p}letra* <nombre>
 ᰔᩚ *${p}historial • ${p}otravez • ${p}ultimas* > ✦ Repetir descargas
 • :･ﾟ⊹˚• \`『 Stickers 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
 ᰔᩚ *${p}ttsticker* <link> > ✦ Stickers de comentarios TikTok
-ᰔᩚ *${p}tt* <link> > ✦ Descargar TikTok
-ᰔᩚ *${p}ttsearch* <nombre> > ✦ Buscar TikTok y descargar
 ᰔᩚ *${p}pin* <nombre|link> > ✦ Pinterest en álbum
 ᰔᩚ *${p}hd* (cita imagen) > ✦ Mejora la calidad
 ᰔᩚ *${p}setbanner* > ✦ Cambia esta foto (cita imagen/GIF)
@@ -41,7 +42,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
 ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
 ᰔᩚ *${p}ia • ${p}ayuda • ${p}backup • ${p}botinfo • ${p}ping*
-ᰔᩚ *${p}reload* > ✦ Reiniciar conexión sin desvincular · *${p}mf* <link> MediaFire
+ᰔᩚ *${p}reload • ${p}salud • ${p}pfp* > ✦ Conexión, estado, foto de perfil
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}tagall • ${p}admins • ${p}close • ${p}encuesta*
 ✿ *${p}menu2* = todos los comandos · Ej: *${p}play* lofi`;

@@ -53,6 +53,17 @@ function getBannerInterno() {
       cachedCustom = null;
     }
   }
+  // Banner predeterminado: animación de Muse (GIF).
+  const museGif = join(assetsDir, 'banner-muse.mp4.b64');
+  if (existsSync(museGif)) {
+    if (!cachedDefault) {
+      cachedDefault = {
+        video: Buffer.from(readFileSync(museGif, 'utf8'), 'base64'),
+        gifPlayback: true,
+      };
+    }
+    return cachedDefault;
+  }
   const files = existsSync(assetsDir)
     ? readdirSync(assetsDir).filter((f) => /\.(jpe?g|png|webp)(\.b64)?$/i.test(f))
     : [];
