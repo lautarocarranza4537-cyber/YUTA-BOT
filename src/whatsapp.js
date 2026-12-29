@@ -77,21 +77,7 @@ function isOwnerMessage(message) {
 
 function printPairingCode(code) {
   const formatted = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
-  console.log('');
-  console.log('╔══════════════════════════════════════════════════╗');
-  console.log(`║  🤖 ${config.botName} — VINCULACIÓN POR CÓDIGO`);
-  console.log(`║  📱 Número predeterminado: +${config.phoneNumber}`);
-  console.log('║');
-  console.log(`║  🔑 CÓDIGO DE 8 DÍGITOS:  ${formatted}`);
-  console.log(`║  (sin guion, para copiar: ${code})`);
-  console.log('║');
-  console.log('║  En tu WhatsApp:');
-  console.log('║  Ajustes → Dispositivos vinculados →');
-  console.log('║  Vincular un dispositivo →');
-  console.log('║  "Vincular con el número de teléfono"');
-  console.log('║  y escribe el código de arriba.');
-  console.log('╚══════════════════════════════════════════════════╝');
-  console.log('');
+  console.log(`🔑 CÓDIGO DE VINCULACIÓN: ${formatted}`);
 }
 
 let reiniciando = false;
