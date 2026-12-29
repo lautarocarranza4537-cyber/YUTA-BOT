@@ -330,7 +330,7 @@ export async function soundcloudBuscar(query) {
   });
   if (!res.ok) { scClientId = null; throw new Error('La búsqueda de SoundCloud falló, prueba de nuevo.'); }
   const json = await res.json().catch(() => null);
-  const pistas = (json?.collection || []).filter((t) => t.permalink_url && t.duration);
+  const pistas = (json?.collection || []).filter((t) => t.permalink_url && t.duration && t.policy !== 'BLOCK' && t.streamable !== false);
   if (!pistas.length) throw new Error('SoundCloud no encontró esa canción.');
   // Preferir duración de canción (no mixes de horas).
   const pista = pistas.find((t) => t.duration <= 600_000) || pistas[0];

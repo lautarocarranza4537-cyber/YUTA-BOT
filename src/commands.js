@@ -1848,7 +1848,7 @@ export async function handleCommand(sock, message, getState) {
     }
   } catch (error) {
     console.error(`[${command}]`, error);
-    let mensaje = error.message || 'Algo salió mal, prueba de nuevo.';
+    let mensaje = /DRM protected/i.test(error.message || '') ? 'Esa pista de SoundCloud está protegida (DRM) y no se puede descargar. Prueba con otro nombre.' : (error.message || 'Algo salió mal, prueba de nuevo.');
     // Errores internos no se muestran crudos al usuario.
     if (/spawn|ENOENT|EACCES|EPERM|ENOTDIR|EEXIST|EROFS|ENOSPC|is not a function|Cannot read|Cannot destructure|undefined|fetch failed|ECONNREFUSED|Invalid URL/i.test(mensaje)) {
       mensaje = 'Algo falló de mi lado. Prueba de nuevo en un momento.';
