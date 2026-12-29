@@ -5,11 +5,16 @@ FROM node:22-bookworm-slim
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-       ffmpeg python3 python3-pip ca-certificates \
+       ffmpeg python3 python3-pip ca-certificates git \
   && pip3 install --pre --no-cache-dir --break-system-packages \
-       "yt-dlp[default,curl-cffi]" \
+       "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --depth 1 --single-branch --branch 2.0.2 \
+      https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
+  && cd /opt/bgutil/server && npm ci --omit=dev --no-audit --no-fund \
+  && npx -y tsc && npm prune --omit=dev || true
 
 WORKDIR /app
 

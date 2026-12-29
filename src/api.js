@@ -22,7 +22,7 @@ import {
   openYouTubeAudioFast, openTikTokFast, MAX_AUDIO_BYTES,
 } from './downloader.js';
 import { Transform } from 'node:stream';
-import { openProviderStream } from './providers.js';
+import { openProviderStream, openEsdeathStream } from './providers.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -217,7 +217,8 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 
       if (!firstChunk) {
         const fallback = type !== 'file'
-          ? await openProviderStream(url, { type }).catch(() => null)
+          ? await openEsdeathStream(url, { type }).catch(() => null)
+            || await openProviderStream(url, { type }).catch(() => null)
           : null;
         if (!fallback) {
           return res.status(502).json({

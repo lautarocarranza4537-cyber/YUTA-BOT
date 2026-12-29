@@ -14,6 +14,18 @@ console.log(`🤖 ${config.botName} iniciando…`);
 console.log(`📱 Número predeterminado: +${config.phoneNumber}`);
 console.log(`⌨️  Prefijo de comandos: ${config.prefix}`);
 
+// PO Token provider (bgutil) en el mismo contenedor: genera los
+// tokens que YouTube exige desde IPs de datacenter.
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+if (existsSync('/opt/bgutil/server/build/main.js')) {
+  const pot = spawn('node', ['--max-old-space-size=96', '/opt/bgutil/server/build/main.js', '--port', '4416'], {
+    stdio: 'ignore', detached: false,
+  });
+  pot.on('error', (e) => console.error('[pot]', e.message));
+  console.log('🔑 PO Token provider (bgutil) en 127.0.0.1:4416');
+}
+
 iniciarBackupAutomatico();
 await startApi({ getWhatsAppState });
 

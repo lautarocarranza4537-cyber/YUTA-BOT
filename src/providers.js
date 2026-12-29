@@ -151,3 +151,32 @@ export async function openProviderStream(url, { type }) {
   }
   return null;
 }
+
+/** ES-DEATH.API (de Jinn): respaldo con otra IP para YouTube y más. */
+export async function openEsdeathStream(url, { type }) {
+  const key = process.env.ESDEATH_API_KEY;
+  if (!key) return null;
+  const base = process.env.ESDEATH_API_URL || 'http://nl-ams01.altare.global:25315';
+  const res = await fetch(`${base}/api/v1/fetch`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key },
+    body: JSON.stringify({ url, type: type === 'audio' ? 'audio' : 'video', upload: false }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const datos = await res.json().catch(() => null);
+  const downloadUrl = datos?.download_url || datos?.downloadUrl || datos?.url;
+  if (!res.ok || !downloadUrl) return null;
+  assertPublicUrl(downloadUrl);
+  const media = await fetchPublico(downloadUrl, {
+    headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
+    signal: AbortSignal.timeout(config.streamTimeoutMs),
+  });
+  if (!media.ok || !media.body) return null;
+  console.log('⬇️ Descarga vía ES-DEATH.API');
+  return {
+    stream: media.body,
+    title: datos.title || '',
+    contentLength: media.headers.get('content-length'),
+    provider: 'es-death',
+  };
+}

@@ -96,7 +96,7 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
   ];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
   if (clients) {
-    args.push('--extractor-args', `youtube:player_client=${clients}`);
+    args.push('--extractor-args', `youtube:player_client=${clients};fetch_pot=always`);
   }
   // PO Token provider local (bgutil) dentro del mismo contenedor.
   if (config.potProviderUrl) {
