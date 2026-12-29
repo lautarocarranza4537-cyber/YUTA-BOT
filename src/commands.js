@@ -11,6 +11,7 @@ import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
+import { V3_COMMANDS, addXp } from './commands-v3.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -226,6 +227,10 @@ const DOWNLOAD_COMMANDS = {
   mf: { type: 'file' },
   dl: { type: 'video' },
   descargar: { type: 'video' },
+  ytmp3: { type: 'audio' },
+  audio: { type: 'audio' },
+  video: { type: 'video' },
+  musica: { type: 'audio' },
 };
 
 export async function handleCommand(sock, message, getState) {
@@ -241,6 +246,15 @@ export async function handleCommand(sock, message, getState) {
   const isGroup = jid.endsWith('@g.us');
 
   try {
+    addXp(5);
+    if (V3_COMMANDS[command]) {
+      await V3_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+      });
+      return true;
+    }
+
     if (EXTRA_COMMANDS[command]) {
       await EXTRA_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
