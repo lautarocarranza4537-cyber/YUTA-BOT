@@ -226,8 +226,17 @@ export async function openInvidiousStream(url, { type }) {
     videoId = u.searchParams.get('v') || u.pathname.split('/').filter(Boolean).pop() || '';
   } catch { return null; }
   if (!/^[\w-]{6,20}$/.test(videoId)) return null;
-  const instancias = (process.env.INVIDIOUS_INSTANCES
+  let instancias = (process.env.INVIDIOUS_INSTANCES
     || 'https://yt.chocolatemoo53.com').split(',').map((s) => s.trim()).filter(Boolean);
+  // Descubrimiento dinámico: instancias públicas con API viva.
+  try {
+    const lista = await fetch('https://api.invidious.io/instances.json?sort_by=type,users', { signal: AbortSignal.timeout(10_000) })
+      .then((r) => r.json()).catch(() => []);
+    const vivas = (Array.isArray(lista) ? lista : [])
+      .filter(([, d]) => d?.api && d?.type === 'https' && d?.uri)
+      .map(([, d]) => d.uri.replace(/\/$/, ''));
+    instancias = [...new Set([...instancias, ...vivas])].slice(0, 6);
+  } catch {}
   for (const base of instancias) {
     try {
       const res = await fetch(`${base}/api/v1/videos/${videoId}`, {
