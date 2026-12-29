@@ -10,6 +10,7 @@ import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
+import { EXTRA_COMMANDS } from './commands-extra.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -240,6 +241,14 @@ export async function handleCommand(sock, message, getState) {
   const isGroup = jid.endsWith('@g.us');
 
   try {
+    if (EXTRA_COMMANDS[command]) {
+      await EXTRA_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+      });
+      return true;
+    }
+
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
       await downloadCommand(sock, jid, message, { input, label: command, ...spec });

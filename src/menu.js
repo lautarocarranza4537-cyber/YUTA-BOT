@@ -49,7 +49,8 @@ export function menuText() {
 ╰━━━━━━━━━━━━━━━━╯
 
 ✿ _Ejemplo:_ *${p}play* lofi hip hop
-✿ _Descargas en stream directo, sin guardar archivos._`;
+✿ _Descargas en stream directo, sin guardar archivos._
+✿ _+100 comandos extra: prueba ${p}hola, ${p}chiste, ${p}clima Córdoba, ${p}qr, ${p}ppt piedra…_`;
 }
 
 export function botInfoText(state) {
