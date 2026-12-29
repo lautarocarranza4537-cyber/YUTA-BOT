@@ -89,9 +89,9 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
   const args = [
     '--no-playlist', '--no-warnings', '--no-progress',
     '--retries', '3', '--fragment-retries', '3',
-    '--concurrent-fragments', '8',
-    '--buffer-size', '64K',
-    '--http-chunk-size', '10M',
+    '--concurrent-fragments', '4',
+    '--buffer-size', '16K',
+    '--http-chunk-size', '5M',
     '--geo-bypass',
   ];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
@@ -339,7 +339,7 @@ async function youtubeDirectAudio(videoId) {
 
 // Descarga por rangos en paralelo y emite en orden (streaming real).
 function parallelRangeStream(url, size, { chunkSize = 512 * 1024, parallel = 2, maxBytes = MAX_AUDIO_BYTES } = {}) {
-  const out = new PassThrough({ highWaterMark: 1024 * 1024 });
+  const out = new PassThrough({ highWaterMark: 256 * 1024 });
   let cancelled = false;
   (async () => {
     try {
@@ -705,7 +705,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
     //    recodificar (~12x menos CPU, probado en local).
     //  - M4A/MP3: pasa tal cual, WhatsApp los reproduce.
     //  - Otro: recodifica con compression_level 0 (mitad de CPU).
-    const passthrough = new PassThrough({ highWaterMark: 1024 * 1024 });
+    const passthrough = new PassThrough({ highWaterMark: 256 * 1024 });
     stream = passthrough;
     let decidido = false;
     const decidir = (primerChunk) => {

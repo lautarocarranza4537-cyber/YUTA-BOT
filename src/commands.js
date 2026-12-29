@@ -547,7 +547,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
         cb();
       },
     });
-    const salida = new PassThrough({ highWaterMark: 1024 * 1024 });
+    const salida = new PassThrough({ highWaterMark: 256 * 1024 });
     const fuente = Readable.from((async function* () {
       yield primerChunk;
       let paso;
@@ -1086,11 +1086,27 @@ export async function handleCommand(sock, message, getState) {
               ]);
               if (webp.length && webp.length <= 900_000) break;
             }
+            if (!webp?.length) {
+              // Respaldo: primer cuadro estático (ffmpeg viejo de
+              // Debian a veces no decodifica WebP animado entero).
+              webp = await ffmpegFromBuffer(original, 'webp', (inputFile) => [
+                '-hide_banner', '-loglevel', 'error', '-i', inputFile,
+                '-frames:v', '1',
+                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,'
+                  + 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba',
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
+                '-f', 'webp', 'pipe:1',
+              ]).catch(() => null);
+            }
             if (!webp?.length) continue;
-            await sock.sendMessage(jid, { sticker: await conMetadataSticker(webp) });
+            // Sin wa-sticker-formatter: su sharp nativo suma mucha
+            // RAM en Render free; el sticker va igual de bien.
+            await sock.sendMessage(jid, { sticker: webp });
             enviados += 1;
             await new Promise((r) => setTimeout(r, 350));
-          } catch {}
+          } catch (error) {
+            console.log(`[ttsticker] sticker ${stickerTt.id} falló: ${error.message}`);
+          }
         }
         if (!enviados) {
           throw new Error('Encontré stickers pero no pude descargarlos/convertirlos. Prueba de nuevo en un rato.');

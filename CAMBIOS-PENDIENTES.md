@@ -343,3 +343,12 @@ incluye un archivo idéntico, no pasa nada.)
 - Innertube directo: googlevideo corta en 1 MB sin PO token
   (probado); intentos recortados a ANDROID_VR con/sin cookies para
   no sumar ~2 s muertos por play.
+
+## OOM 2026-12-29 06:41 — Render reinició por memoria
+- Tras vincular, ttsticker falló en Render (todos) y a las 09:41Z
+  Render mató la instancia por superar 512 MB; sesión perdida.
+- Mitigaciones: heap Node 256->192 MB, semi-space 2, buffers de
+  stream 1 MB->256 KB, yt-dlp fragmentos 8->4 / buffer 16K / chunk
+  5M, proveedores 11 en paralelo x2 -> 6 x1, ttsticker sin
+  wa-sticker-formatter (sharp), fallback a cuadro estático y log
+  por sticker que falla para diagnosticar en Render.

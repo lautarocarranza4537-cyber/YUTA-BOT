@@ -131,21 +131,22 @@ export async function openProviderStream(url, { type }) {
     };
   };
 
-  for (let intento = 0; intento < 2; intento++) {
+  for (let intento = 0; intento < 1; intento++) {
     // Un AbortController por proveedor: al ganar uno se cancelan solo
     // los perdedores (con uno compartido, abortar mataba también al
     // ganador y por eso antes no se pasaba la señal a la descarga).
-    const controles = config.providerUrls.map(() => new AbortController());
+    const urls = config.providerUrls.slice(0, 6); // menos sockets/TLS en Render free
+    const controles = urls.map(() => new AbortController());
     try {
       const ganador = await Promise.any(
-        config.providerUrls.map((t, i) => intentar(t, controles[i].signal)
+        urls.map((t, i) => intentar(t, controles[i].signal)
           .then((r) => ({ ...r, indice: i }))),
       );
       controles.forEach((c, i) => { if (i !== ganador.indice) c.abort(); });
       return ganador;
     } catch {
       controles.forEach((c) => c.abort());
-      console.log(`⬇️ Proveedores sin respuesta (intento ${intento + 1}/2).`);
+      console.log('⬇️ Proveedores sin respuesta.');
     }
   }
   return null;
