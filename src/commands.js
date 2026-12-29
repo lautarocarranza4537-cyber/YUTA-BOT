@@ -417,11 +417,22 @@ export async function handleCommand(sock, message, getState) {
         break;
 
       case 'owner':
-      case 'creador':
+      case 'creador': {
+        const vcard =
+          'BEGIN:VCARD\n' +
+          'VERSION:3.0\n' +
+          `FN:${config.ownerName}\n` +
+          'ORG:YUTA BOT;\n' +
+          `TEL;type=CELL;type=VOICE;waid=${config.phoneNumber}:+54 9 351 315-7041\n` +
+          'END:VCARD';
         await reply({
-          text: `👑 *${config.ownerName}*, dev oficial de *${config.botName}*.\n📱 +${config.phoneNumber}`,
+          contacts: {
+            displayName: config.ownerName,
+            contacts: [{ vcard }],
+          },
         });
         break;
+      }
 
       case 'ytsearch':
       case 'search': {

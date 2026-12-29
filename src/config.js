@@ -8,7 +8,7 @@ function intEnv(name, fallback) {
 
 export const config = {
   botName: process.env.BOT_NAME || 'YUTA BOT',
-  ownerName: process.env.OWNER_NAME || 'l9kas',
+  ownerName: process.env.OWNER_NAME || 'Jonathan|Owner',
 
   // Número que se vincula como bot y único usuario al que responde.
   // Formato internacional, solo dígitos (sin +, espacios ni guiones).
