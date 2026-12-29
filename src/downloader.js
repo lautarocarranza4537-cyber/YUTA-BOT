@@ -247,10 +247,12 @@ async function innertube(endpoint, body, client) {
     origin: 'https://www.youtube.com',
   };
   const esWeb = ['WEB', 'MWEB', 'TVHTML5'].includes(client.clientName);
-  if (cookie && esWeb) {
+  if (cookie) {
     headers.cookie = cookie;
-    const auth = sapisidHash(cookie);
-    if (auth) headers.authorization = auth;
+    if (esWeb) {
+      const auth = sapisidHash(cookie);
+      if (auth) headers.authorization = auth;
+    }
   }
   if (!esWeb) delete headers.origin;
   const res = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {

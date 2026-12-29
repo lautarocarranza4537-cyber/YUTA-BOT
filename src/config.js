@@ -52,7 +52,7 @@ export const config = {
   ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
   // Runtime JS que yt-dlp usa para resolver los desafíos de YouTube.
   // En el Dockerfile ya viene Node, así que no hace falta instalar otro.
-  ytdlpJsRuntime: process.env.YTDLP_JS_RUNTIME || '',
+  ytdlpJsRuntime: process.env.YTDLP_JS_RUNTIME || 'node',
   // Clientes de YouTube que yt-dlp prueba. Desde IPs de datacenter como
   // Render, el cliente web suele caer en "Sign in to confirm you're not
   // a bot"; android_vr y tv normalmente pasan sin iniciar sesión.
