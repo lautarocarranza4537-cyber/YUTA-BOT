@@ -396,3 +396,11 @@ incluye un archivo idéntico, no pasa nada.)
 - Búsqueda TikTok renombrada: ¢ttsearch <nombre> (¢tt solo link).
 - Anti-saturación: una tarea pesada (ffmpeg/sharp) a la vez,
   cola de descargas de a una, sharp concurrency 1.
+
+## Ronda 2026-12-29 09:31 — lista categorías, álbum nativo, saud, hd
+- Menú/botones: lista desplegable "Ver categorías" (listMessage)
+  estilo Esdeath; elegir categoría da sus comandos.
+- Álbum nativo WhatsApp (albumMessage + asociación) para pin y
+  fotos TikTok; fallback envío seguido.
+- saud: reintentos con 3 filtros, errores ffmpeg en logs.
+- hd: solo imagen, sin documento JPG.

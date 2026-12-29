@@ -25,7 +25,7 @@ import {
   tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
   spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar,
 } from './social.js';
-import { enviarCarousel, enviarBotones } from './carousel.js';
+import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
 
 const p = config.prefix;
 
@@ -144,7 +144,7 @@ function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error('No se pudo procesar ese archivo.'));
+      if (code !== 0) { console.log('[ffmpeg]', err.slice(-400)); return reject(new Error('No se pudo procesar ese archivo.')); }
       return resolve(Buffer.concat(chunks));
     });
     child.stdin.on('error', () => {});
@@ -430,13 +430,9 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       await sock.sendMessage(jid, {
         text: `🖼️ *${pub.titulo.slice(0, 120)}*\n┊✦ Canal: *${pub.autor || '—'}*\n┊🖼️ ${pub.imagenes.length} imagen${pub.imagenes.length === 1 ? '' : 'es'} + audio 🎵`,
       }, { quoted: message });
-      for (const [i, img] of pub.imagenes.slice(0, 35).entries()) {
-        await sock.sendMessage(jid, {
-          image: { url: img },
-          caption: i === 0 ? `🖼️ 1/${pub.imagenes.length} · 🤖 ${config.botName}` : undefined,
-        });
-        await new Promise((r) => setTimeout(r, 250));
-      }
+      await enviarAlbum(sock, jid,
+        pub.imagenes.slice(0, 35).map((img) => ({ tipo: 'image', url: img })),
+        `🖼️ *${pub.titulo.slice(0, 100)}* · ${pub.imagenes.length} imágenes`);
       if (pub.audioUrl) {
         const audio = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024).catch(() => null);
         if (audio) {
@@ -943,22 +939,14 @@ export async function handleCommand(sock, message, getState) {
         text: `📌 Resultado de: *${input}*\n🖼️ ${imagenes.length} imágenes en álbum${videosPin.length ? ` + ${videosPin.length} video(s)` : ''}. Toca una para verla en grande.`,
       });
       // Álbum: imágenes seguidas, WhatsApp las agrupa solo.
-      for (const [i, r] of imagenes.entries()) {
-        await sock.sendMessage(jid, {
-          image: { url: r.mediaUrl },
-          caption: i === 0 ? `📌 *${input}* · Imagen 1/${imagenes.length}` : undefined,
-        });
-        await new Promise((res) => setTimeout(res, 200));
-      }
+      const mediasPin = imagenes.map((r) => ({ tipo: 'image', url: r.mediaUrl }));
       for (const r of videosPin) {
-        const archivo = await descargarArchivo(r.mediaUrl).catch(() => null);
-        if (archivo) {
-          await sock.sendMessage(jid, {
-            video: archivo.buffer, mimetype: 'video/mp4',
-            caption: `📌 *${r.titulo.slice(0, 80)}*`,
-          });
-        }
+        try {
+          const archivo = await descargarArchivo(r.mediaUrl);
+          mediasPin.push({ tipo: 'video', buffer: archivo.buffer, caption: `📌 *${r.titulo.slice(0, 80)}*` });
+        } catch {}
       }
+      await enviarAlbum(sock, jid, mediasPin, `📌 *${input}* · ${mediasPin.length} archivos`);
       return true;
     }
 
@@ -1037,10 +1025,6 @@ export async function handleCommand(sock, message, getState) {
         caption: `✨ HD: ${meta.width}×${meta.height} → ${ancho}×${Math.round(ancho * (meta.height / meta.width))} · 🤖 ${config.botName}`,
       }, { quoted: message });
       // También como documento para que WhatsApp no la comprima.
-      await sock.sendMessage(jid, {
-        document: mejorada, mimetype: 'image/jpeg',
-        fileName: 'imagen-hd.jpg',
-      });
       return true;
     }
 
@@ -1053,23 +1037,28 @@ export async function handleCommand(sock, message, getState) {
       grupos: ['👥 Grupos', `ᰔᩚ *${p}tagall* · *${p}admins* · *${p}close* / *${p}open*\nᰔᩚ *${p}encuesta* · *${p}kick* · *${p}promote*`],
       ia: ['🤖 IA', `ᰔᩚ *${p}ia* <pregunta> > Habla con la IA\nᰔᩚ Sin prefijo: *yuta, hola* / *yuta descarga* <canción>\nᰔᩚ *${p}ultimas* > Canciones que pediste`],
     };
+    const listaCategorias = (texto) => enviarLista(sock, jid, {
+      texto,
+      titulo: `❄️ Menú de ${config.botName}`,
+      boton: '📋 Ver categorías',
+      secciones: [{
+        title: 'Categorías',
+        rows: Object.entries(CATEGORIAS).map(([id, [titulo, cmds]]) => ({
+          title: titulo.toUpperCase(),
+          description: `${cmds.split('\\n').length} comandos`,
+          rowId: `cat ${id}`,
+        })),
+      }],
+    });
     if (command === 'botones') {
-      await enviarBotones(sock, jid, {
-        texto: '🌸 Elige una categoría y te doy sus comandos:',
-        botones: Object.entries(CATEGORIAS).map(([id, [titulo]]) => ({ texto: titulo, id: `cat ${id}` })),
-      });
+      await listaCategorias('Toca una categoría para ver sus comandos 👇');
       return true;
     }
     if (command === 'cat') {
       const categoria = CATEGORIAS[input.toLowerCase()];
       if (!categoria) throw new Error(`Categoría no válida. Escribe *${p}botones* para elegir.`);
       await reply({ text: `「✦」 *${categoria[0]}*\n\n${categoria[1]}` });
-      await enviarBotones(sock, jid, {
-        texto: '🌸 ¿Otra categoría?',
-        botones: Object.entries(CATEGORIAS)
-          .filter(([id]) => id !== input.toLowerCase())
-          .map(([id, [titulo]]) => ({ texto: titulo, id: `cat ${id}` })),
-      });
+      await listaCategorias('🌸 ¿Otra categoría? Toca para ver sus comandos 👇');
       return true;
     }
 
@@ -1152,17 +1141,15 @@ export async function handleCommand(sock, message, getState) {
         } else {
           await reply({ text: menuText(getState()) });
         }
-        // Botones por categoría: tocas una y salen sus comandos.
-        await enviarBotones(sock, jid, {
-          texto: '🌸 Elige una categoría y te doy sus comandos:',
-          botones: [
-            { texto: '🎵 Descargas', id: 'cat descargas' },
-            { texto: '🌸 Stickers', id: 'cat stickers' },
-            { texto: '🎮 Juegos', id: 'cat juegos' },
-            { texto: '🛠️ Herramientas', id: 'cat herramientas' },
-            { texto: '👥 Grupos', id: 'cat grupos' },
-            { texto: '🤖 IA', id: 'cat ia' },
-          ],
+        await enviarLista(sock, jid, {
+          texto: 'Toca una categoría para ver sus comandos 👇',
+          titulo: `❄️ Menú de ${config.botName}`,
+          boton: '📋 Ver categorías',
+          secciones: [{ title: 'Categorías', rows: [
+            ['descargas', '🎵 DESCARGAS'], ['stickers', '🌸 STICKERS'],
+            ['juegos', '🎮 JUEGOS'], ['herramientas', '🛠️ HERRAMIENTAS'],
+            ['grupos', '👥 GRUPOS'], ['ia', '🤖 IA'],
+          ].map(([id, titulo]) => ({ title: titulo, description: 'Ver comandos', rowId: `cat ${id}` })) }],
         }).catch(() => {});
         break;
       }
@@ -1333,37 +1320,28 @@ export async function handleCommand(sock, message, getState) {
             // decodifica el WebP animado de TikTok (probado en
             // producción 2026-12-29, todos fallaban); sharp sí.
             let webp = null;
+        let duracion = 15;
+        const filtros = [
+          (fps) => `crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=${fps},format=rgba`,
+          (fps) => `scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2,fps=${fps},format=rgba`,
+          (fps) => `scale=320:320:force_original_aspect_ratio=decrease,fps=${fps},format=rgba`,
+        ];
+        outer: for (const filtro of filtros) {
+          for (const [fps, quality, dur] of [[12, 55, 15], [10, 40, 12], [8, 30, 10], [6, 20, 8], [5, 15, 6]]) {
+            duracion = dur;
             try {
-              const sharp = (await import('sharp')).default;
-              sharp.cache(false);
-              sharp.concurrency(1);
-              for (const quality of [70, 50, 35]) {
-                webp = await sharp(original, { animated: true })
-                  .resize(512, 512, {
-                    fit: 'contain',
-                    background: { r: 0, g: 0, b: 0, alpha: 0 },
-                  })
-                  .webp({ quality, loop: 0 })
-                  .toBuffer();
-                if (webp.length <= 900_000) break;
-              }
-            } catch (error) {
-              console.log(`[ttsticker] sharp falló (${error.message}), pruebo ffmpeg`);
-              webp = null;
-            }
-            // Respaldo ffmpeg, con menos fps/calidad si queda pesado.
-            for (const [fps, quality] of webp?.length ? [] : [[20, 70], [15, 55], [12, 40], [10, 28]]) {
-              webp = await ffmpegFromBuffer(original, 'webp', (inputFile) => [
-                '-hide_banner', '-loglevel', 'error', '-i', inputFile,
-                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,'
-                  + `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps},format=rgba`,
+              webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+                '-hide_banner', '-loglevel', 'error', '-i', input,
+                '-t', String(dur), '-vf', filtro(fps),
                 '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
                 '-loop', '0', '-preset', 'default', '-an',
                 '-f', 'webp', 'pipe:1',
               ]);
-              if (webp.length && webp.length <= 900_000) break;
-            }
-            if (!webp?.length) {
+            } catch { webp = null; continue; }
+            if (webp.length && webp.length <= 480_000) break outer;
+          }
+        }
+        if (!webp?.length) {
               // Respaldo: primer cuadro estático (ffmpeg viejo de
               // Debian a veces no decodifica WebP animado entero).
               webp = await ffmpegFromBuffer(original, 'webp', (inputFile) => [

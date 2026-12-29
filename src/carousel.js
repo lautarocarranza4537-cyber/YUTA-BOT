@@ -132,3 +132,69 @@ export async function enviarBotones(sock, jid, { texto, botones }) {
     return 'texto';
   }
 }
+
+/** Lista desplegable "Ver categorías" estilo bots grandes. */
+export async function enviarLista(sock, jid, { texto, titulo, boton, secciones }) {
+  try {
+    await sock.sendMessage(jid, {
+      text: texto,
+      footer: config.botName,
+      title: titulo,
+      buttonText: boton,
+      sections: secciones,
+    });
+    return 'lista';
+  } catch (error) {
+    console.log(`[lista] falló (${error.message}), envío como texto`);
+    const filas = secciones.flatMap((s) => s.rows)
+      .map((r) => `• *${r.title}* → escribe *${config.prefix}${r.rowId}*`).join('\n');
+    await sock.sendMessage(jid, { text: `${texto}\n\n${filas}` });
+    return 'texto';
+  }
+}
+
+/**
+ * Álbum nativo de WhatsApp: varias imágenes/videos agrupados.
+ * medias: [{ tipo:'image'|'video', url?|buffer?, caption? }]
+ * Si falla, envía seguidos (WhatsApp igual los agrupa visualmente).
+ */
+export async function enviarAlbum(sock, jid, medias, captionAlbum) {
+  const lista = medias.slice(0, 30);
+  try {
+    const { prepareWAMessageMedia, generateWAMessageFromContent } =
+      await import('@whiskeysockets/baileys');
+    const album = generateWAMessageFromContent(jid, {
+      albumMessage: {
+        expectedImageCount: lista.filter((m) => m.tipo === 'image').length,
+        expectedVideoCount: lista.filter((m) => m.tipo === 'video').length,
+      },
+    }, {});
+    await sock.relayMessage(jid, album.message, { messageId: album.key.id });
+    for (const [i, m] of lista.entries()) {
+      const contenido = m.buffer ? { [m.tipo]: m.buffer } : { [m.tipo]: { url: m.url } };
+      const media = await prepareWAMessageMedia(contenido, { upload: sock.waUploadToServer });
+      const clave = m.tipo === 'image' ? 'imageMessage' : 'videoMessage';
+      if (i === 0 && captionAlbum) media[clave].caption = captionAlbum;
+      else if (m.caption) media[clave].caption = m.caption;
+      const msg = generateWAMessageFromContent(jid, {
+        [clave]: media[clave],
+        messageContextInfo: {
+          messageAssociation: { associationType: 1, parentMessageKey: album.key },
+        },
+      }, {});
+      await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+    }
+    return 'album';
+  } catch (error) {
+    console.log(`[album] falló (${error.message}), envío seguido`);
+    for (const [i, m] of lista.entries()) {
+      const contenido = m.buffer ? { [m.tipo]: m.buffer } : { [m.tipo]: { url: m.url } };
+      await sock.sendMessage(jid, {
+        ...contenido,
+        caption: i === 0 ? captionAlbum : m.caption,
+      });
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return 'seguido';
+  }
+}
