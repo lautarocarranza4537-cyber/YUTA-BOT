@@ -103,6 +103,20 @@ function ffmpegPipe(inputBuffer, args) {
 // ffmpeg sobre archivo temporal: los MP4 de WhatsApp traen el índice
 // (moov) al final y por pipe no se puede buscar, lo que producía
 // stickers en blanco. Con archivo real ffmpeg lee todos los frames.
+// Metadata de pack/autor que WhatsApp espera en los stickers.
+async function conMetadataSticker(webp) {
+  try {
+    const { Sticker, StickerTypes } = await import('wa-sticker-formatter');
+    const sticker = new Sticker(webp, {
+      pack: config.botName, author: config.ownerName,
+      type: StickerTypes.FULL, quality: 70,
+    });
+    return await sticker.toBuffer();
+  } catch {
+    return webp;
+  }
+}
+
 async function ffmpegFromBuffer(buffer, ext, buildArgs) {
   const dir = mkdtempSync(join(tmpdir(), 'yuta-'));
   const input = join(dir, `input.${ext}`);
@@ -146,7 +160,7 @@ async function resolveYouTubeInput(input) {
 
 // --------------------------------------------------------------- comandos
 
-async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label }) {
+async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false }) {
   if (!input) {
     return sock.sendMessage(jid, {
       text: `✿ Escribe un enlace o una búsqueda.\nEjemplo: *${p}${label}* lofi hip hop`,
@@ -171,7 +185,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   descargaPromise.catch(() => {});
 
   // Tarjeta estilo bots grandes: banner de la canción + información.
-  if (type === 'audio' || type === 'video') {
+  if (!sinTarjeta && (type === 'audio' || type === 'video')) {
     let info = found;
     if (!info?.thumbnail) {
       info = await fetch(`http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(target)}`, {
@@ -223,7 +237,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   }
 
   const { stream, filename, title } = await descargaPromise;
-  const caption = `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
+  const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
 
   if (asDocument) {
     return sock.sendMessage(jid, {
@@ -330,13 +344,13 @@ function interpretarYuta(text) {
       .replace(/^(esto|eso|esta|este|la|el|una|un)\s+/i, '').trim();
     if (url) {
       const esTikTokIg = /tiktok|instagram|facebook|twitter|x\.com|pinterest/i.test(url);
-      return { command: esTikTokIg || quiereVideo ? 'dl' : 'play', input: url };
+      return { command: esTikTokIg || quiereVideo ? 'dl' : 'play', input: url, sinTarjeta: true };
     }
     const busqueda = resto.replace(/^(musica|música|cancion|canción|audio|video|vídeo)\s+/i, '').trim();
     if (busqueda) return { command: quiereVideo && !quiereAudio ? 'mp4' : 'play', input: busqueda };
     return { command: 'ayuda', input: 'play' };
   }
-  if (url) return { command: 'dl', input: url };
+  if (url) return { command: 'dl', input: url, sinTarjeta: true };
   // Búsquedas de información en lenguaje natural.
   if (/\b(dolar|dólar)\b/i.test(sinUrl)) return { command: 'dolar', input: '' };
   if (/\b(noticias|titulares)\b/i.test(sinUrl)) return { command: 'noticias', input: '' };
@@ -420,7 +434,7 @@ export async function handleCommand(sock, message, getState) {
 
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
-      await downloadCommand(sock, jid, message, { input, label: command, ...spec });
+      await downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec });
       return true;
     }
 
@@ -550,7 +564,7 @@ export async function handleCommand(sock, message, getState) {
             '-f', 'webp', 'pipe:1',
           ]);
         if (!webp.length) throw new Error('No se pudo crear el sticker de ese archivo.');
-        await reply({ sticker: webp });
+        await reply({ sticker: await conMetadataSticker(webp) });
         break;
       }
 
@@ -590,11 +604,11 @@ export async function handleCommand(sock, message, getState) {
         ]).catch(() => null);
         if (!sound?.length) {
           // Sin pista de audio: sticker normal + aviso, en vez de fallar.
-          await reply({ sticker: webp });
+          await reply({ sticker: await conMetadataSticker(webp) });
           await reply({ text: '⚠️ Ese video no tiene audio, te lo dejé como sticker normal.' });
           break;
         }
-        await reply({ sticker: webp, sound });
+        await reply({ sticker: await conMetadataSticker(webp), sound });
         break;
       }
 

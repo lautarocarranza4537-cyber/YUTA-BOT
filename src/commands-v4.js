@@ -381,7 +381,8 @@ async function gifReaccion(nombre, texto, { reply, mentions }) {
       caption: `${texto}${destino}`,
       mentions: mentions || [],
     });
-  } catch {
+  } catch (error) {
+    console.log(`🎌 GIF ${nombre} falló: ${error.message}`);
     await reply({ text: `${texto}${destino}`, mentions: mentions || [] });
   }
 }

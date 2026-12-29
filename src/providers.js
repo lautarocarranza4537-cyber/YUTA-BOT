@@ -105,10 +105,12 @@ export async function openProviderStream(url, { type }) {
     };
   };
 
-  try {
-    return await Promise.any(config.providerUrls.map(intentar));
-  } catch {
-    console.log('⬇️ Ningún proveedor de respaldo respondió.');
-    return null;
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      return await Promise.any(config.providerUrls.map(intentar));
+    } catch {
+      console.log(`⬇️ Proveedores sin respuesta (intento ${intento + 1}/2).`);
+    }
   }
+  return null;
 }
