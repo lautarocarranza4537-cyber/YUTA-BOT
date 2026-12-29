@@ -233,6 +233,35 @@ const DOWNLOAD_COMMANDS = {
   musica: { type: 'audio' },
 };
 
+const ALL_COMMANDS = () => [
+  ...Object.keys(DOWNLOAD_COMMANDS),
+  ...Object.keys(EXTRA_COMMANDS),
+  ...Object.keys(V3_COMMANDS),
+  'menu', 'setbanner', 'ping', 'status', 'botinfo', 'owner', 'ytsearch',
+  'info', 'sticker', 'saud', 'toaudio', 'toimage', 'tagall', 'close',
+  'open', 'kick', 'promote', 'demote', 'dado', 'moneda', '8ball', 'ship',
+  'del', 'ayuda',
+];
+function distancia(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1, dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return dp[a.length][b.length];
+}
+function sugerencia(command) {
+  const ordenados = ALL_COMMANDS()
+    .map((c) => [distancia(command, c), c])
+    .sort((a, b) => a[0] - b[0]);
+  return ordenados[0][0] <= 3 ? ordenados[0][1] : null;
+}
+
 export async function handleCommand(sock, message, getState) {
   const jid = message.key.remoteJid;
   const text = getText(message);
@@ -270,14 +299,27 @@ export async function handleCommand(sock, message, getState) {
     }
 
     switch (command) {
+      case 'ayuda': {
+        const buscado = input.toLowerCase().replace(/^¢/, '').trim();
+        if (!buscado) {
+          await reply({ text: `📋 Escribe *${p}menu* para el menú principal y *${p}menu2* para los +150 comandos extra.\nEjemplo: *${p}ayuda* play` });
+          break;
+        }
+        const existe = ALL_COMMANDS().includes(buscado);
+        await reply({ text: existe
+          ? `✅ *${p}${buscado}* existe. Pruébalo; si necesita datos, el bot te muestra un ejemplo.`
+          : `❌ *${p}${buscado}* no existe.${sugerencia(buscado) ? ` ¿Quisiste decir *${p}${sugerencia(buscado)}*?` : ''}` });
+        break;
+      }
+
       case 'menu':
       case 'help':
       case 'comandos': {
         const banner = getBanner();
         if (banner) {
-          await reply({ ...banner, caption: menuText() });
+          await reply({ ...banner, caption: menuText(getState()) });
         } else {
-          await reply({ text: menuText() });
+          await reply({ text: menuText(getState()) });
         }
         break;
       }
@@ -512,7 +554,7 @@ export async function handleCommand(sock, message, getState) {
 
       default:
         await reply({
-          text: `✿ Comando no reconocido: *${p}${command}*\nEscribe *${p}menu* para ver la lista.`,
+          text: `✿ Comando no reconocido: *${p}${command}*${sugerencia(command) ? `\n¿Quisiste decir *${p}${sugerencia(command)}*?` : ''}\nEscribe *${p}menu* para ver la lista.`,
         });
     }
   } catch (error) {

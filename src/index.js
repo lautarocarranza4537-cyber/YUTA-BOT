@@ -17,3 +17,12 @@ if (config.disableWhatsApp) {
 } else {
   await startWhatsApp();
 }
+
+// Anti-sueño: Render free duerme el servicio sin tráfico; un ping
+// propio cada 10 minutos lo mantiene despierto.
+const externalUrl = process.env.RENDER_EXTERNAL_URL;
+if (externalUrl) {
+  setInterval(() => {
+    fetch(`${externalUrl}/health`).catch(() => {});
+  }, 10 * 60 * 1000).unref?.();
+}

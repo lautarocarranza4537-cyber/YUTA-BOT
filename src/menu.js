@@ -2,64 +2,67 @@ import { config } from './config.js';
 
 const p = config.prefix;
 
-export function menuText() {
-  return `🌸⚔️ *${config.botName}* ⚔️🌸
-✦ _Energía maldita rosa_ ✦
-👑 Owner: *${config.ownerName}* · 🔒 Solo su número
-⌨️ Prefijo: *${p}* — ej: *${p}menu*
+function horaArgentina() {
+  return new Date().toLocaleTimeString('es-AR', {
+    timeZone: 'America/Buenos_Aires', hour: '2-digit', minute: '2-digit',
+  });
+}
 
-╭━━━🌸 *DESCARGAS* 🌸━━━╮
-┃ 🎵 ${p}play <búsqueda | enlace>
-┃ 🎬 ${p}mp4 <búsqueda | enlace>
-┃ 📄 ${p}mp4doc <búsqueda | enlace>
-┃ 🔎 ${p}ytsearch <búsqueda>
-┃ 🎶 ${p}tiktok · 📸 ${p}instagram
-┃ 📘 ${p}facebook · 🐦 ${p}twitter
-┃ 📌 ${p}pinterest · 🗂️ ${p}mediafire
-┃ ⬇️ ${p}dl <enlace>
-╰━━━━━━━━━━━━━━━━╯
+export function menuText(state = 'conectado') {
+  return `┏━━━━━━━━━━━━━━━━━━┓
+┃ 🌸⚔️ *${config.botName}* ⚔️🌸
+┃ ✦ _Energía maldita rosa_ ✦
+┃ 🔌 ${state} · 🕐 ${horaArgentina()} · ⌨️ *${p}*
+┗━━━━━━━━━━━━━━━━━━┛
 
-╭━━━🌸 *STICKERS* 🌸━━━╮
-┃ 🖼️ ${p}sticker — cita foto/video
-┃ 🔊 ${p}saud — cita un video
-┃    └ sticker con audio, hasta 30s
-┃ 🎧 ${p}toaudio — cita un video
-┃ 🌄 ${p}toimage — cita un sticker
-╰━━━━━━━━━━━━━━━━╯
+╭─🌸 *DESCARGAS* 🌸─╮
+│ 🎵 ${p}play · 🎬 ${p}mp4 · 📄 ${p}mp4doc
+│ 🔎 ${p}ytsearch · 🎶 ${p}tiktok
+│ 📸 ${p}instagram · 📘 ${p}facebook
+│ 🐦 ${p}twitter · 📌 ${p}pinterest
+│ 🗂️ ${p}mediafire · ⬇️ ${p}dl <enlace>
+╰────────────────╯
 
-╭━━━🌸 *GRUPO* 🌸━━━╮
-┃ 📣 ${p}tagall <texto>
-┃ 🔐 ${p}close · 🔓 ${p}open
-┃ 👢 ${p}kick @usuario
-┃ ⭐ ${p}promote · 🌙 ${p}demote
-╰━━━━━━━━━━━━━━━━╯
+╭─🌸 *STICKERS Y MEDIA* 🌸─╮
+│ 🖼️ ${p}sticker · 🔊 ${p}saud (30s)
+│ 🎧 ${p}toaudio · 🌄 ${p}toimage
+│ 🎨 ${p}gris ${p}sepia ${p}bass ${p}lento
+╰────────────────╯
 
-╭━━━🌸 *DIVERSIÓN* 🌸━━━╮
-┃ 🎲 ${p}dado · 🪙 ${p}moneda
-┃ 🎱 ${p}8ball <pregunta>
-┃ 💘 ${p}ship @usuario
-╰━━━━━━━━━━━━━━━━╯
+╭─🌸 *ECONOMÍA Y JUEGOS* 🌸─╮
+│ 🧙 ${p}perfil · 🪙 ${p}diario ${p}trabajar
+│ 🏪 ${p}tienda · 🎰 ${p}apostar · 🏆 ${p}ranking
+│ 🎮 ${p}ppt ${p}ahorcado ${p}tateti ${p}slot
+│ 🎲 ${p}dado ${p}moneda ${p}8ball ${p}ship
+╰────────────────╯
 
-╭━━━🌸 *UTILIDADES* 🌸━━━╮
-┃ 📋 ${p}menu · ⚡ ${p}ping
-┃ 📊 ${p}status · 🤖 ${p}botinfo
-┃ 👑 ${p}owner · 🗑️ ${p}del
-┃ 🖼️ ${p}setbanner — cita foto/GIF
-┃    └ ${p}setbanner reset = original
-╰━━━━━━━━━━━━━━━━╯
+╭─🌸 *UTILIDADES* 🌸─╮
+│ 🌤️ ${p}clima · 💱 ${p}dolar · 📰 ${p}noticias
+│ 📚 ${p}wiki · 🔳 ${p}qr · 🌐 ${p}traducir
+│ ⏰ ${p}recordar · 📝 ${p}notas
+│ ⚡ ${p}ping · 📊 ${p}status · 👑 ${p}owner
+╰────────────────╯
 
-✿ _Ejemplo:_ *${p}play* lofi hip hop
-✿ _Descargas en stream directo, sin guardar archivos._
-✿ _+100 comandos extra: prueba ${p}hola, ${p}chiste, ${p}clima Córdoba, ${p}qr, ${p}ppt piedra…_`;
+╭─🌸 *GRUPO Y MÁS* 🌸─╮
+│ 📣 ${p}tagall · 🔐 ${p}close · 🔓 ${p}open
+│ 🖼️ ${p}setbanner (cita foto/GIF)
+│ 📋 ${p}menu2 = +150 comandos extra
+╰────────────────╯
+
+✿ _Ejemplo:_ *${p}play* lofi hip hop`;
 }
 
 export function botInfoText(state) {
   const uptimeMin = Math.round(process.uptime() / 60);
-  return `🌸⚔️ *${config.botName}* ⚔️🌸
-👑 Dueño: *${config.ownerName}*
-📱 Número: +${config.phoneNumber}
-⌨️ Prefijo: *${p}*
-🔌 WhatsApp: ${state}
-⏱️ Activo hace: ${uptimeMin} min
-☁️ Render · stream directo`;
+  return `┏━━━━━━━━━━━━━━━━━━┓
+┃ 🌸⚔️ *${config.botName}* ⚔️🌸
+┃ 👑 Dueño: *${config.ownerName}*
+┃ 📱 Número: +${config.phoneNumber}
+┃ ⌨️ Prefijo: *${p}*
+┃ 🔌 WhatsApp: ${state}
+┃ 🕐 Hora: ${horaArgentina()} (Argentina)
+┃ ⏱️ Activo hace: ${uptimeMin} min
+┃ ☁️ Render · stream directo
+┃ 📋 Comandos: +190 (ver ${p}menu2)
+┗━━━━━━━━━━━━━━━━━━┛`;
 }
