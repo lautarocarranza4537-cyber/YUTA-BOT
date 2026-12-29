@@ -26,6 +26,7 @@ import {
   spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar, imagenesBuscar,
 } from './social.js';
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
+import { descargarMega } from './mega.js';
 
 const p = config.prefix;
 
@@ -741,7 +742,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'p',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1009,7 +1010,7 @@ export async function handleCommand(sock, message, getState) {
     }
 
     // ¢imagen <nombre|link>: descarga imagen(es).
-    if (command === 'imagen' || command === 'img') {
+    if (command === 'imagen' || command === 'img' || command === 'image') {
       if (!input) throw new Error(`Ejemplo: *${p}imagen* goku ultra instinto`);
       if (isUrl(input)) {
         const archivo = await descargarArchivo(input, 20 * 1024 * 1024);
@@ -1025,6 +1026,21 @@ export async function handleCommand(sock, message, getState) {
       }
       if (!medias.length) throw new Error('Encontré imágenes pero no pude descargarlas.');
       await enviarAlbum(sock, jid, medias, `🖼️ *${input}* · ${medias.length} imágenes`);
+      return true;
+    }
+
+    // ¢mega / ¢mg <link>: descargar archivo de MEGA.
+    if (command === 'mega' || command === 'mg') {
+      const link = input.match(/https?:\/\/\S+/)?.[0];
+      if (!link) throw new Error(`Ejemplo: *${p}mg* https://mega.nz/file/…`);
+      await reply({ text: '⬇️ Descargando de MEGA…' });
+      const archivo = await descargarMega(link);
+      await sock.sendMessage(jid, {
+        document: archivo.buffer,
+        mimetype: 'application/octet-stream',
+        fileName: archivo.nombre,
+        caption: `📦 *${archivo.nombre}* · ${(archivo.tamano / 1024 / 1024).toFixed(1)} MB`,
+      }, { quoted: message });
       return true;
     }
 
