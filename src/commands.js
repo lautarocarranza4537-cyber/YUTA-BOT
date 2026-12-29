@@ -15,6 +15,7 @@ import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
 import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
 import { V5_COMMANDS } from './commands-v5.js';
+import { V6_COMMANDS } from './commands-v6.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
@@ -770,6 +771,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V3_COMMANDS),
   ...Object.keys(V4_COMMANDS),
   ...Object.keys(V5_COMMANDS),
+  ...Object.keys(V6_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
@@ -927,6 +929,15 @@ export async function handleCommand(sock, message, getState) {
     }
     if (V5_COMMANDS[command]) {
       await V5_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
+      });
+      return true;
+    }
+    if (V6_COMMANDS[command]) {
+      await V6_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
