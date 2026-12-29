@@ -271,3 +271,25 @@ export async function openInvidiousStream(url, { type }) {
   }
   return null;
 }
+
+/** Scraper propio (microservicio en otro host, IP distinta).
+ * Activo solo si SCRAPER_URL está definida; primero en la cadena. */
+export async function openScraperStream(url, { type }) {
+  const base = (process.env.SCRAPER_URL || '').replace(/\/$/, '');
+  if (!base) return null;
+  const res = await fetch(`${base}/${type === 'audio' ? 'audio' : 'video'}?url=${encodeURIComponent(url)}`, {
+    headers: {
+      'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)',
+      ...(process.env.SCRAPER_KEY ? { 'x-scraper-key': process.env.SCRAPER_KEY } : {}),
+    },
+    signal: AbortSignal.timeout(config.streamTimeoutMs),
+  }).catch(() => null);
+  if (!res?.ok || !res.body) return null;
+  console.log(`⬇️ Descarga vía scraper propio (${res.headers.get('x-scraper-source') || '?'})`);
+  return {
+    stream: res.body,
+    title: decodeURIComponent(res.headers.get('x-title') || ''),
+    contentLength: res.headers.get('content-length'),
+    provider: 'scraper',
+  };
+}

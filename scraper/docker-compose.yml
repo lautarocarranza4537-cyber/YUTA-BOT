@@ -1,0 +1,9 @@
+services:
+  scraper:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      SCRAPER_KEY: ${SCRAPER_KEY:-}
+      INVIDIOUS_INSTANCES: ${INVIDIOUS_INSTANCES:-https://yt.chocolatemoo53.com}
+    restart: unless-stopped

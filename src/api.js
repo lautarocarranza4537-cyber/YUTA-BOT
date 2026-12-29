@@ -22,7 +22,7 @@ import {
   openYouTubeAudioFast, openTikTokFast, MAX_AUDIO_BYTES,
 } from './downloader.js';
 import { Transform } from 'node:stream';
-import { openProviderStream, openEsdeathStream, openAlyacoreStream, openInvidiousStream } from './providers.js';
+import { openProviderStream, openEsdeathStream, openAlyacoreStream, openInvidiousStream, openScraperStream } from './providers.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -229,7 +229,8 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
 
       if (!firstChunk) {
         const fallback = type !== 'file'
-          ? await openAlyacoreStream(url, { type }).catch(() => null)
+          ? await openScraperStream(url, { type }).catch(() => null)
+            || await openAlyacoreStream(url, { type }).catch(() => null)
             || await openEsdeathStream(url, { type }).catch(() => null)
             || await openInvidiousStream(url, { type }).catch(() => null)
             || await openProviderStream(url, { type }).catch(() => null)
