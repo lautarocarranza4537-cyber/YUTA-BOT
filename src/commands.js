@@ -400,8 +400,14 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     // y el audio se trae de YouTube con título/artista exactos.
     found = await spotifyTrack(input);
     knownTitle = found.title;
-    const yt = await resolveYouTubeInput(`${found.uploader} ${found.title}`.trim());
-    target = yt.url;
+    // Audio desde SoundCloud (rápido, sin bloqueo); YouTube de respaldo.
+    const sc = await soundcloudBuscar(`${found.uploader} ${found.title}`.trim()).catch(() => null);
+    if (sc?.url) {
+      target = sc.url;
+    } else {
+      const yt = await resolveYouTubeInput(`${found.uploader} ${found.title}`.trim());
+      target = yt.url;
+    }
     recordarCancion(knownTitle);
   } else if (label === 'sc' || label === 'soundcloud') {
     if (isUrl(input)) {
