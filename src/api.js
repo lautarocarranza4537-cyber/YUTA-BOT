@@ -38,7 +38,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
     res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
 <title>${config.botName}</title></head>
 <body style="font-family:system-ui;background:#1a0512;color:#ffe4f1;display:grid;place-items:center;min-height:100vh;margin:0">
-<main style="text-align:center;padding:24px"><h1>🌸⚔️ ${config.botName}</h1>
+<main style="text-align:center;padding:24px"><h1 style="margin:0 0 4px">🌸⚔️ ${config.botName}</h1><p style="opacity:.8;margin:0 0 16px">Vinculación por número</p>
 <p>Bot de WhatsApp activo. Escribe <b>${config.prefix}menu</b> desde el número vinculado.</p>
 </main></body></html>`);
   });
@@ -59,8 +59,8 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 <script>
 btn.onclick=async()=>{btn.disabled=true;msg.textContent='Pidiendo código…';out.textContent='';
 try{const r=await fetch('/api/vincular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({phone:num.value})});
-const d=await r.json();if(d.ok){out.textContent=d.code;msg.textContent='Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono.'}
-else{msg.textContent='Generando…';setTimeout(()=>btn.click(),4000)}}catch(e){msg.textContent='Sin conexión con el bot.'}
+const d=await r.json();if(d.ok){out.textContent=d.code;let t=60;const iv=setInterval(()=>{t--;msg.textContent='Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono. Podés generar otro código en '+t+'s.';if(t<=0){clearInterval(iv);msg.textContent='Ya podés generar otro código.'}},1000)}
+else{let t=15;msg.textContent='Generando… esperá '+t+'s';const iv=setInterval(()=>{t--;if(t>0)msg.textContent='Generando… esperá '+t+'s';else{clearInterval(iv);btn.click()}},1000)}}catch(e){msg.textContent='Sin conexión con el bot.'}
 btn.disabled=false};
 </script></body></html>`);
   });
