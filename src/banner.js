@@ -54,7 +54,7 @@ function getBannerInterno() {
     }
   }
   // Banner predeterminado: animación de Muse (GIF).
-  const museGif = join(assetsDir, 'banner-muse.mp4.b64');
+  const museGif = join(assetsDir, 'banner-cocardo.mp4.b64');
   if (existsSync(museGif)) {
     if (!cachedDefault) {
       cachedDefault = {
@@ -71,7 +71,7 @@ function getBannerInterno() {
   // Preferir los .b64 (así viajan en el repo) y no duplicar la misma foto.
   const b64 = files.filter((f) => f.endsWith('.b64'));
   const pool = b64.length ? b64 : files;
-  // La foto de Yuta Okkotsu es el banner principal del menú.
+  // La foto de Cocardo es el banner principal del menú.
   const file = pool.find((f) => f.includes('okkotsu'))
     || pool[Math.floor(Math.random() * pool.length)];
   if (!cachedDefault) {

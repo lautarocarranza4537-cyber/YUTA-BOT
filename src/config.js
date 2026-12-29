@@ -1,4 +1,4 @@
-// Configuración de YUTA BOT.
+// Configuración de Cocardo Bot.
 // Todo se puede cambiar con variables de entorno en Render, sin tocar el código.
 
 function intEnv(name, fallback) {
@@ -7,7 +7,7 @@ function intEnv(name, fallback) {
 }
 
 export const config = {
-  botName: process.env.BOT_NAME || 'YUTA BOT',
+  botName: process.env.BOT_NAME || 'Cocardo Bot',
   ownerName: process.env.OWNER_NAME || 'Jonathan|Owner',
 
   // Número que se vincula como bot y único usuario al que responde.

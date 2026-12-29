@@ -1,4 +1,4 @@
-// YUTA BOT v4: comandos estilo bots grandes (buscadores, colección
+// Cocardo Bot v4: comandos estilo bots grandes (buscadores, colección
 // gacha sin monedas, herramientas, grupo, juegos y reacciones anime).
 // Se omiten a propósito: NSFW, spam, OSINT/doxeo y contenido adulto.
 
@@ -120,7 +120,7 @@ cmd(['npmjs'], async ({ input, reply }) => {
 cmd(['mfsearch'], guide(`🗂️ Pega el enlace de MediaFire con *${p}mediafire* <enlace> y lo descargo.`));
 
 // ---------------------------------------------------------------- gacha
-const PERSONAJES = ['Yuta Okkotsu ⚔️', 'Rika Orimoto 👻', 'Satoru Gojo 🕶️', 'Megumi Fushiguro 🐺',
+const PERSONAJES = ['Cocardo ⚔️', 'Rika Orimoto 👻', 'Satoru Gojo 🕶️', 'Megumi Fushiguro 🐺',
   'Nobara Kugisaki 🔨', 'Yuji Itadori 👊', 'Maki Zenin 🗡️', 'Toge Inumaki 🍙', 'Panda 🐼', 'Sukuna 👑'];
 let ultimoRoll = '';
 cmd(['roll'], async ({ reply }) => {
@@ -261,7 +261,7 @@ cmd(['meme'], async ({ reply }) => {
 cmd(['nombreninja'], async ({ reply }) => reply({ text: `🥷 Tu nombre ninja: *${pick(['Sombra Rosa', 'Katana Silenciosa', 'Luna Maldita', 'Viento de Rika', 'Ojo Carmesí'])}*` }));
 cmd(['personalidad'], async ({ reply }) => reply({ text: `🎭 Personalidad: ${pick(['líder nato', 'soñador creativo', 'estratega tranquilo', 'energía pura', 'protector leal'])}.` }));
 cmd(['sorteo'], async ({ reply }) => reply({ text: `🎉 Sorteo iniciado. Número ganador: *${1 + Math.floor(Math.random() * 100)}*` }));
-cmd(['top'], async ({ reply }) => reply({ text: `🏆 *Top hechiceros*\n1. ${config.ownerName}\n2. Yuta Okkotsu\n3. Satoru Gojo` }));
+cmd(['top'], async ({ reply }) => reply({ text: `🏆 *Top hechiceros*\n1. ${config.ownerName}\n2. Cocardo\n3. Satoru Gojo` }));
 let mates = null;
 cmd(['mates'], async ({ input, reply }) => {
   const respuesta = Number(input);
@@ -369,7 +369,7 @@ for (const nombre of ['hug','abrazar','kiss','besar','slap','pat','poke','dance'
 // ------------------------------------------------------------------- IA
 // IA real (modelo de lenguaje) vía servicio gratuito sin clave.
 // Un modelo local no entra en los 512 MB del plan gratis de Render;
-// esto responde como IA de verdad con personalidad de Yuta.
+// esto responde como IA de verdad con personalidad de Cocardo.
 const iaHistorial = [];
 const iaMemFile = join(config.dataDir, 'ia-memoria.json');
 let iaMemoria = { gustos: [], canciones: [], notas: [] };
@@ -400,9 +400,9 @@ async function preguntarIA(pregunta) {
     iaMemoria.gustos = [gusto.trim(), ...iaMemoria.gustos].slice(0, 20);
     guardarIaMemoria();
   }
-  const sistema = `Eres YUTA BOT, un asistente de WhatsApp con personalidad de Yuta Okkotsu de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: yuta descarga <nombre>. Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
+  const sistema = `Eres Cocardo Bot, un asistente de WhatsApp con personalidad de Cocardo de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: cocardo descarga <nombre>. Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
   const contexto = iaHistorial.slice(-4).join('\n');
-  const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nYUTA BOT:`;
+  const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nCocardo Bot:`;
   // Multi-IA en paralelo: varios modelos a la vez, gana el primero
   // que responda bien. Con keys en Render se suman Gemini y Groq.
   const pedir = async (url, opciones = {}) => {
@@ -431,9 +431,9 @@ async function preguntarIA(pregunta) {
   const texto = await Promise.any(tareas).catch(() => '');
   // Pollinations caído a veces devuelve HTML o un error en JSON.
   if (!texto || texto.startsWith('<') || /^\{.*"(error|message)"/s.test(texto)) {
-    return 'Mi energía maldita está recargando y la IA no responde ahora 🌸 Prueba de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o dime *yuta descarga* <canción>.';
+    return 'Mi energía maldita está recargando y la IA no responde ahora 🌸 Prueba de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o dime *cocardo descarga* <canción>.';
   }
-  iaHistorial.push(`Usuario: ${pregunta}`, `YUTA BOT: ${texto.slice(0, 300)}`);
+  iaHistorial.push(`Usuario: ${pregunta}`, `Cocardo Bot: ${texto.slice(0, 300)}`);
   if (iaHistorial.length > 12) iaHistorial.splice(0, iaHistorial.length - 12);
   return texto;
 }

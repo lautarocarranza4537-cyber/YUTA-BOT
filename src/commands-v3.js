@@ -1,4 +1,4 @@
-// YUTA BOT v3: recordatorios, notas, juegos con estado y
+// Cocardo Bot v3: recordatorios, notas, juegos con estado y
 // utilidades en vivo (dólar, cripto, noticias). Sin economía.
 // El estado se guarda en DATA_DIR (en Render free se reinicia al
 // redeployar; con disco persistente queda fijo).

@@ -1,4 +1,4 @@
-// Respaldo del estado de YUTA BOT (sin economía).
+// Respaldo del estado de Cocardo Bot (sin economía).
 // Guarda historial, recordatorios/notas (v3), colección/grupo (v4),
 // memoria de la IA y banner personalizado en un JSON comprimido con
 // rotación (máx. 7) dentro de DATA_DIR/backups. No sube nada a
@@ -41,7 +41,7 @@ export function crearBackup() {
       : { tipo: 'base64', datos: datos.toString('base64') };
   }
   const payload = {
-    app: 'YUTA BOT',
+    app: 'Cocardo Bot',
     version: 1,
     creado: new Date().toISOString(),
     archivos,
@@ -83,7 +83,7 @@ export function listarBackups() {
 export function restaurarBackup(buffer) {
   if (!buffer?.length) throw new Error('El documento citado está vacío.');
   if (buffer.length > MAX_RESTAURAR_BYTES) {
-    throw new Error('Ese archivo es demasiado grande para ser un backup de YUTA BOT.');
+    throw new Error('Ese archivo es demasiado grande para ser un backup de Cocardo Bot.');
   }
   let payload;
   try {
@@ -92,10 +92,10 @@ export function restaurarBackup(buffer) {
       : buffer.toString('utf8');
     payload = JSON.parse(texto);
   } catch {
-    throw new Error('Ese documento no es un backup válido de YUTA BOT.');
+    throw new Error('Ese documento no es un backup válido de Cocardo Bot.');
   }
-  if (payload?.app !== 'YUTA BOT' || !payload.archivos || typeof payload.archivos !== 'object') {
-    throw new Error('Ese documento no es un backup válido de YUTA BOT.');
+  if (payload?.app !== 'Cocardo Bot' || !payload.archivos || typeof payload.archivos !== 'object') {
+    throw new Error('Ese documento no es un backup válido de Cocardo Bot.');
   }
   const aEscribir = [];
   for (const [nombre, entrada] of Object.entries(payload.archivos)) {

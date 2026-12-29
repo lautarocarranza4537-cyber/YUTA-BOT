@@ -1,4 +1,4 @@
-// 100+ comandos extra de YUTA BOT: diversión, texto, matemática,
+// 100+ comandos extra de Cocardo Bot: diversión, texto, matemática,
 // conversiones, anime, utilidades y efectos de media.
 // Cada handler recibe ctx { sock, jid, message, input, args, reply,
 // downloadQuotedMedia, ffmpegFromBuffer, isGroup } y responde con reply().
@@ -137,7 +137,7 @@ cmd('ppt', async ({ input, reply }) => {
   const tuya = input.toLowerCase().trim();
   if (!opciones.includes(tuya)) throw new Error(`Ejemplo: *${p}ppt* piedra`);
   const gana = { piedra: 'tijera', papel: 'piedra', tijera: 'papel' };
-  const resultado = tuya === mia ? '🤝 Empate' : gana[tuya] === mia ? '🏆 ¡Ganaste!' : '💀 Gana YUTA BOT';
+  const resultado = tuya === mia ? '🤝 Empate' : gana[tuya] === mia ? '🏆 ¡Ganaste!' : '💀 Gana Cocardo Bot';
   await reply({ text: `✊ Tú: *${tuya}* · 🤖 Yo: *${mia}*\n${resultado}` });
 });
 cmd('adivina', async ({ input, reply }) => {
@@ -165,11 +165,11 @@ cmd('energia', async ({ reply }) => {
 cmd('dominio', say(['🌸 *Expansión de dominio: Amor verdadero mutuo*', '⚔️ *Expansión de dominio activada* — la energía rosa lo cubre todo.']));
 
 // --------------------------------------------------------------- anime
-cmd('yuta', say(['⚔️ Yuta Okkotsu: hechicero de grado especial, katana y Rika a su lado.', '🌸 «No voy a dejar que nadie más salga herido.» — Yuta']));
+cmd('yuta', say(['⚔️ Cocardo: hechicero de grado especial, katana y Rika a su lado.', '🌸 «No voy a dejar que nadie más salga herido.» — Cocardo']));
 cmd('gojo', say(['🕶️ Satoru Gojo: el más fuerte, Seis Ojos e Infinito.', '♾️ «No te preocupes, soy el más fuerte.» — Gojo']));
 cmd('sukuna', say(['👑 Ryomen Sukuna: el Rey de las Maldiciones.', '🔥 «Conoce tu lugar, tonto.» — Sukuna']));
-cmd('rika', say(['👻 Rika Orimoto: la Reina de las Maldiciones, siempre con Yuta.']));
-cmd('personaje', say(['🎭 Hoy eres: *Yuta Okkotsu* ⚔️', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
+cmd('rika', say(['👻 Rika Orimoto: la Reina de las Maldiciones, siempre con Cocardo.']));
+cmd('personaje', say(['🎭 Hoy eres: *Cocardo* ⚔️', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
 
 // ------------------------------------------------------------ utilidades
 cmd('hora', async ({ reply }) => reply({ text: `🕐 Hora: *${new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Buenos_Aires' })}* (Argentina)` }));
@@ -192,7 +192,7 @@ cmd('clima', async ({ input, reply }) => {
   await reply({ text: `🌤️ *${ciudad}*: ${texto}` });
 });
 cmd('wiki', async ({ input, reply }) => {
-  const tema = needText(input, 'wiki Yuta Okkotsu');
+  const tema = needText(input, 'wiki Cocardo');
   // Primero buscar el título exacto, después el resumen.
   const search = await fetch(
     `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(tema)}&format=json&srlimit=1`,

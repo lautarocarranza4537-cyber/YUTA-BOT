@@ -1,4 +1,4 @@
-// Comandos de YUTA BOT. Todos empiezan con el prefijo (¢ por defecto)
+// Comandos de Cocardo Bot. Todos empiezan con el prefijo (¢ por defecto)
 // y solo se ejecutan si los escribe el número vinculado (ver whatsapp.js).
 
 import { spawn } from 'node:child_process';
@@ -318,7 +318,7 @@ function limpiarCache() {
   return n;
 }
 
-// Historial de descargas (persistente) para ¢historial y "yuta repite".
+// Historial de descargas (persistente) para ¢historial y "cocardo repite".
 const historialFile = join(config.dataDir, 'historial.json');
 let historial = [];
 try {
@@ -790,10 +790,10 @@ function sugerencia(command) {
 }
 
 // "IA local" por reglas: entiende órdenes naturales sin prefijo.
-// Ej: "yuta descarga montagem melodia" / "yuta descarga esto <link tt>"
-function interpretarYuta(text) {
+// Ej: "cocardo descarga montagem melodia" / "cocardo descarga esto <link tt>"
+function interpretarCocardo(text) {
   const limpio = text.trim().replace(/^[¡!¿?\s]+/, '');
-  const match = limpio.match(/^yuta\b[\s,:-]*(.*)$/i);
+  const match = limpio.match(/^(?:cocardo|yuta)\b[\s,:-]*(.*)$/i);
   if (!match) return null;
   const orden = match[1].trim();
   if (!orden) return { command: 'hola', input: '' };
@@ -881,7 +881,7 @@ export async function handleCommand(sock, message, getState) {
   const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
   const usado = prefijos.find((x) => text.startsWith(x));
   if (!usado) {
-    interpretado = interpretarYuta(text);
+    interpretado = interpretarCocardo(text);
     if (!interpretado) return false;
   }
 
@@ -903,7 +903,7 @@ export async function handleCommand(sock, message, getState) {
     ? await turnoPesado() : null;
   try {
     if (!command) {
-      await reply({ text: `🌸 Soy *${config.botName}*. Escribe *${p}menu* para ver los comandos o dime: *yuta descarga* <canción>` });
+      await reply({ text: `🌸 Soy *${config.botName}*. Escribe *${p}menu* para ver los comandos o dime: *cocardo descarga* <canción>` });
       return true;
     }
     // Reacción ⚔️ al mensaje que invocó al bot.
@@ -1260,7 +1260,7 @@ export async function handleCommand(sock, message, getState) {
       juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*\nᰔᩚ *${p}menu2* > Todos los juegos y extras`],
       herramientas: ['🛠️ Herramientas', `ᰔᩚ *${p}clima* <ciudad> · *${p}dolar* · *${p}noticias*\nᰔᩚ *${p}wiki* <tema> · *${p}recordar* · *${p}notas*\nᰔᩚ *${p}ia* <pregunta> · *${p}ayuda* <comando>\nᰔᩚ *${p}backup* · *${p}botinfo* · *${p}ping*`],
       grupos: ['👥 Grupos', `ᰔᩚ *${p}tagall* · *${p}admins* · *${p}close* / *${p}open*\nᰔᩚ *${p}encuesta* · *${p}kick* · *${p}promote*`],
-      ia: ['🤖 IA', `ᰔᩚ *${p}ia* <pregunta> > Habla con la IA\nᰔᩚ Sin prefijo: *yuta, hola* / *yuta descarga* <canción>\nᰔᩚ *${p}ultimas* > Canciones que pediste`],
+      ia: ['🤖 IA', `ᰔᩚ *${p}ia* <pregunta> > Habla con la IA\nᰔᩚ Sin prefijo: *cocardo, hola* / *cocardo descarga* <canción>\nᰔᩚ *${p}ultimas* > Canciones que pediste`],
     };
     const listaCategorias = (texto) => enviarLista(sock, jid, {
       texto,
@@ -1309,7 +1309,7 @@ export async function handleCommand(sock, message, getState) {
           break;
         }
         const DESCRIPCIONES = {
-          play: 'Descarga música de YouTube. Ej: *' + p + 'play* lofi hip hop (o di: yuta descarga lofi)',
+          play: 'Descarga música de YouTube. Ej: *' + p + 'play* lofi hip hop (o di: cocardo descarga lofi)',
           mp4: 'Descarga video de YouTube. Ej: *' + p + 'mp4* <link o búsqueda>',
           mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
           dl: 'Comando global: descarga de cualquier sitio según el link (video, audio, imagen, archivo, MEGA, Drive, Spotify…). Ej: *' + p + 'dl* <link>',
@@ -1321,7 +1321,7 @@ export async function handleCommand(sock, message, getState) {
           mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mf* <link> (también *' + p + 'mediafire*)',
           ytsearch: 'Busca en YouTube por número y eliges cuál descargar. Ej: *' + p + 'ytsearch* goku edit',
           historial: 'Últimas 15 descargas. Repetir la última: *' + p + 'otravez*',
-          otravez: 'Repite la última descarga (de caché si está). También: di *yuta repite*',
+          otravez: 'Repite la última descarga (de caché si está). También: di *cocardo repite*',
           ultimas: 'Últimas canciones que pediste (memoria de la IA).',
           cache: 'Muestra cuánto ocupa la caché de descargas.',
           limpiarcache: 'Borra la caché de descargas.',
@@ -1334,11 +1334,11 @@ export async function handleCommand(sock, message, getState) {
           menu: 'Menú principal con foto y lista tocable.',
           menu2: 'Todos los comandos extra por categoría.',
           ayuda: 'Ayuda de un comando. Ej: *' + p + 'ayuda* play',
-          ia: 'Habla con la IA (recuerda tus gustos y canciones). Ej: *' + p + 'ia* ¿qué es la energía maldita? También sin prefijo: *yuta, hola*',
+          ia: 'Habla con la IA (recuerda tus gustos y canciones). Ej: *' + p + 'ia* ¿qué es la energía maldita? También sin prefijo: *cocardo, hola*',
           clima: 'Ej: *' + p + 'clima* Córdoba (o: yuta clima en Córdoba)',
           dolar: 'Cotización del dólar en Argentina.',
           noticias: 'Titulares del momento.',
-          wiki: 'Resumen de Wikipedia. Ej: *' + p + 'wiki* Yuta Okkotsu',
+          wiki: 'Resumen de Wikipedia. Ej: *' + p + 'wiki* Cocardo',
           recordar: 'Recordatorio que sobrevive reinicios. Ej: *' + p + 'recordar* 5m tomar agua (s/m/h/d, máx 7 días)',
           recordatorios: 'Lista tus recordatorios pendientes.',
           borrarrecordatorio: 'Borra uno por número. Ej: *' + p + 'borrarrecordatorio* 1',
@@ -1418,13 +1418,13 @@ export async function handleCommand(sock, message, getState) {
         const canciones = ultimasCanciones();
         await reply({ text: canciones.length
           ? `🎵 *Últimas canciones que pediste*\n${canciones.slice(0, 10).map((c, i) => `${i + 1}. ${c}`).join('\n')}`
-          : `🎵 Todavía no pediste canciones. Prueba: *yuta descarga* lofi` });
+          : `🎵 Todavía no pediste canciones. Prueba: *cocardo descarga* lofi` });
         break;
       }
 
       case 'historial': {
         await reply({ text: historial.length
-          ? `🕘 *Historial de descargas*\n${historial.slice(0, 15).map((h, i) => `${i + 1}. ${h.type === 'audio' ? '🎵' : '🎬'} ${h.titulo}`).join('\n')}\nRepetir la última: *${p}otravez* o di *yuta repite*`
+          ? `🕘 *Historial de descargas*\n${historial.slice(0, 15).map((h, i) => `${i + 1}. ${h.type === 'audio' ? '🎵' : '🎬'} ${h.titulo}`).join('\n')}\nRepetir la última: *${p}otravez* o di *cocardo repite*`
           : '🕘 Todavía no descargaste nada.' });
         break;
       }
@@ -1484,7 +1484,7 @@ export async function handleCommand(sock, message, getState) {
           'BEGIN:VCARD\n' +
           'VERSION:3.0\n' +
           `FN:${config.ownerName}\n` +
-          'ORG:YUTA BOT;\n' +
+          'ORG:Cocardo Bot;\n' +
           `TEL;type=CELL;type=VOICE;waid=${config.phoneNumber}:+54 9 351 315-7041\n` +
           'END:VCARD';
         await reply({
