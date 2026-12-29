@@ -1447,16 +1447,6 @@ export async function handleCommand(sock, message, getState) {
         } else {
           await reply({ text: menuText(getState()) });
         }
-        await enviarLista(sock, jid, {
-          texto: '🌸 Categorías de comandos:',
-          titulo: `❄️ Menú de ${config.botName}`,
-          boton: '📋 Ver categorías',
-          secciones: [{ title: 'Categorías', rows: [
-            ['descargas', '🎵 DESCARGAS'], ['stickers', '🌸 STICKERS'],
-            ['juegos', '🎮 JUEGOS'], ['herramientas', '🛠️ HERRAMIENTAS'],
-            ['grupos', '👥 GRUPOS'], ['ia', '🤖 IA'],
-          ].map(([id, titulo]) => ({ title: titulo, description: 'Ver comandos', rowId: `cat ${id}` })) }],
-        }).catch(() => {});
         const audioBanner = getBannerAudio();
         if (audioBanner) {
           await sock.sendMessage(jid, {
