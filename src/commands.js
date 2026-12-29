@@ -405,6 +405,8 @@ export async function handleCommand(sock, message, getState) {
 
   try {
     addXp(5);
+    // Reacción ⚔️ al mensaje que invocó al bot.
+    sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
     if (V4_COMMANDS[command]) {
       await V4_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,

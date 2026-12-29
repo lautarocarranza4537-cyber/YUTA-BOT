@@ -46,16 +46,7 @@ export function botInfoText(state) {
   const libre = freemem();
   const usoPct = ((total - libre) / total * 100).toFixed(0);
   const barra = '█'.repeat(Math.round(usoPct / 10)) + '░'.repeat(10 - Math.round(usoPct / 10));
-  return `• :･ﾟ⊹˚• \`『 Info-Bot 』\` •˚⊹:･ﾟ•
-❍ Información completa de *${config.botName}*
-ᰔᩚ *Owner:* ${config.ownerName}
-> ✦ Número: +${config.phoneNumber}
-ᰔᩚ *Estado:* ${state}
-> ✦ Activado hace ${uptime()} · ${horaArgentina()}
-ᰔᩚ *Prefijo:* ${p} · Comandos: +430
-> ✦ Render · stream directo · cookies YT ✅
-
-• :･ﾟ⊹˚• \`『 Servidor en vivo 』\` •˚⊹:･ﾟ•
+  return `• :･ﾟ⊹˚• \`『 Servidor en vivo 』\` •˚⊹:･ﾟ•
 ᰔᩚ *RAM del bot:* ${mb(mem.rss)}
 > ✦ Heap: ${mb(mem.heapUsed)} / ${mb(mem.heapTotal)}
 ᰔᩚ *RAM del servidor:* ${mb(total - libre)} / ${mb(total)} (${usoPct}%)
