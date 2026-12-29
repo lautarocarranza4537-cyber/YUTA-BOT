@@ -188,12 +188,13 @@ export async function openAlyacoreStream(url, { type }) {
   const rutas = type === 'audio' ? ['fastytmp3', 'ytmp3'] : ['ytmp4'];
   let datos = null; let downloadUrl = null;
   for (const ruta of rutas) {
-    const endpoint = `https://api.alyacore.xyz/dl/${ruta}?url=${encodeURIComponent(url)}&apikey=${encodeURIComponent(key)}`;
+    const endpoint = `https://api.alyacore.xyz/dl/${ruta}?url=${encodeURIComponent(url)}&apikey=${encodeURIComponent(key)}&key=${encodeURIComponent(key)}`;
     const res = await fetch(endpoint, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
       signal: AbortSignal.timeout(60_000),
     }).catch(() => null);
     datos = res && await res.json().catch(() => null);
+    console.log('[alyacore]', ruta, res?.status, datos?.status, datos?.message || '');
     downloadUrl = datos && findDownloadUrl(datos);
     if (res?.ok && downloadUrl) break;
     downloadUrl = null;
