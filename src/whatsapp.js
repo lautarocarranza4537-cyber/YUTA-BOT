@@ -24,6 +24,7 @@ let lastPairingCode = null;
 let lastPairingCodeAt = 0;
 let pairingBackoffUntil = 0;
 export const getWhatsAppState = () => state;
+globalThis.__yutaPairing = (phone) => requestPairingCodeFor(phone);
 
 /**
  * Pide un código de vinculación para la página web. Solo acepta el

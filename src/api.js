@@ -27,6 +27,7 @@ import { openProviderStream, openEsdeathStream, openAlyacoreStream } from './pro
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '16kb' }));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -40,6 +41,38 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 <main style="text-align:center;padding:24px"><h1>🌸⚔️ ${config.botName}</h1>
 <p>Bot de WhatsApp activo. Escribe <b>${config.prefix}menu</b> desde el número vinculado.</p>
 </main></body></html>`);
+  });
+
+  app.get('/vincular', (_req, res) => {
+    res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vincular ${config.botName}</title></head>
+<body style="font-family:system-ui;background:#1a0512;color:#ffe4f1;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="text-align:center;padding:24px;width:min(92vw,380px)">
+<h1>🌸⚔️ ${config.botName}</h1>
+<p>Escribe tu número sin el + y toca el botón.</p>
+<input id="num" inputmode="numeric" placeholder="5493513157041"
+ style="width:100%;padding:14px;font-size:18px;border-radius:12px;border:0;text-align:center;box-sizing:border-box">
+<button id="btn" style="width:100%;margin-top:12px;padding:14px;font-size:18px;border-radius:12px;border:0;background:#ff5fa2;color:#fff;font-weight:700">🔑 Dame el código</button>
+<p id="out" style="font-size:30px;font-weight:800;letter-spacing:2px;min-height:40px"></p>
+<p id="msg"></p></main>
+<script>
+btn.onclick=async()=>{btn.disabled=true;msg.textContent='Pidiendo código…';out.textContent='';
+try{const r=await fetch('/api/vincular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({phone:num.value})});
+const d=await r.json();if(d.ok){out.textContent=d.code;msg.textContent='Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono.'}
+else msg.textContent=d.error||'Error';}catch(e){msg.textContent='Sin conexión con el bot.'}
+btn.disabled=false};
+</script></body></html>`);
+  });
+
+  app.post('/api/vincular', async (req, res) => {
+    try {
+      const { code } = await globalThis.__yutaPairing(req.body?.phone);
+      const formatted = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+      res.json({ ok: true, code: formatted });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error.message });
+    }
   });
 
   app.get('/health', (_req, res) => {
