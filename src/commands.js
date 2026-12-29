@@ -12,7 +12,7 @@ import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, addXp } from './commands-v3.js';
-import { V4_COMMANDS } from './commands-v4.js';
+import { V4_COMMANDS, preguntarIA } from './commands-v4.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -340,7 +340,7 @@ function interpretarYuta(text) {
   // Búsquedas de información en lenguaje natural.
   if (/\b(dolar|dólar)\b/i.test(sinUrl)) return { command: 'dolar', input: '' };
   if (/\b(noticias|titulares)\b/i.test(sinUrl)) return { command: 'noticias', input: '' };
-  const infoMatch = sinUrl.match(/^(?:busca|buscar|dime|cuentame|cuéntame|quiero saber|informacion de|información de|info de|que es|qué es|quien es|quién es|que sabes de|qué sabes de)\s+(.+)$/i);
+  const infoMatch = sinUrl.match(/^(?:busca|buscar|quiero saber|informacion de|información de|info de|que es|qué es|quien es|quién es|que sabes de|qué sabes de)\s+(.+)$/i);
   if (infoMatch) return { command: 'wiki', input: infoMatch[1].trim() };
   const climaMatch = sinUrl.match(/^(?:clima|tiempo|temperatura)(?:\s+en|\s+de)?\s+(.+)$/i);
   if (climaMatch) return { command: 'clima', input: climaMatch[1].trim() };
@@ -365,7 +365,10 @@ function interpretarYuta(text) {
   if (mapa[primera]) {
     return { command: mapa[primera], input: sinUrl.slice(primera.length).trim() };
   }
-  return { command: 'hola', input: '' };
+  if (ALL_COMMANDS().includes(primera)) {
+    return { command: primera, input: sinUrl.slice(primera.length).trim() };
+  }
+  return { command: 'ia', input: orden };
 }
 
 export async function handleCommand(sock, message, getState) {

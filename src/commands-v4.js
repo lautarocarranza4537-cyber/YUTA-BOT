@@ -391,3 +391,35 @@ for (const [nombre, texto] of Object.entries(REACCIONES)) {
 for (const nombre of ['hug','abrazar','kiss','besar','slap','pat','poke','dance','bailar','cry','llorar','laugh','wink','blush','angry','sleep','dormir','eat','comer','run','correr','sing','cantar']) {
   if (!V4_COMMANDS[nombre]) cmd([nombre], (ctx) => gifReaccion(nombre, '🌸', ctx));
 }
+
+// ------------------------------------------------------------------- IA
+// IA real (modelo de lenguaje) vía servicio gratuito sin clave.
+// Un modelo local no entra en los 512 MB del plan gratis de Render;
+// esto responde como IA de verdad con personalidad de Yuta.
+const iaHistorial = [];
+async function preguntarIA(pregunta) {
+  const sistema = 'Eres YUTA BOT, un asistente de WhatsApp con personalidad de Yuta Okkotsu de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: yuta descarga <nombre>.';
+  const contexto = iaHistorial.slice(-4).join('\n');
+  const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nYUTA BOT:`;
+  let res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=openai`, {
+    signal: AbortSignal.timeout(45_000),
+  }).catch(() => null);
+  if (!res?.ok) {
+    res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(pregunta)}?model=openai-fast`, {
+      signal: AbortSignal.timeout(45_000),
+    }).catch(() => null);
+  }
+  if (!res) throw new Error('La IA no respondió, prueba de nuevo.');
+  if (!res.ok) throw new Error('La IA no respondió, prueba de nuevo.');
+  const texto = (await res.text()).trim();
+  if (!texto) throw new Error('La IA no respondió, prueba de nuevo.');
+  iaHistorial.push(`Usuario: ${pregunta}`, `YUTA BOT: ${texto.slice(0, 300)}`);
+  if (iaHistorial.length > 12) iaHistorial.splice(0, iaHistorial.length - 12);
+  return texto;
+}
+cmd(['ia', 'ai', 'chatgpt', 'gpt', 'preguntar'], async ({ input, reply }) => {
+  const pregunta = need(input, 'ia ¿qué es la energía maldita?');
+  const respuesta = await preguntarIA(pregunta);
+  await reply({ text: `🌸⚔️ ${respuesta}` });
+});
+export { preguntarIA };
