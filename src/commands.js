@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
-import { getBanner, setBanner, clearBanner } from './banner.js';
+import { getBanner, getBannerAudio, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
 import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
@@ -1382,6 +1382,13 @@ export async function handleCommand(sock, message, getState) {
             ['grupos', '👥 GRUPOS'], ['ia', '🤖 IA'],
           ].map(([id, titulo]) => ({ title: titulo, description: 'Ver comandos', rowId: `cat ${id}` })) }],
         }).catch(() => {});
+        const audioBanner = getBannerAudio();
+        if (audioBanner) {
+          await sock.sendMessage(jid, {
+            audio: audioBanner, mimetype: 'audio/mpeg',
+            fileName: `${config.botName}.mp3`,
+          }, { quoted: message }).catch(() => {});
+        }
         break;
       }
 

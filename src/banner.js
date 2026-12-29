@@ -98,3 +98,13 @@ export function clearBanner() {
     try { rmSync(`${customBase}.${ext}`, { force: true }); } catch {}
   }
 }
+
+let cachedAudio = null;
+export function getBannerAudio() {
+  try {
+    const f = join(assetsDir, 'banner-cocardo.mp3.b64');
+    if (!existsSync(f)) return null;
+    if (!cachedAudio) cachedAudio = Buffer.from(readFileSync(f, 'utf8'), 'base64');
+    return cachedAudio;
+  } catch { return null; }
+}
