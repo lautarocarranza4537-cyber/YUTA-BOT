@@ -321,7 +321,11 @@ async function gifReaccion(nombre, texto, { reply, mentions }) {
       signal: AbortSignal.timeout(10_000),
     });
     const data = await res.json().catch(() => null);
-    const url = data?.results?.[0]?.url;
+    let url = data?.results?.[0]?.url;
+    if (!url) {
+      const r2 = await fetch(`https://api.waifu.pics/sfw/${GIF_MAP[nombre] || nombre}`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      url = (await r2?.json().catch(() => null))?.url;
+    }
     if (!url) throw new Error('sin gif');
     // WhatsApp no reproduce GIF crudo: se convierte a MP4 (gifPlayback).
     const gifRes = await fetch(url, { signal: AbortSignal.timeout(15_000) });
@@ -362,7 +366,7 @@ async function gifReaccion(nombre, texto, { reply, mentions }) {
 for (const [nombre, texto] of Object.entries(REACCIONES)) {
   cmd([nombre], (ctx) => gifReaccion(nombre, texto, ctx));
 }
-for (const nombre of ['hug','abrazar','kiss','besar','slap','pat','poke','dance','bailar','cry','llorar','laugh','wink','blush','angry','sleep','dormir','eat','comer','run','correr','sing','cantar']) {
+for (const nombre of Object.keys(GIF_MAP)) {
   if (!V4_COMMANDS[nombre]) cmd([nombre], (ctx) => gifReaccion(nombre, '🌸', ctx));
 }
 
