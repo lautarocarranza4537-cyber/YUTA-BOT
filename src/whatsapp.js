@@ -20,6 +20,7 @@ let state = 'iniciando';
 let currentSock = null;
 let lastPairingCode = null;
 let lastPairingCodeAt = 0;
+let pairingBackoffUntil = 0;
 export const getWhatsAppState = () => state;
 
 /**
@@ -116,6 +117,7 @@ export async function startWhatsApp() {
   let pairingRequested = false;
   const requestPairingCode = async () => {
     if (pairingRequested || sock.authState.creds.registered) return;
+    if (Date.now() < pairingBackoffUntil) return;
     pairingRequested = true;
     try {
       console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
@@ -129,6 +131,11 @@ export async function startWhatsApp() {
       printPairingCode(code);
     } catch (error) {
       pairingRequested = false;
+      // Si WhatsApp limita, insistir cada 20s perpetúa el bloqueo:
+      // pausa interna de 5 minutos solo tras un rechazo.
+      if (/rate-overlimit/i.test(error.message || '')) {
+        pairingBackoffUntil = Date.now() + 5 * 60 * 1000;
+      }
       const status = error?.output?.statusCode;
       console.error(
         `⚠️ WhatsApp rechazó el código de vinculación${status ? ` (${status})` : ''}: ${error.message}`,
