@@ -19,21 +19,23 @@ export function menuText(state = 'conectado') {
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +300 · ✎ Prefijo » *${p}*
+│✧ Comandos » +440 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}play • ${p}mp4* > ✦ Música/video de YouTube
 ᰔᩚ *${p}tiktok • ${p}instagram • ${p}facebook*
 ᰔᩚ *${p}dl • ${p}mediafire • ${p}ytsearch*
+ᰔᩚ *${p}historial • ${p}otravez • ${p}ultimas* > ✦ Repetir descargas
 • :･ﾟ⊹˚• \`『 Stickers 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}sticker • ${p}saud* > ✦ Sticker y sticker con audio
 ᰔᩚ *${p}setbanner* > ✦ Cambia esta foto (cita imagen/GIF)
 • :･ﾟ⊹˚• \`『 Economía y Juegos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}perfil • ${p}diario • ${p}tienda • ${p}apostar*
-ᰔᩚ *${p}roll • ${p}claim • ${p}ppt • ${p}ahorcado • ${p}slot*
+ᰔᩚ *${p}roll • ${p}claim • ${p}ppt • ${p}ahorcado • ${p}tateti*
 • :･ﾟ⊹˚• \`『 Herramientas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
-ᰔᩚ *${p}recordar • ${p}notas • ${p}ping • ${p}status*
+ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
+ᰔᩚ *${p}ia • ${p}ayuda • ${p}cache • ${p}botinfo • ${p}ping*
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}tagall • ${p}admins • ${p}close • ${p}encuesta*
 ✿ *${p}menu2* = todos los comandos · Ej: *${p}play* lofi`;

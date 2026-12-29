@@ -26,6 +26,6 @@ if (config.disableWhatsApp) {
 const externalUrl = process.env.RENDER_EXTERNAL_URL;
 if (externalUrl) {
   setInterval(() => {
-    fetch(`${externalUrl}/health`).catch(() => {});
+    fetch(`${externalUrl}/health`, { signal: AbortSignal.timeout(15_000) }).catch(() => {});
   }, 10 * 60 * 1000).unref?.();
 }

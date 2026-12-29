@@ -6,6 +6,16 @@
 import { config } from './config.js';
 
 const p = config.prefix;
+// Caché corta de respuestas externas (menos espera y menos pedidos).
+const cacheExterna = new Map();
+async function conCache(clave, ms, fn) {
+  const hit = cacheExterna.get(clave);
+  if (hit && Date.now() - hit.at < ms) return hit.valor;
+  const valor = await fn();
+  if (cacheExterna.size > 100) cacheExterna.clear();
+  cacheExterna.set(clave, { at: Date.now(), valor });
+  return valor;
+}
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const num = (s) => {
   const n = Number(String(s ?? '').replace(',', '.'));
@@ -77,7 +87,7 @@ cmd('repetir', async ({ input, reply }) => {
   const n = Math.min(10, Math.max(1, parseInt(nRaw, 10) || 1));
   const text = rest.join(' ');
   if (!text) throw new Error(`Ejemplo: *${p}repetir* 3 hola`);
-  await reply({ text: Array(n).fill(text).join('\n') });
+  await reply({ text: Array(n).fill(text.slice(0, 200)).join('\n') });
 });
 cmd('eco', textCmd('eco hola', (t) => `📣 ${t}`));
 cmd('espaciado', textCmd('espaciado hola', (t) => [...t].join(' ')));
@@ -109,18 +119,20 @@ cmd('multiplica', math2('multiplica 4 5', (a, b) => a * b, '×'));
 cmd('divide', math2('divide 10 4', (a, b) => (b === 0 ? '∞ (no se divide por cero)' : a / b), '÷'));
 cmd('potencia', math2('potencia 2 10', (a, b) => a ** b, '^'));
 cmd('porcentaje', math2('porcentaje 20 150', (a, b) => `${(a / 100) * b} (el ${a}% de ${b})`, '% de'));
-cmd('raiz', numCmd('raiz 144', (n) => `√${n} = *${Math.sqrt(n)}*`));
+cmd('raiz', numCmd('raiz 144', (n) => (n < 0 ? '⚠️ No hay raíz real de un número negativo.' : `√${n} = *${Math.sqrt(n)}*`)));
 cmd('promedio', async ({ input, reply }) => {
   const list = nums(input);
   if (!list.length) throw new Error(`Ejemplo: *${p}promedio* 4 8 15`);
   await reply({ text: `📊 Promedio de ${list.join(', ')} = *${list.reduce((a, b) => a + b, 0) / list.length}*` });
 });
 cmd('factorial', numCmd('factorial 5', (n) => {
-  if (n < 0 || n > 170) return '⚠️ Usa un número entre 0 y 170.';
+  if (!Number.isInteger(n) || n < 0 || n > 170) return '⚠️ Usa un entero entre 0 y 170.';
   let r = 1; for (let i = 2; i <= n; i++) r *= i;
   return `${n}! = *${r}*`;
 }));
 cmd('primo', numCmd('primo 17', (n) => {
+  if (!Number.isInteger(n)) return '⚠️ Usa un número entero.';
+  if (n > 1e12) return '⚠️ Número demasiado grande para comprobar.';
   if (n < 2) return `${n} no es primo.`;
   for (let i = 2; i * i <= n; i++) if (n % i === 0) return `${n} no es primo (divisible por ${i}).`;
   return `✅ ${n} es primo.`;
@@ -134,16 +146,22 @@ cmd('fibonacci', numCmd('fibonacci 10', (n) => {
 cmd('redondear', numCmd('redondear 3.14159', (n) => `🔢 ${n} → *${Math.round(n)}* (2 decimales: ${n.toFixed(2)})`));
 cmd('random', async ({ input, reply }) => {
   const [a, b] = nums(input);
-  const min = a === undefined ? 1 : a;
-  const max = b === undefined ? 100 : b;
+  let min = a === undefined ? 1 : a;
+  let max = b === undefined ? 100 : b;
+  if (min > max) [min, max] = [max, min];
   await reply({ text: `🎲 Número entre ${min} y ${max}: *${Math.floor(Math.random() * (max - min + 1)) + min}*` });
 });
 cmd('d6', async ({ reply }) => reply({ text: `🎲 Dado de 6: *${1 + Math.floor(Math.random() * 6)}*` }));
 cmd('d20', async ({ reply }) => reply({ text: `🎲 Dado de 20: *${1 + Math.floor(Math.random() * 20)}*` }));
 cmd('caraocruz', say(['🪙 ¡Cara!', '🪙 ¡Cruz!']));
 cmd('calcular', textCmd('calcular 2+3*4', (t) => {
+  if (t.length > 100) return '⚠️ Cuenta demasiado larga.';
   if (!/^[\d+\-*/().\s%]+$/.test(t)) return '⚠️ Solo números y + − * / ( ) %';
-  try { return `🧮 ${t} = *${Function(`"use strict"; return (${t})`)()}*`; }
+  try {
+    const r = Function(`"use strict"; return (${t})`)();
+    if (!Number.isFinite(r)) return '⚠️ Ese resultado no es un número válido.';
+    return `🧮 ${t} = *${r}*`;
+  }
   catch { return '⚠️ Esa cuenta no se pudo resolver.'; }
 }));
 
@@ -188,7 +206,11 @@ cmd('trivia', say([
   '🧠 Trivia: ¿Quién escribió Don Quijote? ||Miguel de Cervantes||',
 ]));
 cmd('batalla', async ({ reply }) => reply({ text: `⚔️ Poder de batalla: *${Math.floor(Math.random() * 9000) + 1000}* ${pick(['¡Nivel especial!', 'Grado 1, sólido.', 'Energía maldita en aumento…'])}` }));
-cmd('energia', async ({ reply }) => reply({ text: `🌸 Energía maldita actual: *${Math.floor(Math.random() * 101)}%* ${'█'.repeat(10)}` }));
+cmd('energia', async ({ reply }) => {
+  const pct = Math.floor(Math.random() * 101);
+  const barra = '█'.repeat(Math.round(pct / 10)) + '░'.repeat(10 - Math.round(pct / 10));
+  await reply({ text: `🌸 Energía maldita actual: *${pct}%* ${barra}` });
+});
 cmd('dominio', say(['🌸 *Expansión de dominio: Amor verdadero mutuo*', '⚔️ *Expansión de dominio activada* — la energía rosa lo cubre todo.']));
 
 // --------------------------------------------------------------- anime
@@ -220,11 +242,14 @@ cmd('qr', async ({ input, reply }) => {
 });
 cmd('clima', async ({ input, reply }) => {
   const ciudad = needText(input, 'clima Córdoba');
-  const res = await fetch(`https://wttr.in/${encodeURIComponent(ciudad)}?format=%C+%t+%h+%w&lang=es`, {
-    headers: { 'user-agent': 'curl' }, signal: AbortSignal.timeout(15_000),
+  const texto = await conCache(`clima:${ciudad.toLowerCase()}`, 10 * 60_000, async () => {
+    const res = await fetch(`https://wttr.in/${encodeURIComponent(ciudad)}?format=%C+%t+%h+%w&lang=es`, {
+      headers: { 'user-agent': 'curl' }, signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error('No se pudo obtener el clima.');
+    return (await res.text()).trim();
   });
-  if (!res.ok) throw new Error('No se pudo obtener el clima.');
-  await reply({ text: `🌤️ *${ciudad}*: ${(await res.text()).trim()}` });
+  await reply({ text: `🌤️ *${ciudad}*: ${texto}` });
 });
 cmd('wiki', async ({ input, reply }) => {
   const tema = needText(input, 'wiki Yuta Okkotsu');
@@ -267,8 +292,9 @@ cmd('traducir', async ({ input, reply }) => {
   await reply({ text: `🌐 ${translated}` });
 });
 cmd('ip', async ({ reply }) => {
-  const res = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(10_000) });
-  const data = await res.json();
+  const res = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  const data = res?.ok ? await res.json().catch(() => null) : null;
+  if (!data?.ip) throw new Error('No pude consultar la IP ahora, prueba de nuevo.');
   await reply({ text: `🌐 IP del servidor: *${data.ip}*` });
 });
 cmd('moneda2', say(['🪙 Cara', '🪙 Cruz']));

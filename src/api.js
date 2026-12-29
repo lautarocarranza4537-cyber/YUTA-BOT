@@ -13,6 +13,7 @@
 // llega al chat también viaja en streaming, sin tocar el disco.
 
 import express from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
 import { Readable } from 'node:stream';
 import {
@@ -24,6 +25,11 @@ import { openProviderStream } from './providers.js';
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
 
   app.get('/', (_req, res) => {
     res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
@@ -38,11 +44,25 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
     res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState() });
   });
 
+  // API_KEY opcional por env: si no está, la API queda abierta (como hoy).
+  // Para activarla: Render → Environment → API_KEY=<clave larga>.
+  // El bot interno ya manda el header solo, no se rompe nada.
   app.use('/api', (req, res, next) => {
     if (!config.apiKey) return next();
-    const provided = req.get('x-api-key') || req.query.key || '';
-    if (provided !== config.apiKey) {
-      return res.status(401).json({ ok: false, error: 'API key inválida o ausente.' });
+    const provided = String(req.get('x-api-key') || req.query.key || '');
+    const a = Buffer.from(provided);
+    const b = Buffer.from(config.apiKey);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      return res.status(401).json({ ok: false, error: 'API key inválida o ausente. Envía el header x-api-key.' });
+    }
+    return next();
+  });
+  // Límites de entrada: nada de URLs/textos gigantes.
+  app.use('/api', (req, res, next) => {
+    for (const valor of Object.values(req.query)) {
+      if (typeof valor === 'string' && valor.length > 2048) {
+        return res.status(414).json({ ok: false, error: 'Parámetro demasiado largo (máx. 2048 caracteres).' });
+      }
     }
     return next();
   });
@@ -78,7 +98,17 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
     }
   });
 
+  const hitsPorIp = new Map();
   app.get('/api/stream', async (req, res) => {
+    const ip = req.ip || 'local';
+    const ahora = Date.now();
+    const hits = (hitsPorIp.get(ip) || []).filter((t) => ahora - t < 60_000);
+    if (hits.length >= 20 && ip !== '127.0.0.1' && ip !== '::1') {
+      return res.status(429).json({ ok: false, error: 'Demasiadas descargas seguidas, espera un minuto.' });
+    }
+    hits.push(ahora);
+    if (hitsPorIp.size > 500) hitsPorIp.clear();
+    hitsPorIp.set(ip, hits);
     const url = String(req.query.url || '');
     const type = ['audio', 'file'].includes(req.query.type) ? req.query.type : 'video';
     const asDocument = req.query.document === '1';
@@ -123,6 +153,9 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         opened.stream.once('end', () => settle(null));
         opened.stream.once('error', () => settle(null));
         opened.done.then(() => setTimeout(() => settle(null), 250));
+        // Si en 75 s no llega ni un byte, se abandona ese intento
+        // en vez de dejar la petición colgada 10 minutos.
+        setTimeout(() => settle(null), 75_000).unref?.();
       });
 
       let opened = null;
@@ -137,8 +170,10 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
           : openStream(url, { type, clients });
         firstChunk = await waitFirstChunk(opened);
         if (firstChunk) break;
-        ({ stderr } = await opened.done);
+        // Matar ANTES de esperar done: si el intento se colgó sin dar
+        // ni un byte, done no resuelve hasta el timeout de 10 min.
         opened.kill();
+        ({ stderr } = await opened.done);
         // Si el error no es de bloqueo, reintentar con otro cliente
         // no ayuda (privado, borrado, no soportado…).
         if (!/bloqueó|anti-bot|privado|iniciar sesión/i.test(stderr || '')) break;
@@ -174,7 +209,10 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
           res.setHeader('X-Title', encodeURIComponent(fallback.title || info.title));
         }
         if (fallback.contentLength) res.setHeader('Content-Length', fallback.contentLength);
-        Readable.fromWeb(fallback.stream).pipe(res);
+        const fallbackStream = Readable.fromWeb(fallback.stream);
+        req.on('close', () => fallbackStream.destroy());
+        fallbackStream.on('error', () => res.destroy());
+        fallbackStream.pipe(res);
         return undefined;
       }
 
@@ -201,6 +239,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
       opened.stream.resume();
       return undefined;
     } catch (error) {
+      if (res.headersSent) { res.destroy(); return undefined; }
       return res.status(error.status || 400).json({ ok: false, error: error.message });
     }
   });

@@ -15,22 +15,30 @@ const need = (input, ejemplo) => {
 
 const stateFile = join(config.dataDir, 'v4-state.json');
 let state = {
-  banco: 0, cofre: 0, semanal: 0, mensual: 0, salud: 100,
+  banco: 0, monedasExtra: 0, cofre: 0, semanal: 0, mensual: 0, salud: 100,
   harem: [], pareja: '', descripcion: '', warns: {}, muted: [],
   welcome: '', bye: '',
 };
 try {
   if (existsSync(stateFile)) state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) };
 } catch {}
+for (const k of ['banco', 'monedasExtra', 'cofre', 'semanal', 'mensual', 'salud']) if (!Number.isFinite(state[k])) state[k] = k === 'salud' ? 100 : 0;
+for (const k of ['harem', 'muted']) if (!Array.isArray(state[k])) state[k] = [];
+if (!state.warns || typeof state.warns !== 'object' || Array.isArray(state.warns)) state.warns = {};
+for (const k of ['pareja', 'descripcion', 'welcome', 'bye']) if (typeof state[k] !== 'string') state[k] = '';
+let saveTimer = null;
 function save() {
-  try {
-    mkdirSync(config.dataDir, { recursive: true });
-    writeFileSync(stateFile, JSON.stringify(state));
-  } catch {}
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      mkdirSync(config.dataDir, { recursive: true });
+      writeFileSync(stateFile, JSON.stringify(state));
+    } catch {}
+  }, 1500);
+  saveTimer.unref?.();
 }
-// Saldo compartido con v3 a través de un puente simple en memoria del proceso.
-let monedasExtra = 0;
-const ganar = (n) => { monedasExtra += n; return monedasExtra; };
+const ganar = (n) => { state.monedasExtra += n; save(); return state.monedasExtra; };
 
 export const V4_COMMANDS = {};
 const cmd = (names, fn) => { for (const n of [].concat(names)) V4_COMMANDS[n] = fn; };
@@ -115,19 +123,19 @@ cmd(['monthly', 'mensual'], async ({ reply }) => {
   state.mensual = Date.now(); save();
   await reply({ text: `🎁 Regalo mensual: *+${ganar(2000)} monedas* 🪙` });
 });
-cmd(['cartera', 'wallet'], async ({ reply }) => reply({ text: `👛 Cartera (extra v4): *${monedasExtra} monedas* · 🏦 Banco: *${state.banco}*` }));
+cmd(['cartera', 'wallet'], async ({ reply }) => reply({ text: `👛 Cartera (extra v4): *${state.monedasExtra} monedas* · 🏦 Banco: *${state.banco}*` }));
 cmd(['banco', 'bank'], async ({ reply }) => reply({ text: `🏦 Banco: *${state.banco} monedas*` }));
 cmd(['deposit', 'depositar'], async ({ input, reply }) => {
   const n = Math.floor(Number(input));
-  if (!n || n <= 0 || n > monedasExtra) throw new Error(`Ejemplo: *${p}depositar* 100 (tienes ${monedasExtra} en cartera extra)`);
-  monedasExtra -= n; state.banco += n; save();
+  if (!n || n <= 0 || n > state.monedasExtra) throw new Error(`Ejemplo: *${p}depositar* 100 (tienes ${state.monedasExtra} en cartera extra)`);
+  state.monedasExtra -= n; state.banco += n; save();
   await reply({ text: `🏦 Depositaste ${n} 🪙 · Banco: *${state.banco}*` });
 });
 cmd(['with', 'retirar', 'withdraw'], async ({ input, reply }) => {
   const n = Math.floor(Number(input));
   if (!n || n <= 0 || n > state.banco) throw new Error(`Ejemplo: *${p}retirar* 100 (banco: ${state.banco})`);
-  state.banco -= n; monedasExtra += n; save();
-  await reply({ text: `👛 Retiraste ${n} 🪙 · Cartera extra: *${monedasExtra}*` });
+  state.banco -= n; state.monedasExtra += n; save();
+  await reply({ text: `👛 Retiraste ${n} 🪙 · Cartera extra: *${state.monedasExtra}*` });
 });
 cmd(['mining', 'minar', 'mine'], async ({ reply }) => reply({ text: `⛏️ Minaste ${pick(['💎 un diamante', '🪨 carbón', '🥇 oro', '🔮 un cristal de energía'])}: *+${ganar(30 + Math.floor(Math.random() * 71))} monedas* 🪙` }));
 cmd(['aventura', 'adventure'], async ({ reply }) => {
@@ -153,7 +161,11 @@ cmd(['rollwaifu', 'rw', 'roll'], async ({ reply }) => {
 });
 cmd(['claim', 'reclamar'], async ({ reply }) => {
   if (!ultimoRoll) throw new Error(`Primero tira con *${p}roll*`);
-  if (state.harem.includes(ultimoRoll)) throw new Error(`Ya tienes a ${ultimoRoll}.`);
+  if (state.harem.includes(ultimoRoll)) {
+    const repetido = ultimoRoll;
+    ultimoRoll = '';
+    throw new Error(`Ya tienes a ${repetido}. Tira de nuevo con *${p}roll*`);
+  }
   state.harem.push(ultimoRoll); save();
   await reply({ text: `✅ Reclamaste a *${ultimoRoll}* para tu colección.` });
   ultimoRoll = '';
@@ -221,6 +233,7 @@ cmd(['confesiones', 'confesar'], async ({ input, reply }) => {
 cmd(['encuesta', 'poll'], async ({ sock, jid, input }) => {
   const partes = input.split('|').map((s) => s.trim()).filter(Boolean);
   if (partes.length < 3) throw new Error(`Ejemplo: *${p}encuesta* ¿Pizza o sushi? | Pizza | Sushi`);
+  if (partes.length > 13) throw new Error('Máximo 12 opciones en la encuesta.');
   await sock.sendMessage(jid, {
     poll: { name: partes[0], values: partes.slice(1, 13), selectableCount: 1 },
   });
@@ -348,8 +361,15 @@ const GIF_MAP = {
   wink:'wink', blush:'blush', angry:'angry', sleep:'sleep', dormir:'sleep', eat:'eat',
   comer:'eat', run:'run', correr:'run', sing:'sing', cantar:'sing', love:'love', amor:'love',
 };
+const gifCache = new Map();
 async function gifReaccion(nombre, texto, { reply, mentions }) {
   const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
+  const claveGif = GIF_MAP[nombre] || nombre;
+  const cacheado = gifCache.get(claveGif);
+  if (cacheado) {
+    await reply({ video: cacheado, gifPlayback: true, caption: `${texto}${destino}`, mentions: mentions || [] });
+    return;
+  }
   try {
     const res = await fetch(`https://nekos.best/api/v2/${GIF_MAP[nombre] || nombre}`, {
       signal: AbortSignal.timeout(10_000),
@@ -361,6 +381,7 @@ async function gifReaccion(nombre, texto, { reply, mentions }) {
     const gifRes = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!gifRes.ok) throw new Error('gif no descargable');
     const gif = Buffer.from(await gifRes.arrayBuffer());
+    if (gif.length > 8 * 1024 * 1024) throw new Error('gif muy pesado');
     const { spawn } = await import('node:child_process');
     const mp4 = await new Promise((resolve, reject) => {
       const child = spawn(config.ffmpegPath, [
@@ -369,13 +390,19 @@ async function gifReaccion(nombre, texto, { reply, mentions }) {
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-f', 'mp4', 'pipe:1',
       ], { stdio: ['pipe', 'pipe', 'pipe'] });
       const chunks = [];
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('ffmpeg gif timeout')); }, 30_000);
+      timer.unref?.();
       child.stdout.on('data', (d) => chunks.push(d));
-      child.on('error', reject);
-      child.on('close', (code) => code === 0
-        ? resolve(Buffer.concat(chunks)) : reject(new Error('ffmpeg gif')));
+      child.on('error', (e) => { clearTimeout(timer); reject(e); });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        return code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error('ffmpeg gif'));
+      });
       child.stdin.on('error', () => {});
       child.stdin.end(gif);
     });
+    if (gifCache.size > 12) gifCache.clear();
+    gifCache.set(claveGif, mp4);
     await reply({
       video: mp4, gifPlayback: true,
       caption: `${texto}${destino}`,
@@ -403,11 +430,18 @@ let iaMemoria = { gustos: [], canciones: [], notas: [] };
 try {
   if (existsSync(iaMemFile)) iaMemoria = { ...iaMemoria, ...JSON.parse(readFileSync(iaMemFile, 'utf8')) };
 } catch {}
+for (const k of ['gustos', 'canciones', 'notas']) {
+  iaMemoria[k] = Array.isArray(iaMemoria[k])
+    ? iaMemoria[k].filter((x) => typeof x === 'string').slice(0, 20) : [];
+}
 function guardarIaMemoria() {
   try {
     mkdirSync(config.dataDir, { recursive: true });
     writeFileSync(iaMemFile, JSON.stringify(iaMemoria));
   } catch {}
+}
+export function ultimasCanciones() {
+  return [...iaMemoria.canciones];
 }
 export function recordarCancion(titulo) {
   if (!titulo) return;
@@ -415,8 +449,8 @@ export function recordarCancion(titulo) {
   guardarIaMemoria();
 }
 async function preguntarIA(pregunta) {
-  const gusto = pregunta.match(/me gusta(?:n)?\s+(.+)/i)?.[1];
-  if (gusto) {
+  const gusto = pregunta.match(/me gusta(?:n)?\s+([^.!?]{2,60})/i)?.[1];
+  if (gusto && !iaMemoria.gustos.includes(gusto.trim())) {
     iaMemoria.gustos = [gusto.trim(), ...iaMemoria.gustos].slice(0, 20);
     guardarIaMemoria();
   }
@@ -431,10 +465,11 @@ async function preguntarIA(pregunta) {
       signal: AbortSignal.timeout(45_000),
     }).catch(() => null);
   }
-  if (!res) throw new Error('La IA no respondió, prueba de nuevo.');
-  if (!res.ok) throw new Error('La IA no respondió, prueba de nuevo.');
-  const texto = (await res.text()).trim();
-  if (!texto) throw new Error('La IA no respondió, prueba de nuevo.');
+  const texto = res?.ok ? (await res.text().catch(() => '')).trim() : '';
+  // Pollinations caído a veces devuelve HTML o un error en JSON.
+  if (!texto || texto.startsWith('<') || /^\{.*"(error|message)"/s.test(texto)) {
+    return 'Mi energía maldita está recargando y la IA no responde ahora 🌸 Prueba de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o dime *yuta descarga* <canción>.';
+  }
   iaHistorial.push(`Usuario: ${pregunta}`, `YUTA BOT: ${texto.slice(0, 300)}`);
   if (iaHistorial.length > 12) iaHistorial.splice(0, iaHistorial.length - 12);
   return texto;

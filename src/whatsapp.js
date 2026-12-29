@@ -15,6 +15,8 @@ import makeWASocket, {
 import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
+import { iniciarRecordatorios } from './commands-v3.js';
+import { rmSync } from 'node:fs';
 
 let state = 'iniciando';
 let currentSock = null;
@@ -117,7 +119,13 @@ export async function startWhatsApp() {
   let pairingRequested = false;
   const requestPairingCode = async () => {
     if (pairingRequested || sock.authState.creds.registered) return;
-    if (Date.now() < pairingBackoffUntil) return;
+    if (Date.now() < pairingBackoffUntil) {
+      // Sin esto, si el qr llega durante la pausa nadie vuelve a pedir
+      // el código y el bot queda esperando para siempre.
+      setTimeout(() => { requestPairingCode().catch(() => {}); },
+        pairingBackoffUntil - Date.now() + 1000).unref?.();
+      return;
+    }
     pairingRequested = true;
     try {
       console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
@@ -160,6 +168,7 @@ export async function startWhatsApp() {
 
     if (connection === 'open') {
       state = 'conectado';
+      iniciarRecordatorios(sock);
       console.log(`✅ ${config.botName} conectado como +${digitsOf(sock.user?.id || config.phoneNumber)}`);
       console.log(`⌨️  Prefijo: ${config.prefix}  ·  Prueba escribiendo ${config.prefix}menu`);
     }
@@ -172,9 +181,10 @@ export async function startWhatsApp() {
       state = loggedOut ? 'sesión cerrada' : 'desconectado, reintentando';
       console.log(`🔌 Conexión cerrada (código ${statusCode ?? '—'}).`);
       if (loggedOut) {
-        console.log('⚠️ La sesión fue cerrada desde WhatsApp.');
-        console.log(`   Borra la carpeta de sesión (${config.authDir}) y reinicia`);
-        console.log('   para generar un código de vinculación nuevo.');
+        console.log('⚠️ La sesión fue cerrada desde WhatsApp. Limpio la sesión');
+        console.log('   y genero un código de vinculación nuevo en 5 s…');
+        try { rmSync(config.authDir, { recursive: true, force: true }); } catch {}
+        setTimeout(() => { startWhatsApp().catch((e) => console.error(e)); }, 5000).unref?.();
         return;
       }
       // Con autoConnect:false Baileys reconecta solo; el 515 es el cierre
@@ -192,12 +202,16 @@ export async function startWhatsApp() {
         if (jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
         if (processedIds.has(message.key.id)) continue;
         processedIds.add(message.key.id);
-        if (processedIds.size > 500) processedIds.clear();
+        // FIFO: borrar solo el más viejo (clear() dejaba pasar duplicados).
+        if (processedIds.size > 500) processedIds.delete(processedIds.values().next().value);
 
         // 🔒 Solo el usuario vinculado puede usar el bot.
         if (!isOwnerMessage(message)) continue;
 
-        await handleCommand(sock, message, getWhatsAppState);
+        // Sin await: una descarga larga no debe frenar los demás
+        // comandos (la cola de descargas ordena lo que haga falta).
+        handleCommand(sock, message, getWhatsAppState)
+          .catch((error) => console.error('Error procesando mensaje:', error));
       } catch (error) {
         console.error('Error procesando mensaje:', error);
       }

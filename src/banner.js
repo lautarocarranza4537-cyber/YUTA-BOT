@@ -3,7 +3,7 @@
 // El banner personalizado se guarda en DATA_DIR (en Render free se pierde
 // al reiniciar, igual que la sesión; con disco persistente queda fijo).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
@@ -23,13 +23,35 @@ function customBannerPath() {
 // Devuelve el contenido listo para sendMessage: { image } o
 // { video, gifPlayback: true } si el banner es un GIF/video.
 let cachedDefault = null;
+let cachedCustom = null;
 export function getBanner() {
+  try {
+    return getBannerInterno();
+  } catch {
+    // Banner ilegible / DATA_DIR sin permisos: menú sin foto, no explotar.
+    return null;
+  }
+}
+function getBannerInterno() {
   const custom = customBannerPath();
   if (custom) {
-    const buffer = readFileSync(custom.path);
-    return custom.kind === 'video'
-      ? { video: buffer, gifPlayback: true }
-      : { image: buffer };
+    try {
+    const mtime = statSync(custom.path).mtimeMs;
+    if (!cachedCustom || cachedCustom.path !== custom.path || cachedCustom.mtime !== mtime) {
+      const buffer = readFileSync(custom.path);
+      if (buffer.length < 100) throw new Error('banner corrupto');
+      cachedCustom = {
+        path: custom.path, mtime,
+        contenido: custom.kind === 'video'
+          ? { video: buffer, gifPlayback: true }
+          : { image: buffer },
+      };
+    }
+    return cachedCustom.contenido;
+    } catch {
+      // Banner personalizado corrupto/ilegible: caer al de fábrica.
+      cachedCustom = null;
+    }
   }
   const files = existsSync(assetsDir)
     ? readdirSync(assetsDir).filter((f) => /\.(jpe?g|png|webp)(\.b64)?$/i.test(f))
@@ -49,13 +71,19 @@ export function getBanner() {
 }
 
 export function setBanner(buffer, kind) {
-  mkdirSync(config.dataDir, { recursive: true });
-  clearBanner();
-  writeFileSync(`${customBase}.${EXTENSIONS[kind]}`, buffer);
+  try {
+    mkdirSync(config.dataDir, { recursive: true });
+    clearBanner();
+    writeFileSync(`${customBase}.${EXTENSIONS[kind]}`, buffer);
+    cachedCustom = null;
+  } catch {
+    throw new Error('No pude guardar el banner: el disco de datos no es escribible en este momento.');
+  }
 }
 
 export function clearBanner() {
+  cachedCustom = null;
   for (const ext of Object.values(EXTENSIONS)) {
-    rmSync(`${customBase}.${ext}`, { force: true });
+    try { rmSync(`${customBase}.${ext}`, { force: true }); } catch {}
   }
 }

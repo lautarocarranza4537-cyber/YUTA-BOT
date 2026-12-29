@@ -35,7 +35,7 @@ export function assertPublicUrl(raw) {
   if (!['http:', 'https:'].includes(url.protocol)) {
     throw new Error('Solo se aceptan enlaces http/https.');
   }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const privateHost =
     host === 'localhost' ||
     host.endsWith('.local') ||
@@ -45,9 +45,12 @@ export function assertPublicUrl(raw) {
     /^192\.168\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^169\.254\./.test(host) ||
-    host === '::1' ||
-    host.startsWith('fc') ||
-    host.startsWith('fd');
+    host === '::1' || host === '0.0.0.0' || host === '[::]' ||
+    /^0x[0-9a-f]+$/i.test(host) || /^\d+$/.test(host) ||
+    /^0\d+\./.test(host) ||
+    // IPv6 privadas (fc00::/7, fe80::/10): solo si es IPv6 de verdad,
+    // porque startsWith('fc') bloqueaba dominios como fcbarcelona.com.
+    (host.includes(':') && /^(fc|fd|fe[89ab])/.test(host));
   if (privateHost) throw new Error('Ese enlace apunta a una red privada.');
   return url.toString();
 }
@@ -109,17 +112,33 @@ function runYtdlpJson(args, timeoutMs = 45_000) {
     const child = spawn(config.ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
+    let settled = false;
     const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       child.kill('SIGKILL');
       reject(new Error('La búsqueda tardó demasiado. Prueba de nuevo.'));
     }, timeoutMs);
-    child.stdout.on('data', (d) => { out += d; });
+    child.stdout.on('data', (d) => {
+      if (settled) return;
+      out += d;
+      if (out.length > 8 * 1024 * 1024) {
+        settled = true;
+        clearTimeout(timer);
+        child.kill('SIGKILL');
+        reject(new Error('La respuesta de la plataforma es demasiado grande.'));
+      }
+    });
     child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
     child.on('error', (e) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       reject(new Error(`No se pudo ejecutar yt-dlp: ${e.message}`));
     });
     child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       if (code !== 0) {
         return reject(new Error(cleanYtdlpError(err) || 'No se pudo obtener la información.'));
@@ -182,7 +201,10 @@ export async function getInfo(rawUrl) {
       const info = await runYtdlpJson([
         ...baseArgs(clients), '--skip-download', '--dump-single-json', url,
       ]);
-      return normalizeInfo(info, url);
+      const normalizada = normalizeInfo(info, url);
+      if (infoCache.size > 200) infoCache.clear();
+      infoCache.set(url, { at: Date.now(), info: normalizada });
+      return normalizada;
     } catch (error) {
       lastError = error;
       // Solo vale reintentar con otro cliente si es el bloqueo anti-bot.
@@ -215,6 +237,7 @@ export async function searchYouTube(query, limit = 10) {
       thumbnail: entry.thumbnails?.[entry.thumbnails.length - 1]?.url || '',
       views: entry.view_count || 0,
     }));
+  if (searchCache.size > 100) searchCache.clear();
   searchCache.set(key, { at: Date.now(), results });
   return results;
 }
@@ -242,6 +265,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
 
   let stderr = '';
   ytdlp.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
+  ytdlp.stdout.on('error', () => {});
 
   let stream = ytdlp.stdout;
   let ffmpeg = null;
@@ -257,6 +281,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
     ytdlp.stdout.pipe(ffmpeg.stdin);
     ffmpeg.stdin.on('error', () => {});
     ffmpeg.stderr.on('data', () => {});
+    ffmpeg.stdout.on('error', () => {});
     stream = ffmpeg.stdout;
   }
 
@@ -278,19 +303,21 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
   timer.unref?.();
 
   const done = new Promise((resolve) => {
-    let pending = ffmpeg ? 2 : 1;
-    const onClose = () => {
-      pending -= 1;
-      if (pending <= 0) {
+    // Un proceso que falla emite 'error' Y 'close': contar una sola vez
+    // por proceso, si no done resolvía antes de que ffmpeg terminara.
+    const restantes = new Set(ffmpeg ? ['ytdlp', 'ffmpeg'] : ['ytdlp']);
+    const onClose = (quien) => () => {
+      restantes.delete(quien);
+      if (restantes.size === 0) {
         finish();
         resolve({ stderr: cleanYtdlpError(stderr) });
       }
     };
-    ytdlp.on('close', onClose);
-    ytdlp.on('error', onClose);
+    ytdlp.on('close', onClose('ytdlp'));
+    ytdlp.on('error', onClose('ytdlp'));
     if (ffmpeg) {
-      ffmpeg.on('close', onClose);
-      ffmpeg.on('error', onClose);
+      ffmpeg.on('close', onClose('ffmpeg'));
+      ffmpeg.on('error', onClose('ffmpeg'));
     }
   });
 
@@ -302,14 +329,29 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
  * MediaFire no siempre entra por yt-dlp: se lee la página, se busca el
  * enlace directo del botón de descarga y se streamea con fetch.
  */
+// fetch siguiendo redirects a mano, validando cada salto: un redirect
+// a la red interna no debe saltarse el bloqueo SSRF.
+export async function fetchPublico(urlInicial, opciones = {}, saltos = 5) {
+  let url = assertPublicUrl(urlInicial);
+  for (let i = 0; i <= saltos; i++) {
+    const res = await fetch(url, { ...opciones, redirect: 'manual' });
+    if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+    const destino = res.headers.get('location');
+    res.body?.cancel().catch(() => {});
+    if (!destino) return res;
+    url = assertPublicUrl(new URL(destino, url).toString());
+  }
+  throw new Error('Demasiados redirects.');
+}
+
 export async function openMediaFireStream(rawUrl) {
   const url = assertPublicUrl(rawUrl);
-  const page = await fetch(url, {
+  const page = await fetchPublico(url, {
     headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' },
     signal: AbortSignal.timeout(30_000),
   });
   if (!page.ok) throw new Error('MediaFire no respondió. Revisa el enlace.');
-  const html = await page.text();
+  const html = (await page.text()).slice(0, 2 * 1024 * 1024);
   const match =
     html.match(/id="downloadButton"[^>]*href="([^"]+)"/i) ||
     html.match(/href="([^"]+)"[^>]*id="downloadButton"/i) ||
@@ -322,7 +364,7 @@ export async function openMediaFireStream(rawUrl) {
     error.status = 429;
     throw error;
   }
-  const file = await fetch(direct, { signal: AbortSignal.timeout(config.streamTimeoutMs) });
+  const file = await fetchPublico(direct, { signal: AbortSignal.timeout(config.streamTimeoutMs) });
   if (!file.ok || !file.body) throw new Error('No se pudo descargar el archivo de MediaFire.');
 
   activeStreams += 1;

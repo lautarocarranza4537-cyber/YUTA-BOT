@@ -14,7 +14,7 @@ import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, addXp } from './commands-v3.js';
-import { V4_COMMANDS, preguntarIA, recordarCancion } from './commands-v4.js';
+import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones } from './commands-v4.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -23,8 +23,20 @@ const p = config.prefix;
 
 // ---------------------------------------------------------------- helpers
 
+function desenvolver(m) {
+  return m?.ephemeralMessage?.message
+    || m?.viewOnceMessage?.message
+    || m?.viewOnceMessageV2?.message
+    || m?.documentWithCaptionMessage?.message
+    || m || {};
+}
 function getText(message) {
-  const m = message.message || {};
+  const m = desenvolver(message.message);
+  // Respuesta a la lista/botones del menú: rowId = nombre de comando.
+  const rowId = m.listResponseMessage?.singleSelectReply?.selectedRowId
+    || m.buttonsResponseMessage?.selectedButtonId
+    || m.templateButtonReplyMessage?.selectedId;
+  if (rowId) return `${p}${rowId}`;
   return (
     m.conversation ||
     m.extendedTextMessage?.text ||
@@ -36,7 +48,7 @@ function getText(message) {
 }
 
 function getContext(message) {
-  const m = message.message || {};
+  const m = desenvolver(message.message);
   return (
     m.extendedTextMessage?.contextInfo ||
     m.imageMessage?.contextInfo ||
@@ -63,7 +75,7 @@ function quotedMessage(message) {
 }
 
 function mediaOf(message) {
-  const m = message?.message || {};
+  const m = desenvolver(message?.message);
   if (m.imageMessage) return { kind: 'image', data: m.imageMessage };
   if (m.videoMessage) return { kind: 'video', data: m.videoMessage };
   if (m.audioMessage) return { kind: 'audio', data: m.audioMessage };
@@ -85,21 +97,51 @@ async function downloadQuotedMedia(sock, message) {
   return { buffer, ...mediaOf(source) };
 }
 
-function ffmpegPipe(inputBuffer, args) {
+function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000) {
   return new Promise((resolve, reject) => {
     const child = spawn(config.ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const chunks = [];
+    let total = 0;
     let err = '';
-    child.stdout.on('data', (d) => chunks.push(d));
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      reject(new Error('El procesamiento tardó demasiado. Prueba con un archivo más corto.'));
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout.on('data', (d) => {
+      total += d.length;
+      if (total > 64 * 1024 * 1024) { child.kill('SIGKILL'); return; }
+      chunks.push(d);
+    });
     child.stderr.on('data', (d) => { err = (err + d).slice(-1000); });
-    child.on('error', reject);
+    child.on('error', (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
     child.on('close', (code) => {
-      if (code !== 0) return reject(new Error(`ffmpeg falló: ${err.slice(-200)}`));
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error('No se pudo procesar ese archivo.'));
       return resolve(Buffer.concat(chunks));
     });
     child.stdin.on('error', () => {});
     child.stdin.end(inputBuffer || undefined);
   });
+}
+
+// Detecta el formato real del audio (los proveedores de respaldo
+// entregan MP3 aunque la ruta principal entrega Ogg/Opus).
+function mimetypeAudio(buffer) {
+  if (buffer?.subarray(0, 4).toString() === 'OggS') return 'audio/ogg; codecs=opus';
+  if (buffer?.subarray(0, 3).toString() === 'ID3'
+    || (buffer?.[0] === 0xff && (buffer?.[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
+  return 'audio/ogg; codecs=opus';
 }
 
 // ffmpeg sobre archivo temporal: los MP4 de WhatsApp traen el índice
@@ -149,7 +191,7 @@ async function fetchStreamFromApi({ url, type, document = false, fast = false })
   return {
     stream: Readable.fromWeb(response.body),
     filename: nameMatch ? decodeURIComponent(nameMatch[1]) : 'descarga',
-    title: decodeURIComponent(response.headers.get('x-title') || ''),
+    title: (() => { try { return decodeURIComponent(response.headers.get('x-title') || ''); } catch { return ''; } })(),
   };
 }
 
@@ -177,13 +219,55 @@ function leerCache(url, type) {
 }
 function guardarCache(url, type, buffer) {
   try {
+    if (buffer.length > 25 * 1024 * 1024) return; // muy pesado para caché
     mkdirSync(cacheDir, { recursive: true });
     writeFileSync(cachePath(url, type), buffer);
-    // Limpieza: máximo ~30 archivos en caché.
+    // Limpieza: máximo 30 archivos y ~200 MB en total (disco de Render).
     const files = readdirSync(cacheDir)
-      .map((f) => ({ f, t: statSync(join(cacheDir, f)).mtimeMs }))
+      .map((f) => {
+        const st = statSync(join(cacheDir, f));
+        return { f, t: st.mtimeMs, size: st.size };
+      })
       .sort((a, b) => a.t - b.t);
-    while (files.length > 30) unlinkSync(join(cacheDir, files.shift().f));
+    let total = files.reduce((acc, x) => acc + x.size, 0);
+    while (files.length > 30 || total > 200 * 1024 * 1024) {
+      const viejo = files.shift();
+      total -= viejo.size;
+      unlinkSync(join(cacheDir, viejo.f));
+    }
+  } catch {}
+}
+function estadoCache() {
+  try {
+    const files = readdirSync(cacheDir);
+    const total = files.reduce((acc, f) => acc + statSync(join(cacheDir, f)).size, 0);
+    return { archivos: files.length, mb: (total / 1024 / 1024).toFixed(1) };
+  } catch {
+    return { archivos: 0, mb: '0.0' };
+  }
+}
+function limpiarCache() {
+  let n = 0;
+  try {
+    for (const f of readdirSync(cacheDir)) { unlinkSync(join(cacheDir, f)); n += 1; }
+  } catch {}
+  return n;
+}
+
+// Historial de descargas (persistente) para ¢historial y "yuta repite".
+const historialFile = join(config.dataDir, 'historial.json');
+let historial = [];
+try {
+  if (existsSync(historialFile)) historial = JSON.parse(readFileSync(historialFile, 'utf8'));
+  if (!Array.isArray(historial)) historial = [];
+  historial = historial.filter((h) => h && typeof h.url === 'string' && h.url).slice(0, 50);
+} catch { historial = []; }
+function registrarDescarga(titulo, url, type) {
+  historial = [{ titulo: titulo || url, url, type, cuando: Date.now() },
+    ...historial.filter((h) => h.url !== url || h.type !== type)].slice(0, 50);
+  try {
+    mkdirSync(config.dataDir, { recursive: true });
+    writeFileSync(historialFile, JSON.stringify(historial));
   } catch {}
 }
 
@@ -225,11 +309,12 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   const cacheado = (type === 'audio' || type === 'video') && !asDocument
     ? leerCache(target, type) : null;
   if (cacheado) {
+    registrarDescarga(knownTitle || target, target, type);
     const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${knownTitle || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
     if (type === 'audio') {
       return sock.sendMessage(jid, {
-        audio: cacheado, mimetype: 'audio/ogg; codecs=opus',
-        fileName: safeFilename(knownTitle || 'audio', 'ogg'),
+        audio: cacheado, mimetype: mimetypeAudio(cacheado),
+        fileName: safeFilename(knownTitle || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : 'ogg'),
       }, { quoted: message });
     }
     return sock.sendMessage(jid, {
@@ -238,8 +323,16 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   }
 
   // La descarga arranca ya, en paralelo con la tarjeta.
+  const inicioDescarga = Date.now();
+  // Reintento automático una vez si la descarga falla al arrancar.
   const descargaPromise = fetchStreamFromApi({
     url: target, type, document: asDocument, fast: Boolean(knownTitle),
+  }).catch(async (error) => {
+    if (/privado|no está disponible|no es válido|red privada|Dura más|Pesa más/i.test(error.message)) throw error;
+    await new Promise((r) => setTimeout(r, 2000));
+    return fetchStreamFromApi({
+      url: target, type, document: asDocument, fast: Boolean(knownTitle),
+    });
   });
   descargaPromise.catch(() => {});
 
@@ -249,6 +342,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     if (!info?.thumbnail) {
       info = await fetch(`http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(target)}`, {
         headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
+        signal: AbortSignal.timeout(30_000),
       }).then((r) => r.json()).catch(() => null);
       if (info && !info.ok) info = null;
     }
@@ -296,16 +390,24 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   }
 
   const { stream, filename, title } = await descargaPromise;
-  const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
+  registrarDescarga(title || knownTitle || filename, target, type);
+  const segundos = Math.max(1, Math.round((Date.now() - inicioDescarga) / 1000));
+  const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
 
   if ((type === 'audio' || type === 'video') && !asDocument) {
     const chunks = [];
     for await (const chunk of stream) chunks.push(chunk);
     const buffer = Buffer.concat(chunks);
+    // Un proveedor caído a veces devuelve una página HTML/JSON con
+    // HTTP 200: eso no es media y no debe llegar al chat ni a la caché.
+    const inicio = buffer.subarray(0, 64).toString('utf8').trimStart();
+    if (buffer.length < 1024 || inicio.startsWith('<') || inicio.startsWith('{')) {
+      throw new Error('La plataforma devolvió una página en vez del archivo. Prueba de nuevo o con otro enlace.');
+    }
     guardarCache(target, type, buffer);
     if (type === 'audio') {
       return sock.sendMessage(jid, {
-        audio: buffer, mimetype: 'audio/ogg; codecs=opus', fileName: filename,
+        audio: buffer, mimetype: mimetypeAudio(buffer), fileName: filename,
       }, { quoted: message });
     }
     return sock.sendMessage(jid, {
@@ -371,15 +473,18 @@ const DOWNLOAD_COMMANDS = {
   musica: { type: 'audio' },
 };
 
-const ALL_COMMANDS = () => [
+let _allCommands = null;
+const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(DOWNLOAD_COMMANDS),
   ...Object.keys(EXTRA_COMMANDS),
   ...Object.keys(V3_COMMANDS),
   ...Object.keys(V4_COMMANDS),
-  'menu', 'setbanner', 'ping', 'status', 'botinfo', 'owner', 'ytsearch',
-  'info', 'sticker', 'saud', 'toaudio', 'toimage', 'tagall', 'close',
-  'open', 'kick', 'promote', 'demote', 'dado', 'moneda', '8ball', 'ship',
-  'del', 'ayuda',
+  'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
+  'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage',
+  'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
+  'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
+  'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez',
 ];
 function distancia(a, b) {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -424,6 +529,14 @@ function interpretarYuta(text) {
     if (busqueda) return { command: quiereVideo && !quiereAudio ? 'mp4' : 'play', input: busqueda };
     return { command: 'ayuda', input: 'play' };
   }
+  if (/^(repite|repeti|repetí|otra vez|de nuevo|lo mismo)\b/i.test(sinUrl)) {
+    return { command: 'otravez', input: '' };
+  }
+  if (/^(historial|que descargue|qué descargué|ultimas|últimas)\b/i.test(sinUrl)) {
+    return { command: 'historial', input: '' };
+  }
+  const recMatch = sinUrl.match(/^(?:recordame|recuerdame|recuérdame|recordar)\s+(?:en\s+)?(\d+\s*[smhd]\s+.+)$/i);
+  if (recMatch) return { command: 'recordar', input: recMatch[1].trim() };
   if (url) return { command: 'dl', input: url, sinTarjeta: true };
   // Búsquedas de información en lenguaje natural.
   if (/\b(dolar|dólar)\b/i.test(sinUrl)) return { command: 'dolar', input: '' };
@@ -460,8 +573,9 @@ function interpretarYuta(text) {
 }
 
 export async function handleCommand(sock, message, getState) {
+  // Entradas gigantes se recortan antes de procesar (anti cuelgues).
   const jid = message.key.remoteJid;
-  const text = getText(message);
+  const text = getText(message).slice(0, 4000);
   let interpretado = null;
   if (!text.startsWith(p)) {
     interpretado = interpretarYuta(text);
@@ -472,12 +586,21 @@ export async function handleCommand(sock, message, getState) {
     ? `${interpretado.command} ${interpretado.input}`.trim()
     : text.slice(p.length).trim();
   const [rawCommand, ...rest] = body.split(/\s+/);
-  const command = (rawCommand || '').toLowerCase();
+  let command = (rawCommand || '').toLowerCase();
+  const sinAcentos = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (command && !ALL_COMMANDS().includes(command)) {
+    const equivalente = ALL_COMMANDS().find((c) => sinAcentos(c) === sinAcentos(command));
+    if (equivalente) command = equivalente;
+  }
   const input = rest.join(' ').trim();
   const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
   const isGroup = jid.endsWith('@g.us');
 
   try {
+    if (!command) {
+      await reply({ text: `🌸 Soy *${config.botName}*. Escribe *${p}menu* para ver los comandos o dime: *yuta descarga* <canción>` });
+      return true;
+    }
     addXp(5);
     // Reacción ⚔️ al mensaje que invocó al bot.
     sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
@@ -516,15 +639,62 @@ export async function handleCommand(sock, message, getState) {
 
     switch (command) {
       case 'ayuda': {
-        const buscado = input.toLowerCase().replace(/^¢/, '').trim();
+        let buscado = sinAcentos(input.toLowerCase().replace(/^¢/, '').trim().split(/\s+/)[0] || '');
+        const ALIAS_AYUDA = { s: 'sticker', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu2', misrecordatorios: 'recordatorios' };
+        if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
-          await reply({ text: `📋 Escribe *${p}menu* para el menú principal y *${p}menu2* para los +150 comandos extra.\nEjemplo: *${p}ayuda* play` });
+          await reply({ text: `📋 Escribe *${p}menu* para el menú principal y *${p}menu2* para todos los comandos extra.\nEjemplo: *${p}ayuda* play` });
           break;
         }
+        const DESCRIPCIONES = {
+          play: 'Descarga música de YouTube. Ej: *' + p + 'play* lofi hip hop (o di: yuta descarga lofi)',
+          mp4: 'Descarga video de YouTube. Ej: *' + p + 'mp4* <link o búsqueda>',
+          mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
+          dl: 'Descarga de TikTok/Instagram/Facebook/etc. Ej: *' + p + 'dl* <link>',
+          tiktok: 'Descarga un TikTok. Ej: *' + p + 'tiktok* <link>',
+          instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
+          mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mediafire* <link>',
+          ytsearch: 'Busca en YouTube sin descargar. Ej: *' + p + 'ytsearch* lofi',
+          historial: 'Últimas 15 descargas. Repetir la última: *' + p + 'otravez*',
+          otravez: 'Repite la última descarga (de caché si está). También: di *yuta repite*',
+          ultimas: 'Últimas canciones que pediste (memoria de la IA).',
+          cache: 'Muestra cuánto ocupa la caché de descargas.',
+          limpiarcache: 'Borra la caché de descargas.',
+          sticker: 'Cita una imagen/video y escribe *' + p + 'sticker* (atajo: *' + p + 's*)',
+          saud: 'Cita un video con sonido y escribe *' + p + 'saud* (sticker con audio, hasta 30s)',
+          toaudio: 'Cita un video y te devuelve el audio MP3.',
+          toimage: 'Cita un sticker y te devuelve la imagen.',
+          setbanner: 'Cita una imagen/GIF para cambiar la foto del menú. *' + p + 'setbanner* reset lo restaura.',
+          menu: 'Menú principal con foto y lista tocable.',
+          menu2: 'Todos los comandos extra por categoría.',
+          ayuda: 'Ayuda de un comando. Ej: *' + p + 'ayuda* play',
+          ia: 'Habla con la IA (recuerda tus gustos y canciones). Ej: *' + p + 'ia* ¿qué es la energía maldita? También sin prefijo: *yuta, hola*',
+          clima: 'Ej: *' + p + 'clima* Córdoba (o: yuta clima en Córdoba)',
+          dolar: 'Cotización del dólar en Argentina.',
+          noticias: 'Titulares del momento.',
+          wiki: 'Resumen de Wikipedia. Ej: *' + p + 'wiki* Yuta Okkotsu',
+          recordar: 'Recordatorio que sobrevive reinicios. Ej: *' + p + 'recordar* 5m tomar agua (s/m/h/d, máx 7 días)',
+          recordatorios: 'Lista tus recordatorios pendientes.',
+          borrarrecordatorio: 'Borra uno por número. Ej: *' + p + 'borrarrecordatorio* 1',
+          nota: 'Guarda una nota. Ej: *' + p + 'nota* comprar katana · Verlas: *' + p + 'notas*',
+          tateti: 'Ta-te-ti contra YUTA. *' + p + 'tateti* nuevo y juega con *' + p + 'tateti* <1-9>. Ganar da +30 monedas.',
+          perfil: 'Tu grado, XP, monedas e inventario.',
+          diario: 'Recompensa diaria de monedas.',
+          tienda: 'Tienda de la economía. Comprar: *' + p + 'comprar* <objeto>',
+          apostar: 'Apuesta monedas. Ej: *' + p + 'apostar* 50',
+          roll: 'Gacha de personajes anime. Guardar: *' + p + 'claim*',
+          ping: 'Velocidad de respuesta del bot.',
+          botinfo: 'RAM y CPU del servidor en vivo.',
+          owner: 'Tarjeta de contacto del owner.',
+          tagall: 'Menciona a todos en el grupo (solo grupos).',
+          encuesta: 'Encuesta en el grupo. Ej: *' + p + 'encuesta* ¿Pizza o empanadas? | Pizza | Empanadas',
+        };
         const existe = ALL_COMMANDS().includes(buscado);
-        await reply({ text: existe
-          ? `✅ *${p}${buscado}* existe. Pruébalo; si necesita datos, el bot te muestra un ejemplo.`
-          : `❌ *${p}${buscado}* no existe.${sugerencia(buscado) ? ` ¿Quisiste decir *${p}${sugerencia(buscado)}*?` : ''}` });
+        await reply({ text: DESCRIPCIONES[buscado]
+          ? `📖 *${p}${buscado}*: ${DESCRIPCIONES[buscado]}`
+          : existe
+            ? `✅ *${p}${buscado}* existe. Pruébalo; si necesita datos, el bot te muestra un ejemplo.`
+            : `❌ *${p}${buscado}* no existe.${sugerencia(buscado) ? ` ¿Quisiste decir *${p}${sugerencia(buscado)}*?` : ''}` });
         break;
       }
 
@@ -578,6 +748,43 @@ export async function handleCommand(sock, message, getState) {
         break;
       }
 
+      case 'cache': {
+        const estado = estadoCache();
+        await reply({ text: `⚡ Caché de descargas: *${estado.archivos} archivo(s)* · *${estado.mb} MB*\nRepetir una canción sale al instante. Borrar: *${p}limpiarcache*` });
+        break;
+      }
+
+      case 'limpiarcache': {
+        const n = limpiarCache();
+        await reply({ text: `🧹 Caché borrada (${n} archivo(s)).` });
+        break;
+      }
+
+      case 'ultimas': {
+        const canciones = ultimasCanciones();
+        await reply({ text: canciones.length
+          ? `🎵 *Últimas canciones que pediste*\n${canciones.slice(0, 10).map((c, i) => `${i + 1}. ${c}`).join('\n')}`
+          : `🎵 Todavía no pediste canciones. Prueba: *yuta descarga* lofi` });
+        break;
+      }
+
+      case 'historial': {
+        await reply({ text: historial.length
+          ? `🕘 *Historial de descargas*\n${historial.slice(0, 15).map((h, i) => `${i + 1}. ${h.type === 'audio' ? '🎵' : '🎬'} ${h.titulo}`).join('\n')}\nRepetir la última: *${p}otravez* o di *yuta repite*`
+          : '🕘 Todavía no descargaste nada.' });
+        break;
+      }
+
+      case 'otravez': {
+        const ultima = historial[0];
+        if (!ultima) throw new Error('Todavía no hay descargas para repetir.');
+        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+          input: ultima.url, label: ultima.type === 'audio' ? 'play' : 'dl',
+          type: ultima.type === 'audio' ? 'audio' : 'video', sinTarjeta: true,
+        }));
+        break;
+      }
+
       case 'ping': {
         const start = Date.now();
         await reply({ text: '🏓 Pong…' });
@@ -624,7 +831,10 @@ export async function handleCommand(sock, message, getState) {
         if (!isUrl(input)) throw new Error(`Ejemplo: *${p}info* https://…`);
         const response = await fetch(
           `http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(input)}`,
-          { headers: config.apiKey ? { 'x-api-key': config.apiKey } : {} },
+          {
+            headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
+            signal: AbortSignal.timeout(60_000),
+          },
         );
         const data = await response.json();
         if (!data.ok) throw new Error(data.error || 'No se pudo leer ese enlace.');
@@ -713,8 +923,8 @@ export async function handleCommand(sock, message, getState) {
       case 'tomp3': {
         const media = await downloadQuotedMedia(sock, message);
         if (!media) throw new Error(`Cita un video y escribe *${p}toaudio*.`);
-        const mp3 = await ffmpegPipe(media.buffer, [
-          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        const mp3 = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+          '-hide_banner', '-loglevel', 'error', '-i', input,
           '-vn', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
         ]);
         await reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: safeFilename('audio', 'mp3') });
@@ -817,8 +1027,14 @@ export async function handleCommand(sock, message, getState) {
     }
   } catch (error) {
     console.error(`[${command}]`, error);
-    await reply({ text: `⚠️ ${error.message || 'Algo salió mal, prueba de nuevo.'}` })
-      .catch(() => {});
+    let mensaje = error.message || 'Algo salió mal, prueba de nuevo.';
+    // Errores internos no se muestran crudos al usuario.
+    if (/spawn|ENOENT|EACCES|EPERM|ENOTDIR|EEXIST|EROFS|ENOSPC|is not a function|Cannot read|Cannot destructure|undefined|fetch failed|ECONNREFUSED|Invalid URL/i.test(mensaje)) {
+      mensaje = 'Algo falló de mi lado. Prueba de nuevo en un momento.';
+    } else if (/timeout|timed out|aborted/i.test(mensaje)) {
+      mensaje = 'Tardó demasiado y lo cancelé. Prueba de nuevo.';
+    }
+    await reply({ text: `⚠️ ${mensaje}` }).catch(() => {});
   }
   return true;
 }

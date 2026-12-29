@@ -10,6 +10,7 @@
 // usando {url} y {type} como marcadores).
 
 import { config } from './config.js';
+import { assertPublicUrl, fetchPublico } from './downloader.js';
 
 const DOWNLOAD_KEYS = [
   'dl', 'download', 'downloadUrl', 'download_url', 'url', 'link',
@@ -75,30 +76,55 @@ export async function openProviderStream(url, { type }) {
   if (!config.providersEnabled || !isYouTube(url)) return null;
   const kind = type === 'audio' ? 'mp3' : 'mp4';
 
-  const intentar = async (template) => {
+  const intentar = async (template, signal) => {
     const endpoint = template
       .replace('{type}', kind)
       .replace('{url}', encodeURIComponent(url));
     const host = new URL(endpoint).hostname;
     const response = await fetch(endpoint, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
     });
     if (!response.ok) throw new Error(`${host}: HTTP ${response.status}`);
     const data = await response.json().catch(() => null);
     const downloadUrl = data && findDownloadUrl(data);
     if (!downloadUrl) throw new Error(`${host}: sin enlace`);
-    const media = await fetch(downloadUrl, {
+    // Un proveedor comprometido no debe poder apuntar a la red interna.
+    assertPublicUrl(downloadUrl);
+    const media = await fetchPublico(downloadUrl, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-      signal: AbortSignal.timeout(config.streamTimeoutMs),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(config.streamTimeoutMs)]),
     });
+    if (signal.aborted) { // otro proveedor ya ganó
+      media.body?.cancel().catch(() => {});
+      throw new Error(`${host}: cancelado`);
+    }
     const contentType = media.headers.get('content-type') || '';
     if (!media.ok || !media.body || /text\/html|application\/json/.test(contentType)) {
       throw new Error(`${host}: media inválida`);
     }
+    // Algunos proveedores devuelven HTML con content-type de media:
+    // se lee el primer chunk y se descarta si huele a página/error.
+    const reader = media.body.getReader();
+    const primero = await reader.read().catch(() => ({ done: true }));
+    const head = primero.value
+      ? Buffer.from(primero.value.subarray(0, 64)).toString('utf8').trimStart() : '';
+    if (!primero.value || head.startsWith('<') || head.startsWith('{')) {
+      reader.cancel().catch(() => {});
+      throw new Error(`${host}: devolvió HTML en vez de media`);
+    }
+    const streamVerificado = new ReadableStream({
+      start(controller) { controller.enqueue(primero.value); },
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel() { return reader.cancel().catch(() => {}); },
+    });
     console.log(`⬇️ Descarga vía proveedor de respaldo: ${host}`);
     return {
-      stream: media.body,
+      stream: streamVerificado,
       title: findTitle(data),
       contentLength: media.headers.get('content-length'),
       provider: host,
@@ -106,9 +132,19 @@ export async function openProviderStream(url, { type }) {
   };
 
   for (let intento = 0; intento < 2; intento++) {
+    // Un AbortController por proveedor: al ganar uno se cancelan solo
+    // los perdedores (con uno compartido, abortar mataba también al
+    // ganador y por eso antes no se pasaba la señal a la descarga).
+    const controles = config.providerUrls.map(() => new AbortController());
     try {
-      return await Promise.any(config.providerUrls.map(intentar));
+      const ganador = await Promise.any(
+        config.providerUrls.map((t, i) => intentar(t, controles[i].signal)
+          .then((r) => ({ ...r, indice: i }))),
+      );
+      controles.forEach((c, i) => { if (i !== ganador.indice) c.abort(); });
+      return ganador;
     } catch {
+      controles.forEach((c) => c.abort());
       console.log(`⬇️ Proveedores sin respuesta (intento ${intento + 1}/2).`);
     }
   }
