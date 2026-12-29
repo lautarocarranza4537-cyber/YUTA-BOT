@@ -1593,18 +1593,27 @@ export async function handleCommand(sock, message, getState) {
         if (!media || !['image', 'video'].includes(media.kind)) {
           throw new Error(`Cita una imagen o un video corto y escribe *${p}sticker*.`);
         }
-        const ext = media.kind === 'video' ? 'mp4' : 'jpg';
-        const webp = await ffmpegFromBuffer(media.buffer, ext, (input) => media.kind === 'video'
-          ? [
-            '-hide_banner', '-loglevel', 'error', '-i', input,
-            '-t', '6',
-            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
-                   'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15,format=rgba',
-            '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
-            '-loop', '0', '-preset', 'default', '-an',
-            '-f', 'webp', 'pipe:1',
-          ]
-          : [
+        let webp;
+        if (media.kind === 'video') {
+          // Escalera de calidad hasta entrar en ~480 KB y SIN
+          // wa-sticker-formatter: re-codifica con sharp y mata la
+          // animación (quedaba estático/en blanco).
+          webp = null;
+          for (const [fps, quality, dur] of [[12, 55, 10], [10, 40, 8], [8, 30, 6], [6, 20, 5]]) {
+            webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+              '-hide_banner', '-loglevel', 'error', '-i', input,
+              '-t', String(dur),
+              '-vf', `crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=${fps},format=rgba`,
+              '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
+              '-loop', '0', '-preset', 'default', '-an',
+              '-f', 'webp', 'pipe:1',
+            ]).catch(() => null);
+            if (webp?.length && webp.length <= 480_000) break;
+          }
+          if (!webp?.length) throw new Error('No se pudo crear el sticker de ese video.');
+          await reply({ sticker: webp });
+        } else {
+          webp = await ffmpegFromBuffer(media.buffer, 'jpg', (input) => [
             '-hide_banner', '-loglevel', 'error', '-i', input,
             '-frames:v', '1',
             '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
@@ -1613,8 +1622,9 @@ export async function handleCommand(sock, message, getState) {
             '-preset', 'picture', '-an',
             '-f', 'webp', 'pipe:1',
           ]);
-        if (!webp.length) throw new Error('No se pudo crear el sticker de ese archivo.');
-        await reply({ sticker: await conMetadataSticker(webp) });
+          if (!webp.length) throw new Error('No se pudo crear el sticker de ese archivo.');
+          await reply({ sticker: await conMetadataSticker(webp) });
+        }
         break;
       }
 
