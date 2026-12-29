@@ -342,7 +342,7 @@ export async function soundcloudInfo(url) {
 export async function facebookBuscar(query, limite = 10) {
   const q = encodeURIComponent(`site:facebook.com/watch ${query}`);
   const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${q}`, {
-    headers: { 'user-agent': UA_PC },
+    headers: { 'user-agent': UA_MOVIL },
     signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error('La búsqueda de Facebook no está disponible ahora.');

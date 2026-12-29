@@ -745,7 +745,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'botones', 'cat', 'ttsearch', 'fbsearch',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'botones', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -990,6 +990,27 @@ export async function handleCommand(sock, message, getState) {
           ],
         })),
       });
+      return true;
+    }
+
+    // ¢pfp citando o mencionando: foto de perfil del usuario.
+    if (command === 'pfp' || command === 'fotoperfil') {
+      const contexto = getContext(message);
+      let objetivo = contexto.mentionedJid?.[0]
+        || contexto.participant
+        || (input.match(/(\d{8,15})/)?.[1] ? `${input.match(/(\d{8,15})/)[1]}@s.whatsapp.net` : null)
+        || message.key.participant
+        || jid;
+      if (objetivo.endsWith('@lid')) {
+        objetivo = contexto.participantAlt || objetivo;
+      }
+      const foto = await sock.profilePictureUrl(objetivo, 'image').catch(() => null);
+      if (!foto) throw new Error('Ese usuario no tiene foto de perfil visible.');
+      await sock.sendMessage(jid, {
+        image: { url: foto },
+        caption: `📸 Foto de perfil de @${objetivo.split('@')[0]}`,
+        mentions: [objetivo],
+      }, { quoted: message });
       return true;
     }
 
