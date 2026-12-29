@@ -17,6 +17,7 @@ import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEs
 import { V5_COMMANDS } from './commands-v5.js';
 import { V6_COMMANDS } from './commands-v6.js';
 import { V7_COMMANDS } from './commands-v7.js';
+import { V8_COMMANDS } from './commands-v8.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
@@ -776,6 +777,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V5_COMMANDS),
   ...Object.keys(V6_COMMANDS),
   ...Object.keys(V7_COMMANDS),
+  ...Object.keys(V8_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
@@ -913,7 +915,7 @@ export async function handleCommand(sock, message, getState) {
   const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
   const isGroup = jid.endsWith('@g.us');
 
-  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia'].includes(command)
+  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia', 'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe'].includes(command)
     ? await turnoPesado() : null;
   try {
     if (!command) {
@@ -942,6 +944,15 @@ export async function handleCommand(sock, message, getState) {
     }
     if (V6_COMMANDS[command]) {
       await V6_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
+      });
+      return true;
+    }
+    if (V8_COMMANDS[command]) {
+      await V8_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
