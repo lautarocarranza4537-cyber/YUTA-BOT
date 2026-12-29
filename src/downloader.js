@@ -77,6 +77,10 @@ function writableCookies() {
   if (!cookiesCopy) {
     cookiesCopy = '/tmp/yuta-cookies.txt';
     try {
+      const crudo = readFileSync(config.ytdlpCookiesFile, 'utf8');
+      const lineas = crudo.split('\n').filter((l) => l && !l.startsWith('#'));
+      const conTabs = lineas.filter((l) => l.split('\t').length >= 7).length;
+      console.log(`🍪 Cookies: ${lineas.length} líneas, ${conTabs} válidas (tabs)`);
       copyFileSync(config.ytdlpCookiesFile, cookiesCopy);
     } catch {
       cookiesCopy = config.ytdlpCookiesFile;
