@@ -357,8 +357,27 @@ async function gifReaccion(nombre, texto, { reply, mentions }) {
     const data = await res.json().catch(() => null);
     const url = data?.results?.[0]?.url;
     if (!url) throw new Error('sin gif');
+    // WhatsApp no reproduce GIF crudo: se convierte a MP4 (gifPlayback).
+    const gifRes = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!gifRes.ok) throw new Error('gif no descargable');
+    const gif = Buffer.from(await gifRes.arrayBuffer());
+    const { spawn } = await import('node:child_process');
+    const mp4 = await new Promise((resolve, reject) => {
+      const child = spawn(config.ffmpegPath, [
+        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        '-movflags', 'frag_keyframe+empty_moov', '-pix_fmt', 'yuv420p',
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-f', 'mp4', 'pipe:1',
+      ], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const chunks = [];
+      child.stdout.on('data', (d) => chunks.push(d));
+      child.on('error', reject);
+      child.on('close', (code) => code === 0
+        ? resolve(Buffer.concat(chunks)) : reject(new Error('ffmpeg gif')));
+      child.stdin.on('error', () => {});
+      child.stdin.end(gif);
+    });
     await reply({
-      video: { url }, gifPlayback: true,
+      video: mp4, gifPlayback: true,
       caption: `${texto}${destino}`,
       mentions: mentions || [],
     });
