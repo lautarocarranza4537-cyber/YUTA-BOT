@@ -71,29 +71,59 @@ export async function tiktokPublicacion(urlOriginal) {
   };
 }
 
-/** Busca videos de TikTok por texto (tikwm feed/search). */
+/** Busca videos de TikTok: tikwm y, si da límite, Bing Videos. */
 export async function tiktokBuscar(query, limite = 10) {
-  const url = 'https://www.tikwm.com/api/feed/search?keywords='
-    + `${encodeURIComponent(query)}&count=${limite}&cursor=0&web=1&hd=1`;
-  const res = await fetch(url, {
-    headers: { 'user-agent': UA_PC },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`La búsqueda de TikTok respondió ${res.status} (límite del servicio, prueba en un rato).`);
-  const json = await res.json().catch(() => null);
-  const videos = json?.data?.videos || [];
-  if (!videos.length) throw new Error('TikTok no devolvió videos para esa búsqueda.');
-  return videos.slice(0, limite).map((v) => ({
-    id: v.video_id || v.id || '',
-    titulo: v.title || 'TikTok',
-    autor: v.author?.unique_id || '',
-    cover: v.cover || v.origin_cover || '',
-    duracion: v.duration || 0,
-    vistas: v.play_count || 0,
-    url: v.author?.unique_id && (v.video_id || v.id)
-      ? `https://www.tiktok.com/@${v.author.unique_id}/video/${v.video_id || v.id}`
-      : '',
-  })).filter((v) => v.url && v.cover);
+  try {
+    const url = 'https://www.tikwm.com/api/feed/search?keywords='
+      + `${encodeURIComponent(query)}&count=${limite}&cursor=0&web=1&hd=1`;
+    const res = await fetch(url, {
+      headers: { 'user-agent': UA_PC, referer: 'https://www.tikwm.com/' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      const videos = (json?.data?.videos || []).slice(0, limite).map((v) => ({
+        id: v.video_id || v.id || '',
+        titulo: v.title || 'TikTok',
+        autor: v.author?.unique_id || '',
+        cover: v.cover || v.origin_cover || '',
+        duracion: v.duration || 0,
+        vistas: v.play_count || 0,
+        url: v.author?.unique_id && (v.video_id || v.id)
+          ? `https://www.tiktok.com/@${v.author.unique_id}/video/${v.video_id || v.id}` : '',
+      })).filter((v) => v.url && v.cover);
+      if (videos.length) return videos;
+    }
+  } catch { /* cae a Bing */ }
+  // Fallback: Bing Videos indexa TikTok; se enriquecen las portadas
+  // leyendo cada publicación (en paralelo, con tope).
+  const buscarBing = async (q) => {
+    const res = await fetch(
+      `https://www.bing.com/videos/search?q=${encodeURIComponent(q)}&count=30`,
+      { headers: { 'user-agent': UA_PC }, signal: AbortSignal.timeout(20_000) },
+    ).catch(() => null);
+    if (!res?.ok) return [];
+    const html = (await res.text()).replace(/&amp;/g, '&').replace(/%2f/gi, '/').replace(/%3a/gi, ':');
+    return html.match(/https:\/\/(?:www\.)?tiktok\.com\/@[\w.\-]+\/video\/\d+/g) || [];
+  };
+  // Primero frase exacta (relevante), después amplia hasta completar.
+  const exactos = await buscarBing(`"${query}" tiktok`);
+  const amplios = exactos.length >= limite ? [] : await buscarBing(`tiktok ${query}`);
+  const links = [...new Set([...exactos, ...amplios])].slice(0, limite + 6);
+  if (!links.length) throw new Error('TikTok no devolvió videos para esa búsqueda.');
+  const enriquecidos = await Promise.all(links.map(async (link) => {
+    const pub = await tiktokPublicacion(link).catch(() => null);
+    return {
+      id: link.split('/video/')[1] || '',
+      titulo: pub?.titulo || query,
+      autor: pub?.autor || link.match(/@([\w.\-]+)/)?.[1] || '',
+      cover: pub?.cover || '',
+      duracion: pub?.duracion || 0,
+      vistas: pub?.vistas || 0,
+      url: link,
+    };
+  }));
+  return enriquecidos.filter((v) => v.cover).slice(0, limite);
 }
 
 async function pinterestResource(query, scope) {
@@ -153,28 +183,41 @@ export async function pinterestBuscar(query, limite = 10) {
   return resultados;
 }
 
-/** Un pin por enlace: imagen orig o video mp4 desde la página. */
+/** Un pin por enlace: PinResource (imagen orig/video), no og:image. */
 export async function pinterestPin(urlOriginal) {
   let url = assertPublicUrl(urlOriginal);
-  // pin.it corto -> resolver
   for (let i = 0; i < 5; i++) {
+    const idPin = url.match(/\/pin\/(?:[^/]*--)?(\d{6,})/)?.[1];
+    if (idPin) {
+      const data = JSON.stringify({ options: { id: idPin, field_set_key: 'detailed' }, context: {} });
+      const api = 'https://www.pinterest.com/resource/PinResource/get/?source_url='
+        + `${encodeURIComponent(`/pin/${idPin}/`)}&data=${encodeURIComponent(data)}`;
+      const res = await fetch(api, {
+        headers: { 'user-agent': UA_PC, 'x-pinterest-pws-handler': 'www/pin/[id].js', accept: 'application/json' },
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        const pin = json?.resource_response?.data;
+        const titulo = pin?.grid_title || pin?.title || 'Pinterest';
+        const lista = pin?.videos?.video_list || {};
+        const mp4 = Object.values(lista).find((v) => /\.mp4($|\?)/.test(v.url || ''));
+        if (mp4) return { tipo: 'video', mediaUrl: mp4.url, cover: pin.images?.orig?.url || '', titulo, url };
+        const orig = pin?.images?.orig?.url || pin?.images?.['736x']?.url;
+        if (orig) return { tipo: 'imagen', mediaUrl: orig, cover: orig, titulo, url };
+      }
+      throw new Error('Pinterest no entregó ese pin (puede ser privado o borrado).');
+    }
     const res = await fetch(url, {
       headers: { 'user-agent': UA_PC },
       redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
     });
     const destino = res.headers.get('location');
-    if (![301, 302, 303, 307, 308].includes(res.status) || !destino) {
-      const html = (await res.text()).slice(0, 3 * 1024 * 1024);
-      const video = html.match(/https:\/\/v1\.pinimg\.com\/videos\/[^"\\ ]+\.mp4/)?.[0];
-      const imagen = html.match(/https:\/\/i\.pinimg\.com\/originals\/[^"\\ ]+\.(?:jpg|png|webp)/)?.[0]
-        || html.match(/property="og:image" content="([^"]+)"/)?.[1];
-      const titulo = html.match(/property="og:title" content="([^"]+)"/)?.[1] || 'Pinterest';
-      if (video) return { tipo: 'video', mediaUrl: video, cover: imagen || '', titulo, url };
-      if (imagen) return { tipo: 'imagen', mediaUrl: imagen, cover: imagen, titulo, url };
-      throw new Error('No se encontró la imagen/video de ese pin.');
-    }
     res.body?.cancel().catch(() => {});
+    if (![301, 302, 303, 307, 308].includes(res.status) || !destino) {
+      throw new Error('Ese enlace no parece un pin de Pinterest.');
+    }
     url = assertPublicUrl(new URL(destino, url).toString());
   }
   throw new Error('Demasiados redirects en ese enlace de Pinterest.');

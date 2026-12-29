@@ -24,7 +24,7 @@ import {
 import {
   tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
 } from './social.js';
-import { enviarCarousel } from './carousel.js';
+import { enviarCarousel, enviarBotones } from './carousel.js';
 
 const p = config.prefix;
 
@@ -409,11 +409,21 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       if (pub.audioUrl) {
         const audio = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024).catch(() => null);
         if (audio) {
-          await sock.sendMessage(jid, {
-            audio: audio.buffer,
-            mimetype: audio.contentType?.includes('mpeg') ? 'audio/mpeg' : 'audio/mp4',
-            fileName: safeFilename(pub.audioTitulo || 'tiktok-audio', 'mp3'),
-          });
+          // TikTok entrega el audio en contenedor mp4 y WhatsApp lo
+          // rechazaba ("algo falló con el archivo"): se convierte a
+          // ogg/opus, el formato nativo de WhatsApp.
+          const ogg = await ffmpegPipe(audio.buffer, [
+            '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
+            '-c:a', 'libopus', '-b:a', '96k', '-compression_level', '0',
+            '-f', 'ogg', 'pipe:1',
+          ], 60_000).catch(() => null);
+          if (ogg?.length) {
+            await sock.sendMessage(jid, {
+              audio: ogg,
+              mimetype: 'audio/ogg; codecs=opus',
+              fileName: safeFilename(pub.audioTitulo || 'tiktok-audio', 'ogg'),
+            });
+          }
         }
       }
       return undefined;
@@ -700,7 +710,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'botones', 'cat',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -890,19 +900,28 @@ export async function handleCommand(sock, message, getState) {
       }
       await reply({ text: `📌 Descargando imágenes de Pinterest: *${input}*…` });
       const resultados = await pinterestBuscar(input, 10);
-      await enviarCarousel(sock, jid, {
-        texto: `📌 Resultado de: *${input}*\nDesliza para ver las ${resultados.length} imágenes.`,
-        cards: resultados.map((r, i) => ({
-          imageUrl: r.cover || r.mediaUrl,
-          titulo: `${r.tipo === 'video' ? 'Video' : 'Imagen'} - ${i + 1}`,
-          descripcion: r.titulo.slice(0, 120),
-          footer: config.botName,
-          botones: [
-            { texto: '⬇️ Descargar', id: `pindl ${r.mediaUrl}` },
-            { texto: 'Ver en Pinterest', url: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(input)}` },
-          ],
-        })),
+      const imagenes = resultados.filter((r) => r.tipo === 'imagen').slice(0, 10);
+      const videosPin = resultados.filter((r) => r.tipo === 'video').slice(0, 3);
+      await reply({
+        text: `📌 Resultado de: *${input}*\n🖼️ ${imagenes.length} imágenes en álbum${videosPin.length ? ` + ${videosPin.length} video(s)` : ''}. Toca una para verla en grande.`,
       });
+      // Álbum: imágenes seguidas, WhatsApp las agrupa solo.
+      for (const [i, r] of imagenes.entries()) {
+        await sock.sendMessage(jid, {
+          image: { url: r.mediaUrl },
+          caption: i === 0 ? `📌 *${input}* · Imagen 1/${imagenes.length}` : undefined,
+        });
+        await new Promise((res) => setTimeout(res, 200));
+      }
+      for (const r of videosPin) {
+        const archivo = await descargarArchivo(r.mediaUrl).catch(() => null);
+        if (archivo) {
+          await sock.sendMessage(jid, {
+            video: archivo.buffer, mimetype: 'video/mp4',
+            caption: `📌 *${r.titulo.slice(0, 80)}*`,
+          });
+        }
+      }
       return true;
     }
 
@@ -914,6 +933,65 @@ export async function handleCommand(sock, message, getState) {
       await sock.sendMessage(jid, esVideo
         ? { video: archivo.buffer, mimetype: 'video/mp4', caption: `📌 🤖 ${config.botName}` }
         : { image: archivo.buffer, caption: `📌 🤖 ${config.botName}` }, { quoted: message });
+      return true;
+    }
+
+    // ¢hd citando una imagen: mejora calidad (x2 + enfoque).
+    if (command === 'hd') {
+      const media = await downloadQuotedMedia(sock, message);
+      if (!media || media.kind !== 'image') {
+        throw new Error(`Cita una imagen y escribe *${p}hd* para mejorar su calidad.`);
+      }
+      await reply({ text: '✨ Mejorando la imagen…' });
+      const { default: sharp } = await import('sharp');
+      sharp.cache(false);
+      sharp.concurrency(1);
+      const meta = await sharp(media.buffer).metadata();
+      const ancho = Math.min((meta.width || 512) * 2, 2560);
+      const mejorada = await sharp(media.buffer)
+        .resize({ width: ancho, kernel: 'lanczos3' })
+        .sharpen({ sigma: 1.2 })
+        .normalize()
+        .jpeg({ quality: 94, mozjpeg: true })
+        .toBuffer();
+      await sock.sendMessage(jid, {
+        image: mejorada,
+        caption: `✨ HD: ${meta.width}×${meta.height} → ${ancho}×${Math.round(ancho * (meta.height / meta.width))} · 🤖 ${config.botName}`,
+      }, { quoted: message });
+      // También como documento para que WhatsApp no la comprima.
+      await sock.sendMessage(jid, {
+        document: mejorada, mimetype: 'image/jpeg',
+        fileName: 'imagen-hd.jpg',
+      });
+      return true;
+    }
+
+    // Botones por categoría + ¢cat <categoría> con sus comandos.
+    const CATEGORIAS = {
+      descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}tt* <nombre> > Buscar 10 videos TikTok\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
+      stickers: ['🌸 Stickers', `ᰔᩚ *${p}sticker* (cita imagen/video) o *${p}s*\nᰔᩚ *${p}saud* (cita video) > Sticker con audio\nᰔᩚ *${p}hd* (cita imagen) > Mejorar calidad\nᰔᩚ *${p}toaudio* / *${p}toimage* (cita media)\nᰔᩚ *${p}setbanner* (cita imagen/GIF) > Foto del menú`],
+      juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*\nᰔᩚ *${p}menu2* > Todos los juegos y extras`],
+      herramientas: ['🛠️ Herramientas', `ᰔᩚ *${p}clima* <ciudad> · *${p}dolar* · *${p}noticias*\nᰔᩚ *${p}wiki* <tema> · *${p}recordar* · *${p}notas*\nᰔᩚ *${p}ia* <pregunta> · *${p}ayuda* <comando>\nᰔᩚ *${p}backup* · *${p}botinfo* · *${p}ping*`],
+      grupos: ['👥 Grupos', `ᰔᩚ *${p}tagall* · *${p}admins* · *${p}close* / *${p}open*\nᰔᩚ *${p}encuesta* · *${p}kick* · *${p}promote*`],
+      ia: ['🤖 IA', `ᰔᩚ *${p}ia* <pregunta> > Habla con la IA\nᰔᩚ Sin prefijo: *yuta, hola* / *yuta descarga* <canción>\nᰔᩚ *${p}ultimas* > Canciones que pediste`],
+    };
+    if (command === 'botones') {
+      await enviarBotones(sock, jid, {
+        texto: '🌸 Elige una categoría y te doy sus comandos:',
+        botones: Object.entries(CATEGORIAS).map(([id, [titulo]]) => ({ texto: titulo, id: `cat ${id}` })),
+      });
+      return true;
+    }
+    if (command === 'cat') {
+      const categoria = CATEGORIAS[input.toLowerCase()];
+      if (!categoria) throw new Error(`Categoría no válida. Escribe *${p}botones* para elegir.`);
+      await reply({ text: `「✦」 *${categoria[0]}*\n\n${categoria[1]}` });
+      await enviarBotones(sock, jid, {
+        texto: '🌸 ¿Otra categoría?',
+        botones: Object.entries(CATEGORIAS)
+          .filter(([id]) => id !== input.toLowerCase())
+          .map(([id, [titulo]]) => ({ texto: titulo, id: `cat ${id}` })),
+      });
       return true;
     }
 
@@ -994,27 +1072,18 @@ export async function handleCommand(sock, message, getState) {
         } else {
           await reply({ text: menuText(getState()) });
         }
-        // Lista interactiva de WhatsApp (si el cliente la soporta).
-        await sock.sendMessage(jid, {
-          text: '🌸 ¿Qué quieres hacer?',
-          footer: config.botName,
-          title: 'Menú rápido',
-          buttonText: 'Ver opciones',
-          sections: [{
-            title: 'Descargas',
-            rows: [
-              { title: '🎵 Descargar música', description: 'Escribe: yuta descarga <canción>', rowId: 'play' },
-              { title: '🎬 Descargar video', description: 'Escribe: yuta descarga <link>', rowId: 'dl' },
-            ],
-          }, {
-            title: 'Bot',
-            rows: [
-              { title: '📋 Todos los comandos', description: '¢menu2', rowId: 'menu2' },
-              { title: '📊 Servidor en vivo', description: '¢botinfo', rowId: 'botinfo' },
-              { title: '👑 Owner', description: '¢owner', rowId: 'owner' },
-            ],
-          }],
-        }, { quoted: message }).catch(() => {});
+        // Botones por categoría: tocas una y salen sus comandos.
+        await enviarBotones(sock, jid, {
+          texto: '🌸 Elige una categoría y te doy sus comandos:',
+          botones: [
+            { texto: '🎵 Descargas', id: 'cat descargas' },
+            { texto: '🌸 Stickers', id: 'cat stickers' },
+            { texto: '🎮 Juegos', id: 'cat juegos' },
+            { texto: '🛠️ Herramientas', id: 'cat herramientas' },
+            { texto: '👥 Grupos', id: 'cat grupos' },
+            { texto: '🤖 IA', id: 'cat ia' },
+          ],
+        }).catch(() => {});
         break;
       }
 

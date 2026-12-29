@@ -92,11 +92,11 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
     '--concurrent-fragments', '4',
     '--buffer-size', '16K',
     '--http-chunk-size', '5M',
-    '--geo-bypass',
+    '--geo-bypass', '--no-check-certificates', '--socket-timeout', '15', '--extractor-retries', '1',
   ];
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
   if (clients) {
-    args.push('--extractor-args', `youtube:player_client=${clients}`);
+    args.push('--extractor-args', `youtube:player_client=${clients};player_skip=webpage,configs`);
   }
   // PO Token provider local (bgutil) dentro del mismo contenedor.
   if (config.potProviderUrl) {

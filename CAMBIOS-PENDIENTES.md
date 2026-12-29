@@ -370,3 +370,17 @@ incluye un archivo idéntico, no pasa nada.)
 - Play: la ruta rápida Innertube cortaba la canción en ~1 MB
   (medido en Render: 0.82/3.4 MB) -> retirada; yt-dlp con cookies
   + audio sin recodificar + tarjeta sin ffmpeg de miniatura.
+
+## Ronda 2026-12-29 09:11 — arreglos pin/tt/audio + hd + botones
+- ¢pin búsqueda: álbum directo de 10 imágenes (carousel no se
+  veía). ¢pin link: PinResource API (og:image daba degradado).
+- ¢tt búsqueda: tikwm 403 también en Render -> fallback Bing
+  Videos (frase exacta + amplia) enriquecido con portadas.
+- Audio de TikTok foto: convertido a ogg/opus (WhatsApp rechazaba
+  el contenedor mp4 con nombre .mp3).
+- ¢hd citando imagen: x2 lanczos + sharpen + normalize, imagen +
+  documento sin compresión.
+- Botones: ¢menu y ¢botones dan botones por categoría; tocar una
+  (¢cat <categoría>) lista sus comandos y reofrece botones.
+- Play: yt-dlp player_skip=webpage,configs, sin check de
+  certificados, socket-timeout 15, extractor-retries 1.

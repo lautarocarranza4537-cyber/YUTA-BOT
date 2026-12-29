@@ -92,3 +92,43 @@ export async function enviarCarousel(sock, jid, { texto, cards }) {
     return 'album';
   }
 }
+
+/**
+ * Botones de respuesta rápida (máx 3 por mensaje, límite WhatsApp).
+ * botones: [{ texto, id }] — id = comando sin prefijo.
+ * Si falla, cae a texto con los comandos para escribir.
+ */
+export async function enviarBotones(sock, jid, { texto, botones }) {
+  try {
+    const { proto, generateWAMessageFromContent } = await import('@whiskeysockets/baileys');
+    for (let i = 0; i < botones.length; i += 3) {
+      const grupo = botones.slice(i, i + 3);
+      const interactive = proto.Message.InteractiveMessage.create({
+        header: { title: config.botName, hasMediaAttachment: false },
+        body: { text: i === 0 ? texto : '👇 Más categorías:' },
+        footer: { text: config.botName },
+        nativeFlowMessage: {
+          buttons: grupo.map((b) => ({
+            name: 'quick_reply',
+            buttonParamsJson: JSON.stringify({ display_text: b.texto, id: b.id }),
+          })),
+        },
+      });
+      const msg = generateWAMessageFromContent(jid, {
+        viewOnceMessage: {
+          message: {
+            messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+            interactiveMessage: interactive,
+          },
+        },
+      }, {});
+      await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+    }
+    return 'botones';
+  } catch (error) {
+    console.log(`[botones] falló (${error.message}), envío como texto`);
+    const lista = botones.map((b) => `• *${b.texto}* → escribe *${config.prefix}${b.id}*`).join('\n');
+    await sock.sendMessage(jid, { text: `${texto}\n\n${lista}` });
+    return 'texto';
+  }
+}
