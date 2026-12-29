@@ -411,3 +411,52 @@ export async function imagenesBuscar(query, limite = 5) {
   if (!urls.length) throw new Error('No encontré imágenes para eso.');
   return cacheBuscar(`img:${query.toLowerCase()}`, urls.slice(0, limite));
 }
+
+/** Busca APKs en Aptoide. */
+export async function aptoideBuscar(query) {
+  const res = await fetch(
+    `https://ws75.aptoide.com/api/7/apps/search/query=${encodeURIComponent(query)}/limit=5`,
+    { headers: { 'user-agent': UA_PC }, signal: AbortSignal.timeout(20_000) },
+  );
+  const json = await res.json().catch(() => null);
+  const apps = (json?.datalist?.list || []).filter((a) => a.file?.path);
+  if (!apps.length) throw new Error('Aptoide no encontró esa app.');
+  return apps.map((a) => ({
+    nombre: a.name, paquete: a.package, version: a.file.vername,
+    tamano: a.file.filesize, url: a.file.path, icono: a.icon,
+  }));
+}
+
+/** Busca mods en MCPEDL (vía buscador) y extrae archivos de una página. */
+export async function mcpedlBuscar(query, limite = 5) {
+  const q = encodeURIComponent(`site:mcpedl.com ${query}`);
+  const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${q}`, {
+    headers: { 'user-agent': UA_MOVIL }, signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error('La búsqueda de MCPEDL no está disponible ahora.');
+  const html = (await res.text()).replace(/&amp;/g, '&');
+  const links = [];
+  for (const m of html.matchAll(/uddg=([^&"']+)/g)) {
+    try {
+      const real = decodeURIComponent(m[1]);
+      if (/mcpedl\.com\/[a-z0-9-]+\/?$/.test(real) && !real.includes('/category/')) links.push(real);
+    } catch {}
+  }
+  const unicos = [...new Set(links)].slice(0, limite);
+  if (!unicos.length) throw new Error('MCPEDL no devolvió mods para esa búsqueda.');
+  return unicos;
+}
+
+export async function mcpedlArchivos(url) {
+  const res = await fetch(url, {
+    headers: { 'user-agent': UA_PC }, signal: AbortSignal.timeout(25_000),
+  });
+  if (!res.ok) throw new Error('No pude abrir esa página de MCPEDL.');
+  const html = (await res.text()).replace(/&amp;/g, '&').replace(/\\\//g, '/');
+  const archivos = [...new Set(
+    [...html.matchAll(/https?:\/\/[^"'\s<>]+\.(?:mcpack|mcaddon|mcworld|zip)(?:\?[^"'\s<>]*)?/gi)]
+      .map((m) => m[0]),
+  )].slice(0, 3);
+  const titulo = html.match(/<title>([^<|]+)/)?.[1]?.trim() || 'Mod de Minecraft';
+  return { titulo, archivos };
+}

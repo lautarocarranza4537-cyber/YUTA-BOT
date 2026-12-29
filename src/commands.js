@@ -23,7 +23,7 @@ import {
 } from './downloader.js';
 import {
   tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
-  spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar, imagenesBuscar,
+  spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar, imagenesBuscar, aptoideBuscar, mcpedlBuscar, mcpedlArchivos,
 } from './social.js';
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
 import { descargarMega } from './mega.js';
@@ -742,7 +742,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1041,6 +1041,74 @@ export async function handleCommand(sock, message, getState) {
         fileName: archivo.nombre,
         caption: `📦 *${archivo.nombre}* · ${(archivo.tamano / 1024 / 1024).toFixed(1)} MB`,
       }, { quoted: message });
+      return true;
+    }
+
+    // ¢gdrive / ¢drive <link>: Google Drive público.
+    if (command === 'gdrive' || command === 'drive') {
+      const link = input.match(/https?:\/\/\S+/)?.[0] || '';
+      const id = link.match(/\/file\/d\/([\w-]+)/)?.[1]
+        || link.match(/[?&]id=([\w-]+)/)?.[1];
+      if (!id) throw new Error(`Ejemplo: *${p}drive* https://drive.google.com/file/d/…`);
+      await reply({ text: '⬇️ Descargando de Google Drive…' });
+      const archivo = await descargarArchivo(
+        `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`,
+        100 * 1024 * 1024,
+      );
+      if (archivo.contentType.includes('text/html')) {
+        throw new Error('Ese archivo de Drive no es público o pide confirmación. Compártelo como "cualquiera con el link".');
+      }
+      const nombre = archivo.nombre || `drive-${id.slice(0, 8)}`;
+      await sock.sendMessage(jid, {
+        document: archivo.buffer, mimetype: archivo.contentType || 'application/octet-stream',
+        fileName: nombre, caption: `📁 *${nombre}*`,
+      }, { quoted: message });
+      return true;
+    }
+
+    // ¢apk / ¢modapk <nombre>: APK desde Aptoide.
+    if (command === 'apk' || command === 'modapk') {
+      if (!input) throw new Error(`Ejemplo: *${p}apk* whatsapp`);
+      await reply({ text: `🔎 Buscando en Aptoide: *${input}*…` });
+      const apps = await aptoideBuscar(input);
+      const app = apps[0];
+      if (app.tamano > 100 * 1024 * 1024) {
+        throw new Error(`*${app.nombre}* pesa ${(app.tamano / 1024 / 1024).toFixed(0)} MB, demasiado para enviarlo por WhatsApp desde el bot. Link directo: ${app.url}`);
+      }
+      await reply({ text: `⬇️ Descargando *${app.nombre}* v${app.version} (${(app.tamano / 1024 / 1024).toFixed(1)} MB)…` });
+      const archivo = await descargarArchivo(app.url, 100 * 1024 * 1024);
+      await sock.sendMessage(jid, {
+        document: archivo.buffer,
+        mimetype: 'application/vnd.android.package-archive',
+        fileName: `${app.paquete}-${app.version}.apk`,
+        caption: `📱 *${app.nombre}* v${app.version}`,
+      }, { quoted: message });
+      return true;
+    }
+
+    // ¢mcpedl <búsqueda|link>: mods de Minecraft Bedrock.
+    if (command === 'mcpedl') {
+      if (!input) throw new Error(`Ejemplo: *${p}mcpedl* shader`);
+      let pagina = isUrl(input) ? input : null;
+      if (!pagina) {
+        await reply({ text: `🔎 Buscando en MCPEDL: *${input}*…` });
+        const resultados = await mcpedlBuscar(input, 5);
+        pagina = resultados[0];
+        await reply({ text: `🎮 Resultados:\n${resultados.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n\nDescargando el primero…` });
+      }
+      const { titulo, archivos } = await mcpedlArchivos(pagina);
+      if (!archivos.length) {
+        throw new Error(`No encontré archivo descargable directo en esa página. Ábrela aquí: ${pagina}`);
+      }
+      for (const urlArchivo of archivos) {
+        const archivo = await descargarArchivo(urlArchivo, 100 * 1024 * 1024).catch(() => null);
+        if (!archivo) continue;
+        const nombre = archivo.nombre || decodeURIComponent(urlArchivo.split('/').pop().split('?')[0]);
+        await sock.sendMessage(jid, {
+          document: archivo.buffer, mimetype: 'application/octet-stream',
+          fileName: nombre, caption: `🎮 *${titulo}*`,
+        }, { quoted: message });
+      }
       return true;
     }
 
