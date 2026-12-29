@@ -178,6 +178,26 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         ? [null]
         : YOUTUBE_CLIENT_SETS.slice(0, 3);
       for (const clients of attempts) {
+        if (type === 'audio' && clients === attempts[0]) {
+          // Ruta rápida Innertube (sin extracción yt-dlp de ~30 s).
+          try {
+            opened = await openYouTubeAudioFast(url);
+          } catch (error) {
+            if (error.definitivo || error.status === 413) {
+              return res.status(413).json({ ok: false, error: error.message });
+            }
+            opened = null;
+          }
+          if (opened) {
+            firstChunk = await waitFirstChunk(opened);
+            if (firstChunk) break;
+            opened.kill();
+            opened = null;
+          }
+        }
+        opened = type === 'file'
+          ? await openMediaFireStream(url)
+          : openStream(url, { type, clients });
         firstChunk = await waitFirstChunk(opened);
         if (firstChunk) break;
         // Matar ANTES de esperar done: si el intento se colgó sin dar
