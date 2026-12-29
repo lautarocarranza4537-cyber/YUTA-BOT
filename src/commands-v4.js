@@ -479,3 +479,49 @@ cmd(['ia', 'ai'], async ({ input, reply }) => {
   await reply({ text: `🌸⚔️ ${respuesta}` });
 });
 export { preguntarIA };
+
+// ------------------------------------------------------- utilidades extra
+cmd(['qr'], async ({ input, reply }) => {
+  const texto = need(input, 'qr https://ejemplo.com');
+  const res = await fetch(`https://api.qrserver.com/v1/create-qr-code/?size=512x512&data=${encodeURIComponent(texto)}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error('No pude generar el QR.');
+  await reply({ image: Buffer.from(await res.arrayBuffer()), caption: `🔳 QR: ${texto.slice(0, 100)}` });
+});
+cmd(['contrasena', 'contraseña', 'password', 'clave'], async ({ input, reply }) => {
+  const largo = Math.min(Math.max(parseInt(input, 10) || 16, 8), 64);
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!#$%&*+-_';
+  const { randomInt } = await import('node:crypto');
+  const clave = Array.from({ length: largo }, () => chars[randomInt(chars.length)]).join('');
+  await reply({ text: `🔐 Contraseña segura (${largo}):\n\`\`\`${clave}\`\`\`` });
+});
+cmd(['temporizador', 'timer'], async ({ input, reply, sock, jid, message }) => {
+  const m = input.trim().match(/^(\d+)\s*(s|seg|m|min)?/i);
+  if (!m) throw new Error('Uso: temporizador 5m o temporizador 30s');
+  const seg = Math.min(parseInt(m[1], 10) * (/^m/i.test(m[2] || '') ? 60 : 1), 3600);
+  await reply({ text: `⏱️ Temporizador de ${seg} segundos iniciado.` });
+  setTimeout(() => {
+    sock.sendMessage(jid, { text: '⏰ ¡Tiempo cumplido!' }, { quoted: message }).catch(() => {});
+  }, seg * 1000).unref?.();
+});
+cmd(['acortar', 'short'], async ({ input, reply }) => {
+  const url = need(input, 'acortar https://ejemplo.com');
+  const res = await fetch(`https://is.gd/create.php?format=simple&url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(15_000) });
+  const corto = (await res.text()).trim();
+  if (!res.ok || !corto.startsWith('http')) throw new Error('No pude acortar ese enlace.');
+  await reply({ text: `🔗 ${corto}` });
+});
+cmd(['traducir', 'translate'], async ({ input, reply }) => {
+  const texto = need(input, 'traducir hola mundo');
+  const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(texto)}&langpair=es|en`, { signal: AbortSignal.timeout(15_000) });
+  const data = await res.json().catch(() => null);
+  const trad = data?.responseData?.translatedText;
+  if (!trad) throw new Error('No pude traducir eso.');
+  await reply({ text: `🌐 ${trad}` });
+});
+cmd(['velocidad', 'speedtest'], async ({ reply }) => {
+  const inicio = Date.now();
+  await fetch('https://www.google.com/generate_204', { signal: AbortSignal.timeout(10_000) }).catch(() => {});
+  const ping = Date.now() - inicio;
+  const mem = process.memoryUsage();
+  await reply({ text: `⚡ *Velocidad*\n┊ Ping: ${ping} ms\n┊ RAM: ${Math.round(mem.rss / 1048576)} MB\n┊ Uptime: ${Math.floor(process.uptime() / 60)} min` });
+});
