@@ -23,6 +23,7 @@ import {
 } from './downloader.js';
 import {
   tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
+  spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar,
 } from './social.js';
 import { enviarCarousel, enviarBotones } from './carousel.js';
 
@@ -337,6 +338,17 @@ function registrarDescarga(titulo, url, type) {
 
 // Cola de descargas: una a la vez, con aviso si hay espera.
 let colaDescargas = Promise.resolve();
+// Una sola tarea pesada (ffmpeg/sharp) a la vez: Render free tiene
+// 0.1 CPU y dos a la vez saturan y pueden tumbar el bot por RAM.
+let colaPesada = Promise.resolve();
+async function turnoPesado() {
+  let liberar;
+  const turno = new Promise((r) => { liberar = r; });
+  const anterior = colaPesada;
+  colaPesada = anterior.then(() => turno);
+  await anterior;
+  return liberar;
+}
 let enCola = 0;
 function encolarDescarga(sock, jid, message, fn) {
   enCola += 1;
@@ -377,7 +389,26 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   let target = input;
   let knownTitle = '';
   let found = null;
-  if (['play', 'mp4', 'mp4doc', 'yt', 'ytaudio', 'ytmp4', 'ytmp3', 'audio', 'video', 'musica'].includes(label) && !isUrl(input)) {
+  if (label === 'sp' || label === 'spotify') {
+    // Spotify no deja bajar directo: metadata + portada de Spotify
+    // y el audio se trae de YouTube con título/artista exactos.
+    found = await spotifyTrack(input);
+    knownTitle = found.title;
+    const yt = await resolveYouTubeInput(`${found.uploader} ${found.title}`.trim());
+    target = yt.url;
+    recordarCancion(knownTitle);
+  } else if (label === 'sc' || label === 'soundcloud') {
+    if (isUrl(input)) {
+      target = input;
+      found = await soundcloudInfo(input).catch(() => null);
+      knownTitle = found?.title || '';
+    } else {
+      found = await soundcloudBuscar(input);
+      target = found.url;
+      knownTitle = found.title;
+    }
+    recordarCancion(knownTitle);
+  } else if (['play', 'mp4', 'mp4doc', 'yt', 'ytaudio', 'ytmp4', 'ytmp3', 'audio', 'video', 'musica'].includes(label) && !isUrl(input)) {
     found = await resolveYouTubeInput(input);
     target = found.url;
     knownTitle = found.title;
@@ -682,6 +713,10 @@ const DOWNLOAD_COMMANDS = {
   ytmp4: { type: 'video' },
   mp4doc: { type: 'video', asDocument: true },
   tiktok: { type: 'video' },
+  sp: { type: 'audio' },
+  spotify: { type: 'audio' },
+  sc: { type: 'audio' },
+  soundcloud: { type: 'audio' },
   tt: { type: 'video' },
   instagram: { type: 'video' },
   ig: { type: 'video' },
@@ -710,7 +745,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'botones', 'cat',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'botones', 'cat', 'ttsearch', 'fbsearch',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -825,6 +860,8 @@ export async function handleCommand(sock, message, getState) {
   const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
   const isGroup = jid.endsWith('@g.us');
 
+  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers'].includes(command)
+    ? await turnoPesado() : null;
   try {
     if (!command) {
       await reply({ text: `🌸 Soy *${config.botName}*. Escribe *${p}menu* para ver los comandos o dime: *yuta descarga* <canción>` });
@@ -859,8 +896,8 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
-    // ¢tt <nombre>: buscar 10 videos de TikTok en tarjetas deslizables.
-    if ((command === 'tt' || command === 'tiktok') && input && !isUrl(input)) {
+    // ¢ttsearch <nombre>: buscar 10 videos de TikTok, elegir y descargar.
+    if (command === 'ttsearch' && input && !isUrl(input)) {
       await reply({ text: `🔎 Buscando en TikTok: *${input}*…` });
       const videos = await tiktokBuscar(input, 10);
       await enviarCarousel(sock, jid, {
@@ -936,6 +973,26 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
+    // ¢fb <nombre>: 10 videos de Facebook en álbum para elegir.
+    if ((command === 'fb' || command === 'facebook' || command === 'fbsearch') && input && !isUrl(input)) {
+      await reply({ text: `🔎 Buscando en Facebook: *${input}*…` });
+      const videos = await facebookBuscar(input, 10);
+      await enviarCarousel(sock, jid, {
+        texto: `📘 Resultado de: *${input}*\nDesliza y toca *Descargar* en el video que quieras.`,
+        cards: videos.map((v, i) => ({
+          imageUrl: 'https://www.facebook.com/images/fb_icon_325x325.png',
+          titulo: `Video - ${i + 1}`,
+          descripcion: v.titulo,
+          footer: config.botName,
+          botones: [
+            { texto: '⬇️ Descargar', id: `dl ${v.url}` },
+            { texto: 'Ver en Facebook', url: v.url },
+          ],
+        })),
+      });
+      return true;
+    }
+
     // ¢hd citando una imagen: mejora calidad (x2 + enfoque).
     if (command === 'hd') {
       const media = await downloadQuotedMedia(sock, message);
@@ -968,7 +1025,7 @@ export async function handleCommand(sock, message, getState) {
 
     // Botones por categoría + ¢cat <categoría> con sus comandos.
     const CATEGORIAS = {
-      descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}tt* <nombre> > Buscar 10 videos TikTok\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
+      descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}sp* <link|nombre> > Spotify · *${p}sc* <link|nombre> > SoundCloud rápido\nᰔᩚ *${p}ttsearch* <nombre> > Buscar TikTok y descargar\nᰔᩚ *${p}fb* <link|nombre> > Facebook (álbum si es nombre)\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
       stickers: ['🌸 Stickers', `ᰔᩚ *${p}sticker* (cita imagen/video) o *${p}s*\nᰔᩚ *${p}saud* (cita video) > Sticker con audio\nᰔᩚ *${p}hd* (cita imagen) > Mejorar calidad\nᰔᩚ *${p}toaudio* / *${p}toimage* (cita media)\nᰔᩚ *${p}setbanner* (cita imagen/GIF) > Foto del menú`],
       juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*\nᰔᩚ *${p}menu2* > Todos los juegos y extras`],
       herramientas: ['🛠️ Herramientas', `ᰔᩚ *${p}clima* <ciudad> · *${p}dolar* · *${p}noticias*\nᰔᩚ *${p}wiki* <tema> · *${p}recordar* · *${p}notas*\nᰔᩚ *${p}ia* <pregunta> · *${p}ayuda* <comando>\nᰔᩚ *${p}backup* · *${p}botinfo* · *${p}ping*`],
@@ -1016,6 +1073,8 @@ export async function handleCommand(sock, message, getState) {
           mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
           dl: 'Descarga de TikTok/Instagram/Facebook/etc. Ej: *' + p + 'dl* <link>',
           tiktok: 'Descarga un TikTok (video o fotos+audio) o busca: *' + p + 'tt* <link> o *' + p + 'tt* yuta edit (10 videos para elegir)',
+          sp: 'Spotify: *' + p + 'sp* <link o nombre> (portada e info de Spotify)',
+          sc: 'SoundCloud: *' + p + 'sc* <link o nombre> (más rápido que play)',
           pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 10 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
           instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
           mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mediafire* <link>',
@@ -1501,6 +1560,8 @@ export async function handleCommand(sock, message, getState) {
       mensaje = 'Tardó demasiado y lo cancelé. Prueba de nuevo.';
     }
     await reply({ text: `⚠️ ${mensaje}` }).catch(() => {});
+  } finally {
+    liberarPesado?.();
   }
   return true;
 }

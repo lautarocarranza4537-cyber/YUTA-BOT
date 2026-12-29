@@ -384,3 +384,15 @@ incluye un archivo idéntico, no pasa nada.)
   (¢cat <categoría>) lista sus comandos y reofrece botones.
 - Play: yt-dlp player_skip=webpage,configs, sin check de
   certificados, socket-timeout 15, extractor-retries 1.
+
+## Ronda 2026-12-29 09:16 — saud, sp, sc, fb, ttsearch, anti-saturación
+- saud en blanco: sticker >500KB; ahora máx 480KB, recorte
+  cuadrado, sin metadata, duración adaptativa.
+- ¢sp Spotify (link/nombre) con portada/info Spotify, audio vía
+  YouTube exacto. ¢sc SoundCloud (link/nombre) búsqueda api-v2
+  ~1s con portada/info, descarga directa (más rápido que play).
+- ¢fb link descarga; ¢fb nombre busca 10 videos (DDG Lite) en
+  álbum carousel con botón Descargar.
+- Búsqueda TikTok renombrada: ¢ttsearch <nombre> (¢tt solo link).
+- Anti-saturación: una tarea pesada (ffmpeg/sharp) a la vez,
+  cola de descargas de a una, sharp concurrency 1.

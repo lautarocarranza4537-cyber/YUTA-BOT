@@ -242,3 +242,121 @@ export async function descargarArchivo(url, maxBytes = 30 * 1024 * 1024) {
     contentType: res.headers.get('content-type') || '',
   };
 }
+
+/** Metadata de Spotify: link (embed) o nombre (Deezer). */
+export async function spotifyTrack(input) {
+  const id = input.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]+)/)?.[1]
+    || input.match(/spotify:track:([A-Za-z0-9]+)/)?.[1];
+  if (id) {
+    const res = await fetch(`https://open.spotify.com/embed/track/${id}`, {
+      headers: { 'user-agent': UA_PC },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error('Spotify no entregó esa canción.');
+    const html = await res.text();
+    const titulo = html.match(/"name":"([^"]+)"/)?.[1];
+    const artista = html.match(/"artists":\[\{"name":"([^"]+)"/)?.[1] || '';
+    const cover = html.match(/https:\/\/image-cdn[^\"\\]+\/image\/[a-z0-9]+/)?.[0] || html.match(/https:\/\/i\.scdn\.co\/image\/[a-z0-9]+/)?.[0] || '';
+    const duracion = Number(html.match(/"duration":(\d+)/)?.[1] || 0) / 1000;
+    if (!titulo) throw new Error('No se pudo leer esa canción de Spotify.');
+    return { title: titulo, uploader: artista, thumbnail: cover, duration: Math.round(duracion) };
+  }
+  // Por nombre: Deezer da título/artista/portada sin clave.
+  const res = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(input)}&limit=1`, {
+    signal: AbortSignal.timeout(15_000),
+  });
+  const json = await res.json().catch(() => null);
+  const track = json?.data?.[0];
+  if (!track) throw new Error('No encontré esa canción.');
+  return {
+    title: track.title,
+    uploader: track.artist?.name || '',
+    thumbnail: track.album?.cover_big || track.album?.cover_medium || '',
+    duration: track.duration || 0,
+  };
+}
+
+let scClientId = null;
+async function soundcloudClientId() {
+  if (scClientId) return scClientId;
+  const res = await fetch('https://soundcloud.com/', {
+    headers: { 'user-agent': UA_PC },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const html = await res.text();
+  const scripts = [...html.matchAll(/src="(https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js)"/g)]
+    .map((m) => m[1]).slice(-6);
+  for (const src of scripts) {
+    const js = await fetch(src, { signal: AbortSignal.timeout(15_000) })
+      .then((r) => r.text()).catch(() => '');
+    const encontrado = js.match(/client_id:"([a-zA-Z0-9]{20,})"/)?.[1]
+      || js.match(/client_id=([a-zA-Z0-9]{20,})/)?.[1];
+    if (encontrado) { scClientId = encontrado; return scClientId; }
+  }
+  throw new Error('SoundCloud no entregó acceso de búsqueda.');
+}
+
+/** Busca en SoundCloud (rápido, ~1 s) y devuelve la mejor pista. */
+export async function soundcloudBuscar(query) {
+  const clientId = await soundcloudClientId();
+  const url = 'https://api-v2.soundcloud.com/search/tracks?q='
+    + `${encodeURIComponent(query)}&client_id=${clientId}&limit=10`;
+  const res = await fetch(url, {
+    headers: { 'user-agent': UA_PC },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) { scClientId = null; throw new Error('La búsqueda de SoundCloud falló, prueba de nuevo.'); }
+  const json = await res.json().catch(() => null);
+  const pistas = (json?.collection || []).filter((t) => t.permalink_url && t.duration);
+  if (!pistas.length) throw new Error('SoundCloud no encontró esa canción.');
+  // Preferir duración de canción (no mixes de horas).
+  const pista = pistas.find((t) => t.duration <= 600_000) || pistas[0];
+  return {
+    url: pista.permalink_url,
+    title: pista.title,
+    uploader: pista.user?.username || '',
+    thumbnail: (pista.artwork_url || pista.user?.avatar_url || '').replace('-large', '-t500x500'),
+    duration: Math.round(pista.duration / 1000),
+  };
+}
+
+/** Metadata de un link de SoundCloud vía oEmbed. */
+export async function soundcloudInfo(url) {
+  const res = await fetch(
+    `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(url)}`,
+    { signal: AbortSignal.timeout(15_000) },
+  );
+  if (!res.ok) return null;
+  const json = await res.json().catch(() => null);
+  if (!json?.title) return null;
+  const [titulo, artista] = json.title.split(' by ');
+  return {
+    title: titulo || json.title,
+    uploader: artista || '',
+    thumbnail: json.thumbnail_url || '',
+    duration: 0,
+  };
+}
+
+/** Busca videos de Facebook por nombre (DuckDuckGo Lite). */
+export async function facebookBuscar(query, limite = 10) {
+  const q = encodeURIComponent(`site:facebook.com/watch ${query}`);
+  const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${q}`, {
+    headers: { 'user-agent': UA_PC },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error('La búsqueda de Facebook no está disponible ahora.');
+  const html = (await res.text()).replace(/&amp;/g, '&');
+  const links = [];
+  for (const match of html.matchAll(/uddg=([^&"']+)/g)) {
+    try {
+      const real = decodeURIComponent(match[1]);
+      if (/facebook\.com\/(watch|reel|.*\/videos\/)/.test(real) && !real.includes('/hashtag/')) {
+        links.push(real.split('&rut=')[0]);
+      }
+    } catch {}
+  }
+  const unicos = [...new Set(links)].slice(0, limite);
+  if (!unicos.length) throw new Error('Facebook no devolvió videos para esa búsqueda. Prueba con otro nombre o pega el link.');
+  return unicos.map((url, i) => ({ url, titulo: `${query} · Video ${i + 1}` }));
+}
