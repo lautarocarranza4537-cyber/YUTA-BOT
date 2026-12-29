@@ -380,3 +380,34 @@ export async function facebookBuscar(query, limite = 10) {
   if (!unicos.length) throw new Error('Facebook no devolvió videos para esa búsqueda. Prueba con otro nombre o pega el link.');
   return unicos.map((url, i) => ({ url, titulo: `${query} · Video ${i + 1}` }));
 }
+
+const cacheBusquedas = new Map();
+export function cacheBuscar(clave, valor) {
+  if (valor !== undefined) {
+    if (cacheBusquedas.size > 50) cacheBusquedas.delete(cacheBusquedas.keys().next().value);
+    cacheBusquedas.set(clave, { valor, vence: Date.now() + 10 * 60_000 });
+    return valor;
+  }
+  const hit = cacheBusquedas.get(clave);
+  return hit && Date.now() < hit.vence ? hit.valor : null;
+}
+
+/** Busca imágenes por nombre (Bing Images). */
+export async function imagenesBuscar(query, limite = 5) {
+  const cache = cacheBuscar(`img:${query.toLowerCase()}`);
+  if (cache) return cache;
+  const res = await fetch(
+    `https://www.bing.com/images/search?q=${encodeURIComponent(query)}&count=20`,
+    { headers: { 'user-agent': UA_PC }, signal: AbortSignal.timeout(20_000) },
+  );
+  if (!res.ok) throw new Error('La búsqueda de imágenes no está disponible ahora.');
+  const html = (await res.text()).replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+  const urls = [];
+  for (const m of html.matchAll(/"murl":"(https?:[^"]+)"/g)) {
+    const url = m[1].replace(/\\\//g, '/');
+    if (!urls.includes(url)) urls.push(url);
+    if (urls.length >= limite * 2) break;
+  }
+  if (!urls.length) throw new Error('No encontré imágenes para eso.');
+  return cacheBuscar(`img:${query.toLowerCase()}`, urls.slice(0, limite));
+}

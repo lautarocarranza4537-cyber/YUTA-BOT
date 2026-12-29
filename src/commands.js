@@ -23,7 +23,7 @@ import {
 } from './downloader.js';
 import {
   tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
-  spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar,
+  spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar, imagenesBuscar,
 } from './social.js';
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
 
@@ -741,7 +741,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'p',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1008,6 +1008,26 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
+    // ¢imagen <nombre|link>: descarga imagen(es).
+    if (command === 'imagen' || command === 'img') {
+      if (!input) throw new Error(`Ejemplo: *${p}imagen* goku ultra instinto`);
+      if (isUrl(input)) {
+        const archivo = await descargarArchivo(input, 20 * 1024 * 1024);
+        await sock.sendMessage(jid, { image: archivo.buffer, caption: `🖼️ 🤖 ${config.botName}` }, { quoted: message });
+        return true;
+      }
+      await reply({ text: `🔎 Buscando imágenes: *${input}*…` });
+      const urls = await imagenesBuscar(input, 5);
+      const medias = [];
+      for (const url of urls) {
+        const archivo = await descargarArchivo(url, 15 * 1024 * 1024).catch(() => null);
+        if (archivo?.buffer?.length) medias.push({ tipo: 'image', buffer: archivo.buffer });
+      }
+      if (!medias.length) throw new Error('Encontré imágenes pero no pude descargarlas.');
+      await enviarAlbum(sock, jid, medias, `🖼️ *${input}* · ${medias.length} imágenes`);
+      return true;
+    }
+
     // ¢reload: reinicia la conexión sin perder la sesión.
     if (command === 'reload' || command === 'reiniciar') {
       await reply({ text: '↻ Reiniciando la conexión… la sesión vinculada se mantiene. En unos segundos vuelvo.' });
@@ -1263,7 +1283,8 @@ export async function handleCommand(sock, message, getState) {
         break;
       }
 
-      case 'ping': {
+      case 'ping':
+      case 'p': {
         const start = Date.now();
         await reply({ text: '🏓 Pong…' });
         await sock.sendMessage(jid, { text: `⚡ ${Date.now() - start} ms` });
