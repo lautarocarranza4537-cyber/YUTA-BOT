@@ -202,7 +202,12 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       try {
         const thumbRes = await fetch(info.thumbnail, { signal: AbortSignal.timeout(10_000) });
         if (thumbRes.ok) {
-          const thumb = Buffer.from(await thumbRes.arrayBuffer());
+          const raw = Buffer.from(await thumbRes.arrayBuffer());
+          const thumb = await ffmpegPipe(raw, [
+            '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+            '-frames:v', '1', '-vf', 'scale=800:-2', '-q:v', '4',
+            '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
+          ]).catch(() => raw);
           await sock.sendMessage(jid, { image: thumb, caption: tarjeta }, { quoted: message });
           enviada = true;
         }
@@ -450,15 +455,25 @@ export async function handleCommand(sock, message, getState) {
           throw new Error(`Cita una imagen o un video corto y escribe *${p}sticker*.`);
         }
         const ext = media.kind === 'video' ? 'mp4' : 'jpg';
-        const webp = await ffmpegFromBuffer(media.buffer, ext, (input) => [
-          '-hide_banner', '-loglevel', 'error', '-i', input,
-          '-t', '6',
-          '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
-                 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15,format=rgba',
-          '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
-          '-loop', '0', '-preset', 'default', '-an',
-          '-f', 'webp', 'pipe:1',
-        ]);
+        const webp = await ffmpegFromBuffer(media.buffer, ext, (input) => media.kind === 'video'
+          ? [
+            '-hide_banner', '-loglevel', 'error', '-i', input,
+            '-t', '6',
+            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
+                   'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=15,format=rgba',
+            '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '70',
+            '-loop', '0', '-preset', 'default', '-an',
+            '-f', 'webp', 'pipe:1',
+          ]
+          : [
+            '-hide_banner', '-loglevel', 'error', '-i', input,
+            '-frames:v', '1',
+            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
+                   'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba',
+            '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '80',
+            '-preset', 'picture', '-an',
+            '-f', 'webp', 'pipe:1',
+          ]);
         if (!webp.length) throw new Error('No se pudo crear el sticker de ese archivo.');
         await reply({ sticker: webp });
         break;
