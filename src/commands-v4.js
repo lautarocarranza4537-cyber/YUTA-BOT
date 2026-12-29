@@ -398,8 +398,29 @@ for (const nombre of ['hug','abrazar','kiss','besar','slap','pat','poke','dance'
 // Un modelo local no entra en los 512 MB del plan gratis de Render;
 // esto responde como IA de verdad con personalidad de Yuta.
 const iaHistorial = [];
+const iaMemFile = join(config.dataDir, 'ia-memoria.json');
+let iaMemoria = { gustos: [], canciones: [], notas: [] };
+try {
+  if (existsSync(iaMemFile)) iaMemoria = { ...iaMemoria, ...JSON.parse(readFileSync(iaMemFile, 'utf8')) };
+} catch {}
+function guardarIaMemoria() {
+  try {
+    mkdirSync(config.dataDir, { recursive: true });
+    writeFileSync(iaMemFile, JSON.stringify(iaMemoria));
+  } catch {}
+}
+export function recordarCancion(titulo) {
+  if (!titulo) return;
+  iaMemoria.canciones = [titulo, ...iaMemoria.canciones.filter((c) => c !== titulo)].slice(0, 20);
+  guardarIaMemoria();
+}
 async function preguntarIA(pregunta) {
-  const sistema = 'Eres YUTA BOT, un asistente de WhatsApp con personalidad de Yuta Okkotsu de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: yuta descarga <nombre>.';
+  const gusto = pregunta.match(/me gusta(?:n)?\s+(.+)/i)?.[1];
+  if (gusto) {
+    iaMemoria.gustos = [gusto.trim(), ...iaMemoria.gustos].slice(0, 20);
+    guardarIaMemoria();
+  }
+  const sistema = `Eres YUTA BOT, un asistente de WhatsApp con personalidad de Yuta Okkotsu de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: yuta descarga <nombre>. Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
   const contexto = iaHistorial.slice(-4).join('\n');
   const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nYUTA BOT:`;
   let res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=openai`, {

@@ -2,6 +2,8 @@
 // y solo se ejecutan si los escribe el número vinculado (ver whatsapp.js).
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +14,7 @@ import { menuText, botInfoText } from './menu.js';
 import { getBanner, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, addXp } from './commands-v3.js';
-import { V4_COMMANDS, preguntarIA } from './commands-v4.js';
+import { V4_COMMANDS, preguntarIA, recordarCancion } from './commands-v4.js';
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
@@ -160,6 +162,47 @@ async function resolveYouTubeInput(input) {
 
 // --------------------------------------------------------------- comandos
 
+// Caché de descargas: repetir una canción sale al instante.
+const cacheDir = join(config.dataDir, 'cache');
+function cachePath(url, type) {
+  const hash = createHash('sha1').update(`${type}:${url}`).digest('hex');
+  return join(cacheDir, `${hash}.${type === 'audio' ? 'ogg' : 'mp4'}`);
+}
+function leerCache(url, type) {
+  try {
+    const file = cachePath(url, type);
+    if (existsSync(file) && statSync(file).size > 10_000) return readFileSync(file);
+  } catch {}
+  return null;
+}
+function guardarCache(url, type, buffer) {
+  try {
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(cachePath(url, type), buffer);
+    // Limpieza: máximo ~30 archivos en caché.
+    const files = readdirSync(cacheDir)
+      .map((f) => ({ f, t: statSync(join(cacheDir, f)).mtimeMs }))
+      .sort((a, b) => a.t - b.t);
+    while (files.length > 30) unlinkSync(join(cacheDir, files.shift().f));
+  } catch {}
+}
+
+// Cola de descargas: una a la vez, con aviso si hay espera.
+let colaDescargas = Promise.resolve();
+let enCola = 0;
+function encolarDescarga(sock, jid, message, fn) {
+  enCola += 1;
+  const posicion = enCola;
+  if (posicion > 1) {
+    sock.sendMessage(jid, {
+      text: `⏳ En cola (posición ${posicion - 1}). Te lo mando apenas termine la anterior.`,
+    }, { quoted: message }).catch(() => {});
+  }
+  const tarea = colaDescargas.then(fn, fn);
+  colaDescargas = tarea.catch(() => {});
+  return tarea.finally(() => { enCola -= 1; });
+}
+
 async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false }) {
   if (!input) {
     return sock.sendMessage(jid, {
@@ -174,8 +217,24 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     found = await resolveYouTubeInput(input);
     target = found.url;
     knownTitle = found.title;
+    recordarCancion(knownTitle);
   } else if (!isUrl(input)) {
     throw new Error('Eso no parece un enlace. Pega el link completo (https://…).');
+  }
+
+  const cacheado = (type === 'audio' || type === 'video') && !asDocument
+    ? leerCache(target, type) : null;
+  if (cacheado) {
+    const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${knownTitle || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
+    if (type === 'audio') {
+      return sock.sendMessage(jid, {
+        audio: cacheado, mimetype: 'audio/ogg; codecs=opus',
+        fileName: safeFilename(knownTitle || 'audio', 'ogg'),
+      }, { quoted: message });
+    }
+    return sock.sendMessage(jid, {
+      video: cacheado, mimetype: 'video/mp4', caption,
+    }, { quoted: message });
   }
 
   // La descarga arranca ya, en paralelo con la tarjeta.
@@ -238,6 +297,21 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
 
   const { stream, filename, title } = await descargaPromise;
   const caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName}`;
+
+  if ((type === 'audio' || type === 'video') && !asDocument) {
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    guardarCache(target, type, buffer);
+    if (type === 'audio') {
+      return sock.sendMessage(jid, {
+        audio: buffer, mimetype: 'audio/ogg; codecs=opus', fileName: filename,
+      }, { quoted: message });
+    }
+    return sock.sendMessage(jid, {
+      video: buffer, mimetype: 'video/mp4', caption,
+    }, { quoted: message });
+  }
 
   if (asDocument) {
     return sock.sendMessage(jid, {
@@ -436,7 +510,7 @@ export async function handleCommand(sock, message, getState) {
 
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
-      await downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec });
+      await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }));
       return true;
     }
 
@@ -463,6 +537,27 @@ export async function handleCommand(sock, message, getState) {
         } else {
           await reply({ text: menuText(getState()) });
         }
+        // Lista interactiva de WhatsApp (si el cliente la soporta).
+        await sock.sendMessage(jid, {
+          text: '🌸 ¿Qué quieres hacer?',
+          footer: config.botName,
+          title: 'Menú rápido',
+          buttonText: 'Ver opciones',
+          sections: [{
+            title: 'Descargas',
+            rows: [
+              { title: '🎵 Descargar música', description: 'Escribe: yuta descarga <canción>', rowId: 'play' },
+              { title: '🎬 Descargar video', description: 'Escribe: yuta descarga <link>', rowId: 'dl' },
+            ],
+          }, {
+            title: 'Bot',
+            rows: [
+              { title: '📋 Todos los comandos', description: '¢menu2', rowId: 'menu2' },
+              { title: '📊 Servidor en vivo', description: '¢botinfo', rowId: 'botinfo' },
+              { title: '👑 Owner', description: '¢owner', rowId: 'owner' },
+            ],
+          }],
+        }, { quoted: message }).catch(() => {});
         break;
       }
 
