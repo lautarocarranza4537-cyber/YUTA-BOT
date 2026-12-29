@@ -104,7 +104,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         }
       }
 
-      const contentType = type === 'audio' ? 'audio/mpeg' : 'video/mp4';
+      const contentType = type === 'audio' ? 'audio/ogg; codecs=opus' : 'video/mp4';
 
       // Esperar el primer byte antes de responder: si yt-dlp falla al
       // arrancar, se prueba el siguiente conjunto de clientes de
@@ -146,7 +146,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 
       const filename = type === 'file'
         ? opened.filename
-        : safeFilename(info?.title || 'descarga', type === 'audio' ? 'mp3' : 'mp4');
+        : safeFilename(info?.title || 'descarga', type === 'audio' ? 'ogg' : 'mp4');
       const finalContentType = type === 'file' ? opened.contentType : contentType;
 
       if (!firstChunk) {
@@ -162,7 +162,7 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
         }
         const fallbackName = safeFilename(
           fallback.title || info?.title || 'descarga',
-          type === 'audio' ? 'mp3' : 'mp4',
+          type === 'audio' ? 'ogg' : 'mp4',
         );
         res.setHeader('Content-Type', finalContentType);
         res.setHeader(

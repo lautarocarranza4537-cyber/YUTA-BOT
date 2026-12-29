@@ -242,7 +242,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   if (asDocument) {
     return sock.sendMessage(jid, {
       document: { stream },
-      mimetype: type === 'audio' ? 'audio/mpeg' : 'video/mp4',
+      mimetype: type === 'audio' ? 'audio/ogg; codecs=opus' : 'video/mp4',
       fileName: filename,
       caption,
     }, { quoted: message });
@@ -250,7 +250,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   if (type === 'audio') {
     return sock.sendMessage(jid, {
       audio: { stream },
-      mimetype: 'audio/mpeg',
+      mimetype: 'audio/ogg; codecs=opus',
       fileName: filename,
     }, { quoted: message });
   }

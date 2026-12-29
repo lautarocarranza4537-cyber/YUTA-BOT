@@ -20,7 +20,7 @@ const VIDEO_FORMAT =
   'best[ext=mp4][vcodec!=none][acodec!=none]/' +
   'best[vcodec!=none][acodec!=none]/best';
 
-const AUDIO_FORMAT = 'bestaudio[abr<=160]/bestaudio/best';
+const AUDIO_FORMAT = 'bestaudio[ext=webm][abr<=160]/bestaudio[abr<=160]/bestaudio/best';
 
 let activeStreams = 0;
 export const getActiveStreams = () => activeStreams;
@@ -84,7 +84,7 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
   const args = [
     '--no-playlist', '--no-warnings', '--no-progress',
     '--retries', '3', '--fragment-retries', '3',
-    '--concurrent-fragments', '4',
+    '--concurrent-fragments', '8',
     '--buffer-size', '64K',
     '--http-chunk-size', '10M',
     '--geo-bypass',
@@ -193,12 +193,16 @@ export async function getInfo(rawUrl) {
 }
 
 /** Busca en YouTube y devuelve resultados livianos. */
+const searchCache = new Map();
 export async function searchYouTube(query, limit = 10) {
+  const key = `${limit}:${query.toLowerCase()}`;
+  const cached = searchCache.get(key);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.results;
   const info = await runYtdlpJson([
     ...baseArgs(), '--flat-playlist', '--dump-single-json',
     `ytsearch${limit}:${query}`,
   ]);
-  return (info.entries || [])
+  const results = (info.entries || [])
     .filter(Boolean)
     .map((entry) => ({
       id: entry.id || '',
@@ -211,6 +215,8 @@ export async function searchYouTube(query, limit = 10) {
       thumbnail: entry.thumbnails?.[entry.thumbnails.length - 1]?.url || '',
       views: entry.view_count || 0,
     }));
+  searchCache.set(key, { at: Date.now(), results });
+  return results;
 }
 
 /**
@@ -242,8 +248,9 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
   if (type === 'audio') {
     ffmpeg = spawn(
       config.ffmpegPath,
+      // Copia directa sin recodificar: mucho más rápido que MP3.
       ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
-       '-vn', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1'],
+       '-vn', '-codec:a', 'copy', '-f', 'ogg', 'pipe:1'],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     );
     ytdlp.stdout.pipe(ffmpeg.stdin);
