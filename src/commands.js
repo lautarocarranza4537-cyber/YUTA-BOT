@@ -885,7 +885,7 @@ export async function handleCommand(sock, message, getState) {
     if (Date.now() < pendiente.vence && pendiente.results[n - 1]) {
       ytPendientes.delete(jid);
       const elegido = pendiente.results[n - 1];
-      sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
+      sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
       await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
         input: elegido.url, label: pendiente.tipo === 'audio' ? 'play' : 'mp4',
         type: pendiente.tipo || 'video',
@@ -923,7 +923,7 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
     // Reacción ⚔️ al mensaje que invocó al bot.
-    sock.sendMessage(jid, { react: { text: '⚔️', key: message.key } }).catch(() => {});
+    sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
     if (V4_COMMANDS[command]) {
       await V4_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
