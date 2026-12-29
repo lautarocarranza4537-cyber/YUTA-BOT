@@ -349,14 +349,17 @@ async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, 
     return;
   }
   try {
-    const res = await fetch(`https://nekos.best/api/v2/${GIF_MAP[nombre] || nombre}`, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    const data = await res.json().catch(() => null);
-    let url = data?.results?.[0]?.url;
-    if (!url) {
-      const r2 = await fetch(`https://api.waifu.pics/sfw/${GIF_MAP[nombre] || nombre}`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-      url = (await r2?.json().catch(() => null))?.url;
+    const clave = GIF_MAP[nombre] || nombre;
+    let url = null;
+    for (const fuente of [
+      `https://api.otakugifs.xyz/gif?reaction=${clave}`,
+      `https://api.waifu.pics/sfw/${clave}`,
+      `https://nekos.best/api/v2/${clave}`,
+    ]) {
+      const r = await fetch(fuente, { signal: AbortSignal.timeout(10_000), headers: { 'user-agent': 'Mozilla/5.0' } }).catch(() => null);
+      const d = await r?.json().catch(() => null);
+      url = d?.url || d?.results?.[0]?.url || null;
+      if (url) break;
     }
     if (!url) throw new Error('sin gif');
     // WhatsApp no reproduce GIF crudo: se convierte a MP4 (gifPlayback).
