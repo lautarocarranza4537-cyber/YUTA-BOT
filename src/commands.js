@@ -1236,8 +1236,31 @@ export async function handleCommand(sock, message, getState) {
     // ¢hd citando una imagen: mejora calidad (x2 + enfoque).
     if (command === 'hd') {
       const media = await downloadQuotedMedia(sock, message);
-      if (!media || media.kind !== 'image') {
-        throw new Error(`Cita una imagen y escribe *${p}hd* para mejorar su calidad.`);
+      if (!media || !['image', 'video'].includes(media.kind)) {
+        throw new Error(`Cita una imagen o un video y escribe *${p}hd* para mejorar su calidad.`);
+      }
+      if (media.kind === 'video') {
+        await reply({ text: '✨ Mejorando el video a HD 60 fps… puede tardar un poco.' });
+        const filtros = [
+          "scale='min(1280,iw*2)':-2:flags=lanczos,unsharp=5:5:0.8:5:5:0.0,eq=contrast=1.05:saturation=1.1,minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+          "scale='min(1280,iw*2)':-2:flags=lanczos,unsharp=5:5:0.8:5:5:0.0,eq=contrast=1.05:saturation=1.1,fps=60",
+        ];
+        let videoHd = null;
+        for (const vf of filtros) {
+          videoHd = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+            '-hide_banner', '-loglevel', 'error', '-i', input,
+            '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+            '-c:a', 'aac', '-b:a', '128k', '-movflags', 'frag_keyframe+empty_moov',
+            '-f', 'mp4', 'pipe:1',
+          ]).catch(() => null);
+          if (videoHd?.length) break;
+        }
+        if (!videoHd?.length) throw new Error('No pude mejorar ese video. Prueba con uno más corto.');
+        await sock.sendMessage(jid, {
+          video: videoHd, mimetype: 'video/mp4',
+          caption: `✨ HD 60 fps · 🤖 ${config.botName}`,
+        }, { quoted: message });
+        return true;
       }
       await reply({ text: '✨ Mejorando la imagen…' });
       const { default: sharp } = await import('sharp');
