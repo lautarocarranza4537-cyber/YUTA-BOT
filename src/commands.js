@@ -1354,7 +1354,7 @@ export async function handleCommand(sock, message, getState) {
       const categoria = CATEGORIAS[input.toLowerCase()];
       if (!categoria) throw new Error(`Categoría no válida. Escribe *${p}menu* y elige una categoría.`);
       await reply({ text: `「✦」 *${categoria[0]}*\n\n${categoria[1]}` });
-      await listaCategorias('🌸 Categorías de comandos:');
+      await listaCategorias('🌸');
       return true;
     }
 
