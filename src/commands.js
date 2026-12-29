@@ -961,19 +961,15 @@ export async function handleCommand(sock, message, getState) {
     if (command === 'ttsearch' && input && !isUrl(input)) {
       await reply({ text: `🔎 Buscando en TikTok: *${input}*…` });
       const videos = await tiktokBuscar(input, 10);
-      await enviarCarousel(sock, jid, {
-        texto: `🎵 Resultado de: *${input}*\nDesliza y toca *Descargar* en el video que quieras.`,
-        cards: videos.map((v, i) => ({
-          imageUrl: v.cover,
-          titulo: `Video - ${i + 1}`,
-          descripcion: `${v.titulo.slice(0, 90)}\n@${v.autor} · ${formatDuration(v.duracion)} · ${v.vistas ? `${Math.round(v.vistas / 1000)}K vistas` : ''}`,
-          footer: config.botName,
-          botones: [
-            { texto: '⬇️ Descargar', id: `dl ${v.url}` },
-            { texto: 'Ver en TikTok', url: v.url },
-          ],
-        })),
+      if (!videos.length) throw new Error(`No encontré TikToks de *${input}*. Prueba con otras palabras.`);
+      ytPendientes.set(jid, {
+        results: videos.map((v) => ({ url: v.url })), tipo: 'video',
+        vence: Date.now() + 5 * 60_000,
       });
+      const lista = videos.map((v, i) =>
+        `*${i + 1}.* ${(v.titulo || 'Sin título').slice(0, 80)}\n   @${v.autor} · ${formatDuration(v.duracion)}${v.vistas ? ` · ${Math.round(v.vistas / 1000)}K vistas` : ''}\n   ${v.url}`,
+      ).join('\n\n');
+      await reply({ text: `🎵 *TikTok: ${input}*\n\n${lista}\n\n👉 Responde solo el *número* (1-${videos.length}) y te lo descargo.` });
       return true;
     }
 
