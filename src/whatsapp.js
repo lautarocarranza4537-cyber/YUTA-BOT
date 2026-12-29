@@ -94,6 +94,23 @@ function printPairingCode(code) {
   console.log('');
 }
 
+let reiniciando = false;
+/** Reinicia la conexión sin perder la sesión vinculada. */
+export async function reiniciarConexion() {
+  if (reiniciando) return false;
+  reiniciando = true;
+  try {
+    console.log('↻ Reload pedido: reiniciando conexión (sesión intacta)…');
+    try { currentSock?.end(undefined); } catch {}
+    await new Promise((r) => setTimeout(r, 2000));
+    await startWhatsApp();
+    return true;
+  } finally {
+    reiniciando = false;
+  }
+}
+globalThis.__yutaReload = reiniciarConexion;
+
 export async function startWhatsApp() {
   const { state: authState, saveCreds } = await useMultiFileAuthState(config.authDir);
   const { version } = await fetchLatestWaWebVersion().catch(() => ({ version: undefined }));
@@ -174,6 +191,7 @@ export async function startWhatsApp() {
     }
 
     if (connection === 'close') {
+      if (reiniciando) return;
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       // Permite pedir un código nuevo si la conexión se reinicia.

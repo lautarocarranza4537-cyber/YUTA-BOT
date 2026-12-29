@@ -741,7 +741,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -991,6 +991,13 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
+    // ¢reload: reinicia la conexión sin perder la sesión.
+    if (command === 'reload' || command === 'reiniciar') {
+      await reply({ text: '↻ Reiniciando la conexión… la sesión vinculada se mantiene. En unos segundos vuelvo.' });
+      setTimeout(() => { globalThis.__yutaReload?.().catch((e) => console.error('[reload]', e)); }, 500).unref?.();
+      return true;
+    }
+
     // ¢pfp citando o mencionando: foto de perfil del usuario.
     if (command === 'pfp' || command === 'fotoperfil') {
       const contexto = getContext(message);
@@ -1093,7 +1100,7 @@ export async function handleCommand(sock, message, getState) {
           sc: 'SoundCloud: *' + p + 'sc* <link o nombre> (más rápido que play)',
           pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 10 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
           instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
-          mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mediafire* <link>',
+          mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mf* <link> (también *' + p + 'mediafire*)',
           ytsearch: 'Busca en YouTube sin descargar. Ej: *' + p + 'ytsearch* lofi',
           historial: 'Últimas 15 descargas. Repetir la última: *' + p + 'otravez*',
           otravez: 'Repite la última descarga (de caché si está). También: di *yuta repite*',

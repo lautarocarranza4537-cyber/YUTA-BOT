@@ -41,6 +41,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
 ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
 ᰔᩚ *${p}ia • ${p}ayuda • ${p}backup • ${p}botinfo • ${p}ping*
+ᰔᩚ *${p}reload* > ✦ Reiniciar conexión sin desvincular · *${p}mf* <link> MediaFire
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}tagall • ${p}admins • ${p}close • ${p}encuesta*
 ✿ *${p}menu2* = todos los comandos · Ej: *${p}play* lofi`;
