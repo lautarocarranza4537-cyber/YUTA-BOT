@@ -1349,40 +1349,39 @@ export async function handleCommand(sock, message, getState) {
         if (!media || media.kind !== 'video') {
           throw new Error(`Cita un video con sonido y escribe *${p}saud*.`);
         }
-        // Sticker animado de hasta 30 segundos, desde archivo temporal
-        // (por pipe el MP4 salía en blanco). Si queda pesado se
-        // reintenta con menos fps/calidad hasta entrar en 1 MB.
+        // WhatsApp: sticker animado máx ~500 KB; si pasa, se ve en
+        // blanco. Recorte cuadrado (sin bordes transparentes) y
+        // reintentos bajando fps/calidad/duración hasta entrar.
         let webp = null;
-        for (const [fps, quality] of [[12, 55], [10, 40], [8, 28], [6, 20]]) {
+        let duracion = 15;
+        for (const [fps, quality, dur] of [[12, 55, 15], [10, 40, 12], [8, 30, 10], [6, 20, 8], [5, 15, 6]]) {
+          duracion = dur;
           webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
             '-hide_banner', '-loglevel', 'error', '-i', input,
-            '-t', '30',
-            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,' +
-                   `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps},format=rgba`,
+            '-t', String(dur),
+            '-vf', `crop=min(iw\,ih):min(iw\,ih),scale=512:512,fps=${fps},format=rgba`,
             '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
             '-loop', '0', '-preset', 'default', '-an',
             '-f', 'webp', 'pipe:1',
           ]);
-          if (webp.length && webp.length <= 1_000_000) break;
+          if (webp.length && webp.length <= 480_000) break;
         }
         if (!webp?.length) {
           throw new Error('No se pudo crear el sticker de ese video. Prueba con otro.');
         }
-        // Audio en Ogg/Opus (formato que WhatsApp acepta como sonido
-        // de sticker: máximo 30 segundos y 1 MB).
+        // Audio en Ogg/Opus, misma duración que el sticker.
         const sound = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
           '-hide_banner', '-loglevel', 'error', '-i', input,
-          '-t', '29.9', '-vn', '-ac', '1', '-ar', '48000',
+          '-t', String(duracion), '-vn', '-ac', '1', '-ar', '48000',
           '-codec:a', 'libopus', '-b:a', '48k',
           '-f', 'ogg', 'pipe:1',
         ]).catch(() => null);
         if (!sound?.length) {
-          // Sin pista de audio: sticker normal + aviso, en vez de fallar.
-          await reply({ sticker: await conMetadataSticker(webp) });
+          await reply({ sticker: webp });
           await reply({ text: '⚠️ Ese video no tiene audio, te lo dejé como sticker normal.' });
           break;
         }
-        await reply({ sticker: await conMetadataSticker(webp), sound });
+        await reply({ sticker: webp, sound });
         break;
       }
 
