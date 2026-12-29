@@ -159,6 +159,7 @@ cmd('cripto', async ({ input, reply }) => {
 });
 cmd('noticias', async ({ reply }) => {
   const res = await fetch('https://news.google.com/rss?hl=es-419&gl=AR&ceid=AR:es-419', {
+    headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
     signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) throw new Error('No se pudieron obtener noticias.');

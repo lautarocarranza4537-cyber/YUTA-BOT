@@ -228,12 +228,24 @@ cmd('clima', async ({ input, reply }) => {
 });
 cmd('wiki', async ({ input, reply }) => {
   const tema = needText(input, 'wiki Yuta Okkotsu');
-  const res = await fetch(`https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(tema)}`, {
+  // Primero buscar el título exacto, después el resumen.
+  const search = await fetch(
+    `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(tema)}&format=json&srlimit=1`,
+    { headers: { 'user-agent': 'YUTA-BOT/1.0' }, signal: AbortSignal.timeout(15_000) },
+  ).then((r) => r.json()).catch(() => null);
+  const titulo = search?.query?.search?.[0]?.title || tema;
+  const res = await fetch(`https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titulo)}`, {
+    headers: { 'user-agent': 'YUTA-BOT/1.0' },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error('No encontré eso en Wikipedia.');
   const data = await res.json();
-  await reply({ text: `📚 *${data.title}*\n${(data.extract || '').slice(0, 700)}\n🔗 ${data.content_urls?.desktop?.page || ''}` });
+  const texto = `📚 *${data.title}*\n${(data.extract || '').slice(0, 700)}\n🔗 ${data.content_urls?.desktop?.page || ''}`;
+  if (data.thumbnail?.source) {
+    await reply({ image: { url: data.thumbnail.source }, caption: texto });
+  } else {
+    await reply({ text: texto });
+  }
 });
 cmd('acortar', async ({ input, reply }) => {
   const url = needText(input, 'acortar https://ejemplo.com/muy/largo');

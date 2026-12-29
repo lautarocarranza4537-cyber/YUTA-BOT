@@ -337,6 +337,23 @@ function interpretarYuta(text) {
     return { command: 'ayuda', input: 'play' };
   }
   if (url) return { command: 'dl', input: url };
+  // Búsquedas de información en lenguaje natural.
+  if (/\b(dolar|dólar)\b/i.test(sinUrl)) return { command: 'dolar', input: '' };
+  if (/\b(noticias|titulares)\b/i.test(sinUrl)) return { command: 'noticias', input: '' };
+  const infoMatch = sinUrl.match(/^(?:busca|buscar|dime|cuentame|cuéntame|quiero saber|informacion de|información de|info de|que es|qué es|quien es|quién es|que sabes de|qué sabes de)\s+(.+)$/i);
+  if (infoMatch) return { command: 'wiki', input: infoMatch[1].trim() };
+  const climaMatch = sinUrl.match(/^(?:clima|tiempo|temperatura)(?:\s+en|\s+de)?\s+(.+)$/i);
+  if (climaMatch) return { command: 'clima', input: climaMatch[1].trim() };
+  if (/^(clima|tiempo|temperatura)\b/i.test(sinUrl)) return { command: 'clima', input: 'Córdoba' };
+  if (/\b(dolar|dólar|precio del dolar)\b/i.test(sinUrl)) return { command: 'dolar', input: '' };
+  if (/\b(noticias|titulares)\b/i.test(sinUrl)) return { command: 'noticias', input: '' };
+  if (/\b(hora|fecha|que dia|qué día)\b/i.test(sinUrl)) return { command: 'hora', input: '' };
+  const tradMatch = sinUrl.match(/^traduce\s+(.+)$/i);
+  if (tradMatch) return { command: 'traducir', input: tradMatch[1].trim() };
+  const defMatch = sinUrl.match(/^(?:definicion de|definición de|significado de)\s+(.+)$/i);
+  if (defMatch) return { command: 'definicion', input: defMatch[1].trim() };
+  const criptoMatch = sinUrl.match(/^(?:precio de|cripto)\s+(\w+)$/i);
+  if (criptoMatch) return { command: 'cripto', input: criptoMatch[1].toLowerCase() };
   const primera = sinUrl.split(/\s+/)[0].toLowerCase();
   const mapa = {
     menu: 'menu', menú: 'menu', ayuda: 'menu', comandos: 'menu2',
