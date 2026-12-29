@@ -1,0 +1,94 @@
+// Tarjetas deslizables (carousel) con botones, estilo bots grandes:
+// cada tarjeta lleva imagen, título, descripción y botones
+// (enlace externo o respuesta rápida que ejecuta un comando).
+// Si WhatsApp/Baileys rechaza el carousel, se cae a álbum: las
+// imágenes seguidas con su descripción (WhatsApp las agrupa).
+import { config } from './config.js';
+
+async function subirImagen(sock, prepareWAMessageMedia, imageUrl) {
+  const media = await prepareWAMessageMedia(
+    { image: { url: imageUrl } },
+    { upload: sock.waUploadToServer },
+  );
+  return media.imageMessage;
+}
+
+/**
+ * cards: [{ imageUrl, titulo, descripcion, footer,
+ *           botones: [{ texto, url } | { texto, id }] }]
+ * El id de botón respuesta es un comando sin prefijo (ej "dl <url>"),
+ * que commands.js ejecuta al tocarlo.
+ */
+export async function enviarCarousel(sock, jid, { texto, cards }) {
+  const validas = cards.filter((c) => c.imageUrl).slice(0, 10);
+  if (!validas.length) throw new Error('Sin tarjetas para enviar.');
+  try {
+    const {
+      proto, prepareWAMessageMedia, generateWAMessageFromContent,
+    } = await import('@whiskeysockets/baileys');
+    const tarjetas = [];
+    for (const card of validas) {
+      const imageMessage = await subirImagen(sock, prepareWAMessageMedia, card.imageUrl);
+      tarjetas.push({
+        header: {
+          title: (card.titulo || '').slice(0, 60),
+          hasMediaAttachment: true,
+          imageMessage,
+        },
+        body: { text: (card.descripcion || card.titulo || ' ').slice(0, 200) },
+        footer: { text: card.footer || config.botName },
+        nativeFlowMessage: {
+          buttons: (card.botones || []).slice(0, 2).map((b) => (b.url
+            ? {
+              name: 'cta_url',
+              buttonParamsJson: JSON.stringify({
+                display_text: b.texto,
+                url: b.url,
+                merchant_url: b.url,
+              }),
+            }
+            : {
+              name: 'quick_reply',
+              buttonParamsJson: JSON.stringify({
+                display_text: b.texto,
+                id: b.id,
+              }),
+            })),
+        },
+      });
+    }
+    const interactive = proto.Message.InteractiveMessage.create({
+      body: { text: texto },
+      footer: { text: config.botName },
+      carouselMessage: { cards: tarjetas },
+    });
+    const msg = generateWAMessageFromContent(
+      jid,
+      {
+        viewOnceMessage: {
+          message: {
+            messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+            interactiveMessage: interactive,
+          },
+        },
+      },
+      {},
+    );
+    await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+    return 'carousel';
+  } catch (error) {
+    console.log(`[carousel] falló (${error.message}), envío como álbum`);
+    await sock.sendMessage(jid, { text: texto });
+    for (const card of validas) {
+      const botones = (card.botones || [])
+        .map((b) => (b.url ? `🔗 ${b.texto}: ${b.url}` : `👉 ${b.texto}: escribe *${config.prefix}${b.id}*`))
+        .join('\n');
+      await sock.sendMessage(jid, {
+        image: { url: card.imageUrl },
+        caption: `*${card.titulo || ''}*\n${card.descripcion || ''}${botones ? `\n${botones}` : ''}`,
+      });
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return 'album';
+  }
+}

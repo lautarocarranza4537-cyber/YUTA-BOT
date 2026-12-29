@@ -352,3 +352,21 @@ incluye un archivo idéntico, no pasa nada.)
   5M, proveedores 11 en paralelo x2 -> 6 x1, ttsticker sin
   wa-sticker-formatter (sharp), fallback a cuadro estático y log
   por sticker que falla para diagnosticar en Render.
+
+## Ronda 2026-12-29 08:55 — carousel, pin, tt buscar, foto TikTok, play
+- TikTok modo foto: al pegar el enlace (dl/tt) manda las imágenes
+  del carrusel + el audio (página directa, sin yt-dlp). Probado.
+- Botones/carousel deslizable (src/carousel.js): tarjetas con
+  imagen, título y botones (Descargar / Ver en...); si WhatsApp lo
+  rechaza, cae a álbum de imágenes seguidas. Respuesta a botón
+  ejecuta el comando (interactiveResponseMessage).
+- ¢tt <nombre>: busca 10 videos TikTok (tikwm feed/search) en
+  carousel con botón Descargar. Ojo: tikwm dio 403 por límite
+  desde la IP local; en Render puede andar, si no avisa claro.
+- ¢pin <nombre>: 10 imágenes Pinterest en álbum deslizable
+  (BaseSearchResource, probado con "67 hd": 10 imágenes) con botón
+  Descargar (¢pindl) y Ver en Pinterest. ¢pin <link>: descarga el
+  pin (imagen orig o video mp4).
+- Play: la ruta rápida Innertube cortaba la canción en ~1 MB
+  (medido en Render: 0.82/3.4 MB) -> retirada; yt-dlp con cookies
+  + audio sin recodificar + tarjeta sin ffmpeg de miniatura.

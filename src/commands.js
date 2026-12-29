@@ -21,6 +21,10 @@ import {
 import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
+import {
+  tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
+} from './social.js';
+import { enviarCarousel } from './carousel.js';
 
 const p = config.prefix;
 
@@ -40,6 +44,14 @@ function getText(message) {
     || m.buttonsResponseMessage?.selectedButtonId
     || m.templateButtonReplyMessage?.selectedId;
   if (rowId) return `${p}${rowId}`;
+  // Botón de tarjeta carousel: paramsJson trae el id = comando.
+  const paramsJson = m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
+  if (paramsJson) {
+    try {
+      const id = JSON.parse(paramsJson)?.id;
+      if (id) return `${p}${id}`;
+    } catch {}
+  }
   return (
     m.conversation ||
     m.extendedTextMessage?.text ||
@@ -379,6 +391,35 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     throw new Error('Esa canción es demasiado larga: supera los 20 MB de límite de play. Prueba con una más corta.');
   }
 
+  // TikTok en modo foto: imágenes del carrusel + su audio, no video.
+  if (type === 'video' && /tiktok\.com/.test(target)) {
+    const pub = await tiktokPublicacion(target).catch(() => null);
+    if (pub?.esFoto) {
+      registrarDescarga(pub.titulo, target, 'video');
+      await sock.sendMessage(jid, {
+        text: `🖼️ *${pub.titulo.slice(0, 120)}*\n┊✦ Canal: *${pub.autor || '—'}*\n┊🖼️ ${pub.imagenes.length} imagen${pub.imagenes.length === 1 ? '' : 'es'} + audio 🎵`,
+      }, { quoted: message });
+      for (const [i, img] of pub.imagenes.slice(0, 35).entries()) {
+        await sock.sendMessage(jid, {
+          image: { url: img },
+          caption: i === 0 ? `🖼️ 1/${pub.imagenes.length} · 🤖 ${config.botName}` : undefined,
+        });
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (pub.audioUrl) {
+        const audio = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024).catch(() => null);
+        if (audio) {
+          await sock.sendMessage(jid, {
+            audio: audio.buffer,
+            mimetype: audio.contentType?.includes('mpeg') ? 'audio/mpeg' : 'audio/mp4',
+            fileName: safeFilename(pub.audioTitulo || 'tiktok-audio', 'mp3'),
+          });
+        }
+      }
+      return undefined;
+    }
+  }
+
   // Portada en paralelo: arranca ya si la búsqueda trajo miniatura.
   let tituloAudio = knownTitle;
   let artistaAudio = found?.uploader || '';
@@ -462,12 +503,9 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       try {
         const thumbRes = await fetch(info.thumbnail, { signal: AbortSignal.timeout(10_000) });
         if (thumbRes.ok) {
-          const raw = Buffer.from(await thumbRes.arrayBuffer());
-          const thumb = await ffmpegPipe(raw, [
-            '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
-            '-frames:v', '1', '-vf', 'scale=800:-2', '-q:v', '4',
-            '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
-          ]).catch(() => raw);
+          // Miniatura tal cual: escalarla con ffmpeg robaba CPU a
+          // la descarga en la 0.1 CPU de Render.
+          const thumb = Buffer.from(await thumbRes.arrayBuffer());
           await sock.sendMessage(jid, { image: thumb, caption: tarjeta }, { quoted: message });
           enviada = true;
         }
@@ -662,7 +700,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V4_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl',
   'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -811,6 +849,74 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
+    // ¢tt <nombre>: buscar 10 videos de TikTok en tarjetas deslizables.
+    if ((command === 'tt' || command === 'tiktok') && input && !isUrl(input)) {
+      await reply({ text: `🔎 Buscando en TikTok: *${input}*…` });
+      const videos = await tiktokBuscar(input, 10);
+      await enviarCarousel(sock, jid, {
+        texto: `🎵 Resultado de: *${input}*\nDesliza y toca *Descargar* en el video que quieras.`,
+        cards: videos.map((v, i) => ({
+          imageUrl: v.cover,
+          titulo: `Video - ${i + 1}`,
+          descripcion: `${v.titulo.slice(0, 90)}\n@${v.autor} · ${formatDuration(v.duracion)} · ${v.vistas ? `${Math.round(v.vistas / 1000)}K vistas` : ''}`,
+          footer: config.botName,
+          botones: [
+            { texto: '⬇️ Descargar', id: `dl ${v.url}` },
+            { texto: 'Ver en TikTok', url: v.url },
+          ],
+        })),
+      });
+      return true;
+    }
+
+    // ¢pin <búsqueda|link>: Pinterest en álbum deslizable / descarga.
+    if (command === 'pin' || command === 'pinterest') {
+      if (!input) throw new Error(`Escribe qué buscar o pega un link. Ejemplo: *${p}pin* 67 hd`);
+      if (isUrl(input)) {
+        const pin = await pinterestPin(input);
+        const archivo = await descargarArchivo(pin.mediaUrl);
+        if (pin.tipo === 'video') {
+          await sock.sendMessage(jid, {
+            video: archivo.buffer, mimetype: 'video/mp4',
+            caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
+          }, { quoted: message });
+        } else {
+          await sock.sendMessage(jid, {
+            image: archivo.buffer,
+            caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
+          }, { quoted: message });
+        }
+        return true;
+      }
+      await reply({ text: `📌 Descargando imágenes de Pinterest: *${input}*…` });
+      const resultados = await pinterestBuscar(input, 10);
+      await enviarCarousel(sock, jid, {
+        texto: `📌 Resultado de: *${input}*\nDesliza para ver las ${resultados.length} imágenes.`,
+        cards: resultados.map((r, i) => ({
+          imageUrl: r.cover || r.mediaUrl,
+          titulo: `${r.tipo === 'video' ? 'Video' : 'Imagen'} - ${i + 1}`,
+          descripcion: r.titulo.slice(0, 120),
+          footer: config.botName,
+          botones: [
+            { texto: '⬇️ Descargar', id: `pindl ${r.mediaUrl}` },
+            { texto: 'Ver en Pinterest', url: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(input)}` },
+          ],
+        })),
+      });
+      return true;
+    }
+
+    // Botón Descargar de una tarjeta de Pinterest.
+    if (command === 'pindl') {
+      if (!input || !isUrl(input)) throw new Error('Ese botón ya no es válido, busca de nuevo con *' + p + 'pin*.');
+      const archivo = await descargarArchivo(input);
+      const esVideo = /\.mp4($|\?)/.test(input) || archivo.contentType.includes('video');
+      await sock.sendMessage(jid, esVideo
+        ? { video: archivo.buffer, mimetype: 'video/mp4', caption: `📌 🤖 ${config.botName}` }
+        : { image: archivo.buffer, caption: `📌 🤖 ${config.botName}` }, { quoted: message });
+      return true;
+    }
+
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
       await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }));
@@ -820,7 +926,7 @@ export async function handleCommand(sock, message, getState) {
     switch (command) {
       case 'ayuda': {
         let buscado = sinAcentos(input.toLowerCase().replace(/^¢/, '').trim().split(/\s+/)[0] || '');
-        const ALIAS_AYUDA = { s: 'sticker', ttstickers: 'ttsticker', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu2', misrecordatorios: 'recordatorios' };
+        const ALIAS_AYUDA = { s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu2', misrecordatorios: 'recordatorios' };
         if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
           await reply({ text: `📋 Escribe *${p}menu* para el menú principal y *${p}menu2* para todos los comandos extra.\nEjemplo: *${p}ayuda* play` });
@@ -831,7 +937,8 @@ export async function handleCommand(sock, message, getState) {
           mp4: 'Descarga video de YouTube. Ej: *' + p + 'mp4* <link o búsqueda>',
           mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
           dl: 'Descarga de TikTok/Instagram/Facebook/etc. Ej: *' + p + 'dl* <link>',
-          tiktok: 'Descarga un TikTok. Ej: *' + p + 'tiktok* <link>',
+          tiktok: 'Descarga un TikTok (video o fotos+audio) o busca: *' + p + 'tt* <link> o *' + p + 'tt* yuta edit (10 videos para elegir)',
+          pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 10 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
           instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
           mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mediafire* <link>',
           ytsearch: 'Busca en YouTube sin descargar. Ej: *' + p + 'ytsearch* lofi',
@@ -1073,9 +1180,30 @@ export async function handleCommand(sock, message, getState) {
           try {
             const original = await descargarStickerTikTok(stickerTt.url);
             // 512x512 con transparencia, conservando la animación.
-            // Si queda pesado, se reintenta con menos fps/calidad.
+            // Primero sharp: el ffmpeg de Debian en Render NO
+            // decodifica el WebP animado de TikTok (probado en
+            // producción 2026-12-29, todos fallaban); sharp sí.
             let webp = null;
-            for (const [fps, quality] of [[20, 70], [15, 55], [12, 40], [10, 28]]) {
+            try {
+              const sharp = (await import('sharp')).default;
+              sharp.cache(false);
+              sharp.concurrency(1);
+              for (const quality of [70, 50, 35]) {
+                webp = await sharp(original, { animated: true })
+                  .resize(512, 512, {
+                    fit: 'contain',
+                    background: { r: 0, g: 0, b: 0, alpha: 0 },
+                  })
+                  .webp({ quality, loop: 0 })
+                  .toBuffer();
+                if (webp.length <= 900_000) break;
+              }
+            } catch (error) {
+              console.log(`[ttsticker] sharp falló (${error.message}), pruebo ffmpeg`);
+              webp = null;
+            }
+            // Respaldo ffmpeg, con menos fps/calidad si queda pesado.
+            for (const [fps, quality] of webp?.length ? [] : [[20, 70], [15, 55], [12, 40], [10, 28]]) {
               webp = await ffmpegFromBuffer(original, 'webp', (inputFile) => [
                 '-hide_banner', '-loglevel', 'error', '-i', inputFile,
                 '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,'

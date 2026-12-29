@@ -191,23 +191,10 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
             opened = null;
           }
         }
-        if (type === 'audio' && clients === attempts[0]) {
-          // Ruta rápida Innertube (sin extracción yt-dlp de ~30 s).
-          try {
-            opened = await openYouTubeAudioFast(url);
-          } catch (error) {
-            if (error.definitivo || error.status === 413) {
-              return res.status(413).json({ ok: false, error: error.message });
-            }
-            opened = null;
-          }
-          if (opened) {
-            firstChunk = await waitFirstChunk(opened);
-            if (firstChunk) break;
-            opened.kill();
-            opened = null;
-          }
-        }
+        // Sin ruta rápida Innertube para audio: googlevideo corta
+        // en ~1 MB sin PO token y la canción llegaba cortada
+        // (medido 2026-12-29: 0.82 MB de 3.4 MB en 1.6 s).
+        // yt-dlp con cookies entrega el audio completo.
         opened = type === 'file'
           ? await openMediaFireStream(url)
           : openStream(url, { type, clients });
