@@ -18,6 +18,7 @@ import { V5_COMMANDS } from './commands-v5.js';
 import { V6_COMMANDS } from './commands-v6.js';
 import { V7_COMMANDS } from './commands-v7.js';
 import { V8_COMMANDS } from './commands-v8.js';
+import { V9_COMMANDS } from './commands-v9.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
@@ -355,16 +356,24 @@ let colaDescargas = Promise.resolve();
 // Una sola tarea pesada (ffmpeg/sharp) a la vez: Render free tiene
 // 0.1 CPU y dos a la vez saturan y pueden tumbar el bot por RAM.
 let colaPesada = Promise.resolve();
+let esperandoPesado = 0;
 async function turnoPesado() {
+  if (esperandoPesado >= 4) throw new Error('⏳ Hay varias tareas pesadas en cola, prueba en un minuto.');
+  esperandoPesado += 1;
   let liberar;
   const turno = new Promise((r) => { liberar = r; });
   const anterior = colaPesada;
   colaPesada = anterior.then(() => turno);
   await anterior;
+  esperandoPesado -= 1;
   return liberar;
 }
 let enCola = 0;
 function encolarDescarga(sock, jid, message, fn) {
+  if (enCola >= 6) {
+    sock.sendMessage(jid, { text: '⏳ Cola de descargas llena, prueba en un minuto.' }, { quoted: message }).catch(() => {});
+    return Promise.resolve();
+  }
   enCola += 1;
   const posicion = enCola;
   if (posicion > 1) {
@@ -793,6 +802,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V6_COMMANDS),
   ...Object.keys(V7_COMMANDS),
   ...Object.keys(V8_COMMANDS),
+  ...Object.keys(V9_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
@@ -1019,6 +1029,15 @@ export async function handleCommand(sock, message, getState) {
     }
     if (V8_COMMANDS[command]) {
       await V8_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
+      });
+      return true;
+    }
+    if (V9_COMMANDS[command]) {
+      await V9_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],

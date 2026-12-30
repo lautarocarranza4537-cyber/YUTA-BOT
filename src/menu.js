@@ -19,7 +19,7 @@ export function menuText(state = 'conectado') {
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +800 · ✎ Prefijo » *${p}*
+│✧ Comandos » +900 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}play • ${p}play5 • ${p}playaudio • ${p}mp4* > ✦ YouTube
@@ -52,6 +52,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}qr • ${p}contraseña • ${p}temporizador • ${p}traducir • ${p}velocidad*
 ᰔᩚ *${p}pokemon • ${p}trivia • ${p}horoscopo • ${p}frase* + 500 conversores/calculadoras
 ᰔᩚ *${p}reload • ${p}salud • ${p}pfp* > ✦ Conexión, estado, foto de perfil
+ᰔᩚ *${p}suertedeldia • ${p}horamundial • ${p}tareas • ${p}armarequipos* > ✦ +80 nuevos livianos
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *bot on • bot off* > ✦ Prende/apaga el bot en este chat
 ᰔᩚ *.ver* > ✦ Tu número/ID de WhatsApp

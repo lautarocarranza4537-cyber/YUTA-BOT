@@ -808,7 +808,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
 export async function fetchPublico(urlInicial, opciones = {}, saltos = 5) {
   let url = assertPublicUrl(urlInicial);
   for (let i = 0; i <= saltos; i++) {
-    const res = await fetch(url, { ...opciones, redirect: 'manual' });
+    const res = await fetch(url, { ...opciones, signal: opciones.signal ?? AbortSignal.timeout(30_000), redirect: 'manual' });
     if (![301, 302, 303, 307, 308].includes(res.status)) return res;
     const destino = res.headers.get('location');
     res.body?.cancel().catch(() => {});

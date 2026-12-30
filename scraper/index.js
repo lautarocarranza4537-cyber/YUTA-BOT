@@ -59,6 +59,7 @@ function ytDlpStream(url, type) {
         '--extractor-args', 'youtube:player_client=web_safari,mweb,tv;fetch_pot=always');
     }
     const child = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stderr.resume(); // sin consumir, >64KB de stderr bloquea al hijo
     let listo = false;
     const timer = setTimeout(() => { if (!listo) { child.kill('SIGKILL'); resolve(null); } }, 45_000);
     child.stdout.once('data', (chunk) => {
@@ -143,6 +144,8 @@ async function resolver(url, type) {
 // --- trabajos asincronos (el proxy de Reverhost corta respuestas lentas) ---
 const trabajos = new Map();
 async function crearTrabajo(url, type) {
+  const activos = [...trabajos.values()].filter((j) => j.estado === 'procesando').length;
+  if (activos >= 3) return { id: '', estado: 'error', error: 'scraper ocupado, prueba en un minuto' };
   const id = crypto.randomBytes(8).toString('hex');
   const job = { id, estado: 'procesando', type, creado: Date.now() };
   trabajos.set(id, job);
@@ -153,8 +156,12 @@ async function crearTrabajo(url, type) {
       const ruta = `/tmp/job-${id}.bin`;
       await new Promise((res2, rej) => {
         const ws = fs.createWriteStream(ruta);
-        r.stream.pipe(ws); r.stream.on('error', rej);
-        ws.on('finish', res2); ws.on('error', rej);
+        let bytes = 0;
+        const limite = setTimeout(() => { r.child?.kill('SIGKILL'); r.stream.destroy(new Error('timeout total')); }, 300_000);
+        limite.unref?.();
+        r.stream.on('data', (c) => { bytes += c.length; if (bytes > 100 * 1024 * 1024) { r.child?.kill('SIGKILL'); r.stream.destroy(new Error('archivo demasiado grande')); } });
+        r.stream.pipe(ws); r.stream.on('error', (e) => { clearTimeout(limite); rej(e); });
+        ws.on('finish', () => { clearTimeout(limite); res2(); }); ws.on('error', rej);
       });
       job.ruta = ruta; job.source = r.source; job.title = r.title || '';
       job.contentType = r.contentType || (type === 'audio' ? 'audio/mp4' : 'video/mp4');

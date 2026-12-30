@@ -122,7 +122,7 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
       return res.status(429).json({ ok: false, error: 'Demasiadas descargas seguidas, espera un minuto.' });
     }
     hits.push(ahora);
-    if (hitsPorIp.size > 500) hitsPorIp.clear();
+    while (hitsPorIp.size > 500) hitsPorIp.delete(hitsPorIp.keys().next().value);
     hitsPorIp.set(ip, hits);
     const url = String(req.query.url || '');
     const type = ['audio', 'file'].includes(req.query.type) ? req.query.type : 'video';

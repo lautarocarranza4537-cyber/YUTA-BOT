@@ -172,7 +172,14 @@ export async function enviarAlbum(sock, jid, medias, captionAlbum) {
     }, {});
     await sock.relayMessage(jid, album.message, { messageId: album.key.id });
     globalThis.__cocardoAlbumes = globalThis.__cocardoAlbumes || new Map();
-    const registro = { medias: lista, at: Date.now() };
+    // Poda FIFO + TTL: sin esto cada álbum retenía sus buffers para siempre.
+    while (globalThis.__cocardoAlbumes.size > 60) {
+      globalThis.__cocardoAlbumes.delete(globalThis.__cocardoAlbumes.keys().next().value);
+    }
+    const registro = { medias: lista.map((m) => (m.url ? { tipo: m.tipo, url: m.url } : m)), at: Date.now() };
+    setTimeout(() => {
+      for (const [k, v] of globalThis.__cocardoAlbumes) if (v === registro) globalThis.__cocardoAlbumes.delete(k);
+    }, 15 * 60_000).unref?.();
     globalThis.__cocardoAlbumes.set(album.key.id, registro);
     for (const [i, m] of lista.entries()) {
       const contenido = m.buffer ? { [m.tipo]: m.buffer } : { [m.tipo]: { url: m.url } };
