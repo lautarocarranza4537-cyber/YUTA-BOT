@@ -50,6 +50,9 @@ function ytDlpStream(url, type) {
       '--impersonate', 'chrome', '--socket-timeout', '15',
       '-f', type === 'audio' ? 'bestaudio[ext=m4a]/bestaudio' : 'best[height<=720][ext=mp4]/best[height<=720]',
       '-o', '-', url];
+    const cookies = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt';
+    try { if (fs.existsSync(cookies)) args.push('--cookies', cookies); } catch {}
+    if (process.env.YT_PROXY) args.push('--proxy', process.env.YT_PROXY);
     if (process.env.POT_PROVIDER_URL) {
       args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${process.env.POT_PROVIDER_URL}`,
         '--extractor-args', 'youtube:player_client=web_safari,mweb,tv;fetch_pot=always');
@@ -167,7 +170,7 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (u.pathname === '/health') {
-    return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, instancias: (await instanciasInvidious()).length, uptimeSec: Math.floor(process.uptime()) });
+    return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, instancias: (await instanciasInvidious()).length, cookies: (() => { try { const c = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt'; return fs.existsSync(c) ? fs.readFileSync(c, 'utf8').split('\n').filter((l) => l.includes('\t')).length : 0; } catch { return -1; } })(), uptimeSec: Math.floor(process.uptime()) });
   }
   if (KEY && req.headers['x-scraper-key'] !== KEY && u.searchParams.get('key') !== KEY) {
     return json(401, { ok: false, error: 'API key inválida' });
