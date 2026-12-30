@@ -11,6 +11,10 @@
 // - personaje: text.pollinations.ai GET -> 200 OK sin key (como v4).
 import { config } from './config.js';
 import { juegoConDificultad, normalizarDificultad } from './games-html.js';
+import { JUEGOS_HTML2 } from './games-html2.js';
+import { JUEGOS_HTML3 } from './games-html3.js';
+import { JUEGOS_HTML4 } from './games-html4.js';
+import { JUEGOS_HTML5 } from './games-html5.js';
 import { crearPartidaUno, jugarCartaUno, robarUno } from './uno-chat.js';
 import { ownerJid } from './config.js';
 
@@ -152,8 +156,12 @@ cmd(['reconocer', 'quees', 'describe'], async ({ reply, sock, message, downloadQ
 // el celular. Dificultad opcional: facil|normal|dificil (default normal).
 // /uno @usuario crea en cambio una partida 1v1 totalmente por privado:
 // en el grupo solo se anuncia el inicio y quién ganó al final.
+const REGISTROS = { ...JUEGOS_HTML2, ...JUEGOS_HTML3, ...JUEGOS_HTML4, ...JUEGOS_HTML5 };
 const juegoHtml = (clave) => async ({ input, reply }) => {
-  const juego = juegoConDificultad(clave, normalizarDificultad(input));
+  const dif = normalizarDificultad(input);
+  const juego = REGISTROS[clave]
+    ? { ...REGISTROS[clave], dificultad: dif, html: REGISTROS[clave].html.replaceAll('__DIFICULTAD__', dif) }
+    : juegoConDificultad(clave, dif);
   await reply({
     document: Buffer.from(juego.html),
     mimetype: 'text/html',
@@ -185,3 +193,7 @@ cmd(['unorobar'], comandoUnoPrivado(robarUno));
 cmd(['gd', 'geometrydash'], juegoHtml('gd'));
 cmd(['snakeio'], juegoHtml('snakeio'));
 cmd(['viborita', 'serpiente'], juegoHtml('viborita'));
+for (const clave of ['tetris','pacman','flappy','buscaminas','ajedrez','damas','tresenraya','memoria','rompecabezas','pinball','carreras','naves','sudoku','sopadeletras','ascensor']) {
+  cmd([clave], juegoHtml(clave));
+}
+cmd(['2048','juego2048'], juegoHtml('juego2048'));
