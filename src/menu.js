@@ -53,6 +53,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}pokemon • ${p}trivia • ${p}horoscopo • ${p}frase* + 500 conversores/calculadoras
 ᰔᩚ *${p}reload • ${p}salud • ${p}pfp* > ✦ Conexión, estado, foto de perfil
 ᰔᩚ *${p}suertedeldia • ${p}horamundial • ${p}tareas • ${p}armarequipos* > ✦ +80 nuevos livianos
+ᰔᩚ *${p}ocr • ${p}transcribir* (cita media) · *${p}anime • ${p}manga • ${p}futbol • ${p}wallpaper • ${p}titulares* > ✦ APIs
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *bot on • bot off* > ✦ Prende/apaga el bot en este chat
 ᰔᩚ *.ver* > ✦ Tu número/ID de WhatsApp

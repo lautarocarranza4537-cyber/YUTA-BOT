@@ -130,6 +130,8 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
     // play/audio: límite duro de 20 MB pedido por el owner.
     const maxMb = type === 'audio' && !asDocument ? 20
       : asDocument ? config.maxDocumentMb : config.maxDownloadMb;
+    const cancelacion = new AbortController();
+    req.on('close', () => cancelacion.abort());
 
     try {
       // Primero la info: sirve para nombrar el archivo y frenar a tiempo
@@ -178,6 +180,7 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
         });
         opened.stream.once('end', () => settle(null));
         opened.stream.once('error', () => settle(null));
+        cancelacion.signal.addEventListener('abort', () => { opened.kill(); settle(null); }, { once: true });
         opened.done.then(() => setTimeout(() => settle(null), 250));
         // Si en 75 s no llega ni un byte, se abandona ese intento
         // en vez de dejar la petición colgada 10 minutos.
@@ -229,13 +232,18 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
       const finalContentType = opened.contentType || contentType;
 
       if (!firstChunk) {
-        const fallback = type !== 'file'
-          ? await openScraperStream(url, { type }).catch(() => null)
-            || await openAlyacoreStream(url, { type }).catch(() => null)
-            || await openEsdeathStream(url, { type }).catch(() => null)
-            || await openInvidiousStream(url, { type }).catch(() => null)
-            || await openProviderStream(url, { type }).catch(() => null)
-          : null;
+        let fallback = null;
+        if (type !== 'file' && !cancelacion.signal.aborted) {
+          for (const abrir of [openScraperStream, openAlyacoreStream, openEsdeathStream, openInvidiousStream, openProviderStream]) {
+            if (cancelacion.signal.aborted) break;
+            fallback = await abrir(url, { type, signal: cancelacion.signal }).catch(() => null);
+            if (fallback) break;
+          }
+        }
+        if (cancelacion.signal.aborted) {
+          fallback?.stream?.cancel?.().catch(() => {});
+          return undefined;
+        }
         if (!fallback) {
           return res.status(502).json({
             ok: false,
@@ -257,9 +265,22 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
         }
         if (fallback.contentLength) res.setHeader('Content-Length', fallback.contentLength);
         const fallbackStream = Readable.fromWeb(fallback.stream);
+        let enviadosFallback = 0;
+        const topeFallback = new Transform({
+          transform(chunk, _enc, cb) {
+            enviadosFallback += chunk.length;
+            if (enviadosFallback > maxMb * 1024 * 1024) {
+              fallbackStream.destroy();
+              cb(new Error(`Supera el límite de ${maxMb} MB.`));
+              return;
+            }
+            cb(null, chunk);
+          },
+        });
         req.on('close', () => fallbackStream.destroy());
         fallbackStream.on('error', () => res.destroy());
-        fallbackStream.pipe(res);
+        topeFallback.on('error', () => res.destroy());
+        fallbackStream.pipe(topeFallback).pipe(res);
         return undefined;
       }
 

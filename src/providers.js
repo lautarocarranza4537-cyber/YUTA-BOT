@@ -17,6 +17,11 @@ const DOWNLOAD_KEYS = [
   'audio', 'mp3', 'video', 'mp4', 'result', 'data',
 ];
 
+const combinar = (signal, ms) => signal
+  ? AbortSignal.any([signal, AbortSignal.timeout(ms)])
+  : AbortSignal.timeout(ms);
+const cancelarBody = (res) => { try { res?.body?.cancel().catch(() => {}); } catch {} };
+
 function isYouTube(url) {
   try {
     const host = new URL(url).hostname.replace(/^www\.|^m\./, '');
@@ -72,7 +77,7 @@ function findTitle(node, depth = 0) {
 // Devuelve { stream (web ReadableStream), title, provider } o null.
 // Todos los proveedores se prueban EN PARALELO y gana el primero que
 // responda con un enlace válido: mucho más rápido que en cadena.
-export async function openProviderStream(url, { type }) {
+export async function openProviderStream(url, { type, signal: externo } = {}) {
   if (!config.providersEnabled || !isYouTube(url)) return null;
   const kind = type === 'audio' ? 'mp3' : 'mp4';
 
@@ -83,7 +88,7 @@ export async function openProviderStream(url, { type }) {
     const host = new URL(endpoint).hostname;
     const response = await fetch(endpoint, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+      signal: combinar(AbortSignal.any([signal, ...(externo ? [externo] : [])]), 12_000),
     });
     if (!response.ok) throw new Error(`${host}: HTTP ${response.status}`);
     const data = await response.json().catch(() => null);
@@ -93,7 +98,7 @@ export async function openProviderStream(url, { type }) {
     assertPublicUrl(downloadUrl);
     const media = await fetchPublico(downloadUrl, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(config.streamTimeoutMs)]),
+      signal: combinar(AbortSignal.any([signal, ...(externo ? [externo] : [])]), config.streamTimeoutMs),
     });
     if (signal.aborted) { // otro proveedor ya ganó
       media.body?.cancel().catch(() => {});
@@ -101,12 +106,17 @@ export async function openProviderStream(url, { type }) {
     }
     const contentType = media.headers.get('content-type') || '';
     if (!media.ok || !media.body || /text\/html|application\/json/.test(contentType)) {
+      cancelarBody(media);
       throw new Error(`${host}: media inválida`);
     }
     // Algunos proveedores devuelven HTML con content-type de media:
     // se lee el primer chunk y se descarta si huele a página/error.
     const reader = media.body.getReader();
-    const primero = await reader.read().catch(() => ({ done: true }));
+    const primero = await Promise.race([
+      reader.read().catch(() => ({ done: true })),
+      new Promise((r) => setTimeout(() => r({ done: true, timeout: true }), 15_000).unref?.()),
+    ]);
+    if (primero.timeout) { reader.cancel().catch(() => {}); throw new Error(`${host}: sin primer byte`); }
     const head = primero.value
       ? Buffer.from(primero.value.subarray(0, 64)).toString('utf8').trimStart() : '';
     if (!primero.value || head.startsWith('<') || head.startsWith('{')) {
@@ -137,12 +147,17 @@ export async function openProviderStream(url, { type }) {
     // ganador y por eso antes no se pasaba la señal a la descarga).
     const urls = config.providerUrls.slice(0, 6); // menos sockets/TLS en Render free
     const controles = urls.map(() => new AbortController());
+    const terminados = [];
     try {
       const ganador = await Promise.any(
         urls.map((t, i) => intentar(t, controles[i].signal)
-          .then((r) => ({ ...r, indice: i }))),
+          .then((r) => { const v = { ...r, indice: i }; terminados.push(v); return v; })),
       );
       controles.forEach((c, i) => { if (i !== ganador.indice) c.abort(); });
+      // Un perdedor que terminó en el mismo tick no debe filtrar su stream.
+      setTimeout(() => {
+        for (const r of terminados) if (r !== ganador) r.stream?.cancel?.().catch(() => {});
+      }, 50).unref?.();
       return ganador;
     } catch {
       controles.forEach((c) => c.abort());
@@ -153,7 +168,7 @@ export async function openProviderStream(url, { type }) {
 }
 
 /** ES-DEATH.API (de Jinn): respaldo con otra IP para YouTube y más. */
-export async function openEsdeathStream(url, { type }) {
+export async function openEsdeathStream(url, { type, signal } = {}) {
   const key = process.env.ESDEATH_API_KEY;
   if (!key) return null;
   const base = process.env.ESDEATH_API_URL || 'http://nl-ams01.altare.global:25315';
@@ -161,7 +176,7 @@ export async function openEsdeathStream(url, { type }) {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': key },
     body: JSON.stringify({ url, type: type === 'audio' ? 'audio' : 'video', upload: false }),
-    signal: AbortSignal.timeout(60_000),
+    signal: combinar(signal, 60_000),
   });
   const datos = await res.json().catch(() => null);
   const downloadUrl = datos?.download_url || datos?.downloadUrl || datos?.url;
@@ -169,9 +184,9 @@ export async function openEsdeathStream(url, { type }) {
   assertPublicUrl(downloadUrl);
   const media = await fetchPublico(downloadUrl, {
     headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-    signal: AbortSignal.timeout(config.streamTimeoutMs),
+    signal: combinar(signal, config.streamTimeoutMs),
   });
-  if (!media.ok || !media.body) return null;
+  if (!media.ok || !media.body) { cancelarBody(media); return null; }
   console.log('⬇️ Descarga vía ES-DEATH.API');
   return {
     stream: media.body,
@@ -182,7 +197,7 @@ export async function openEsdeathStream(url, { type }) {
 }
 
 /** AlyaCore: respaldo YouTube MP3/MP4 con otra IP. */
-export async function openAlyacoreStream(url, { type }) {
+export async function openAlyacoreStream(url, { type, signal } = {}) {
   const key = process.env.ALYACORE_API_KEY;
   if (!key || !isYouTube(url)) return null;
   const rutas = type === 'audio' ? ['fastytmp3', 'ytmp3'] : ['ytmp4'];
@@ -191,7 +206,7 @@ export async function openAlyacoreStream(url, { type }) {
     const endpoint = `https://api.alyacore.xyz/dl/${ruta}?url=${encodeURIComponent(url)}&apikey=${encodeURIComponent(key)}&key=${encodeURIComponent(key)}`;
     const res = await fetch(endpoint, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-      signal: AbortSignal.timeout(60_000),
+      signal: combinar(signal, 60_000),
     }).catch(() => null);
     datos = res && await res.json().catch(() => null);
     console.log('[alyacore]', ruta, res?.status, datos?.status, datos?.message || '');
@@ -203,9 +218,9 @@ export async function openAlyacoreStream(url, { type }) {
   assertPublicUrl(downloadUrl);
   const media = await fetchPublico(downloadUrl, {
     headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-    signal: AbortSignal.timeout(config.streamTimeoutMs),
+    signal: combinar(signal, config.streamTimeoutMs),
   });
-  if (!media.ok || !media.body) return null;
+  if (!media.ok || !media.body) { cancelarBody(media); return null; }
   console.log('⬇️ Descarga vía AlyaCore');
   return {
     stream: media.body,
@@ -218,7 +233,7 @@ export async function openAlyacoreStream(url, { type }) {
 /** Invidious público con API viva (verificado 2026-12-29 con
  * sgjA4O76lSc: metadata + audio googlevideo 206 ftyp). Sin key.
  * Instancias configurables con INVIDIOUS_INSTANCES (coma). */
-export async function openInvidiousStream(url, { type }) {
+export async function openInvidiousStream(url, { type, signal } = {}) {
   if (!isYouTube(url)) return null;
   let videoId = '';
   try {
@@ -230,7 +245,7 @@ export async function openInvidiousStream(url, { type }) {
     || 'https://yt.chocolatemoo53.com').split(',').map((s) => s.trim()).filter(Boolean);
   // Descubrimiento dinámico: instancias públicas con API viva.
   try {
-    const lista = await fetch('https://api.invidious.io/instances.json?sort_by=type,users', { signal: AbortSignal.timeout(10_000) })
+    const lista = await fetch('https://api.invidious.io/instances.json?sort_by=type,users', { signal: combinar(signal, 10_000) })
       .then((r) => r.json()).catch(() => []);
     const vivas = (Array.isArray(lista) ? lista : [])
       .filter(([, d]) => d?.api && d?.type === 'https' && d?.uri)
@@ -241,7 +256,7 @@ export async function openInvidiousStream(url, { type }) {
     try {
       const res = await fetch(`${base}/api/v1/videos/${videoId}`, {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)', accept: 'application/json' },
-        signal: AbortSignal.timeout(20_000),
+        signal: combinar(signal, 20_000),
       });
       if (!res.ok) continue;
       const datos = await res.json().catch(() => null);
@@ -257,9 +272,9 @@ export async function openInvidiousStream(url, { type }) {
       assertPublicUrl(elegido.url);
       const media = await fetchPublico(elegido.url, {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-        signal: AbortSignal.timeout(config.streamTimeoutMs),
+        signal: combinar(signal, config.streamTimeoutMs),
       });
-      if (!media.ok || !media.body) continue;
+      if (!media.ok || !media.body) { cancelarBody(media); continue; }
       console.log(`⬇️ Descarga vía Invidious: ${new URL(base).hostname}`);
       return {
         stream: media.body,
@@ -274,7 +289,7 @@ export async function openInvidiousStream(url, { type }) {
 
 /** Scraper propio (microservicio en otro host, IP distinta).
  * Activo solo si SCRAPER_URL está definida; primero en la cadena. */
-export async function openScraperStream(url, { type }) {
+export async function openScraperStream(url, { type, signal } = {}) {
   const base = (process.env.SCRAPER_URL || '').replace(/\/$/, '');
   if (!base) return null;
   const headers = {
@@ -282,16 +297,17 @@ export async function openScraperStream(url, { type }) {
     ...(process.env.SCRAPER_KEY ? { 'x-scraper-key': process.env.SCRAPER_KEY } : {}),
   };
   try {
-    const creado = await fetch(`${base}/job?type=${type === 'audio' ? 'audio' : 'video'}&url=${encodeURIComponent(url)}`, { headers, signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).catch(() => null);
+    const creado = await fetch(`${base}/job?type=${type === 'audio' ? 'audio' : 'video'}&url=${encodeURIComponent(url)}`, { headers, signal: combinar(signal, 20_000) }).then((r) => r.json()).catch(() => null);
     if (!creado?.id) return null;
     const limite = Date.now() + 240_000;
-    while (Date.now() < limite) {
+    while (Date.now() < limite && !signal?.aborted) {
       await new Promise((r) => setTimeout(r, 3000));
-      const est = await fetch(`${base}/job/${creado.id}`, { headers, signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).catch(() => null);
+      if (signal?.aborted) return null;
+      const est = await fetch(`${base}/job/${creado.id}`, { headers, signal: combinar(signal, 20_000) }).then((r) => r.json()).catch(() => null);
       if (est?.estado === 'error') return null;
       if (est?.estado === 'listo') {
-        const res = await fetch(`${base}/file/${creado.id}`, { headers, signal: AbortSignal.timeout(config.streamTimeoutMs) }).catch(() => null);
-        if (!res?.ok || !res.body) return null;
+        const res = await fetch(`${base}/file/${creado.id}`, { headers, signal: combinar(signal, config.streamTimeoutMs) }).catch(() => null);
+        if (!res?.ok || !res.body) { cancelarBody(res); return null; }
         console.log(`⬇️ Descarga vía scraper propio (${est.source || '?'})`);
         return { stream: res.body, title: est.title || '', contentLength: res.headers.get('content-length'), provider: 'scraper' };
       }

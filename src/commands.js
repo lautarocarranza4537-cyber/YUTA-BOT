@@ -19,6 +19,7 @@ import { V6_COMMANDS } from './commands-v6.js';
 import { V7_COMMANDS } from './commands-v7.js';
 import { V8_COMMANDS } from './commands-v8.js';
 import { V9_COMMANDS } from './commands-v9.js';
+import { V10_COMMANDS } from './commands-v10.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
@@ -115,10 +116,29 @@ function mediaOf(message) {
   return null;
 }
 
-async function downloadQuotedMedia(sock, message) {
+const MB = 1024 * 1024;
+function numeroMedia(v) {
+  const n = Number(v?.toString?.() ?? v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+// Media citada SIEMPRE con tope: un video/documento de 100 MB en RAM
+// saturaba el bot. Se frena por metadata antes de bajar y se verifica
+// el buffer real después (la metadata puede mentir o faltar).
+async function downloadQuotedMedia(sock, message, opts = {}) {
   const quoted = quotedMessage(message);
   const source = quoted && mediaOf(quoted) ? quoted : mediaOf(message) ? message : null;
   if (!source) return null;
+  const media = mediaOf(source);
+  const maxBytes = opts.maxBytesByKind?.[media.kind] || opts.maxBytes || 32 * MB;
+  const maxSeconds = opts.maxSeconds ?? 180;
+  const declarado = numeroMedia(media.data.fileLength);
+  const segundos = numeroMedia(media.data.seconds);
+  if (declarado > maxBytes) {
+    throw new Error(`Ese archivo pesa ${(declarado / MB).toFixed(1)} MB y el tope es ${Math.round(maxBytes / MB)} MB. Prueba con uno más liviano.`);
+  }
+  if (segundos > maxSeconds) {
+    throw new Error(`Ese archivo dura ${Math.round(segundos)} s y el tope es ${maxSeconds} s. Prueba con uno más corto.`);
+  }
   const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
   const buffer = await downloadMediaMessage(
     source,
@@ -126,10 +146,14 @@ async function downloadQuotedMedia(sock, message) {
     {},
     { logger: undefined, reuploadRequest: sock.updateMediaMessage },
   );
-  return { buffer, ...mediaOf(source) };
+  if (!buffer?.length) throw new Error('No pude bajar ese archivo de WhatsApp.');
+  if (buffer.length > maxBytes) {
+    throw new Error(`Ese archivo supera el tope de ${Math.round(maxBytes / MB)} MB. Prueba con uno más liviano.`);
+  }
+  return { buffer, ...media };
 }
 
-function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000) {
+function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000, maxOutputBytes = 64 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const child = spawn(config.ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const chunks = [];
@@ -144,8 +168,15 @@ function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000) {
     }, timeoutMs);
     timer.unref?.();
     child.stdout.on('data', (d) => {
+      if (settled) return;
       total += d.length;
-      if (total > 64 * 1024 * 1024) { child.kill('SIGKILL'); return; }
+      if (total > maxOutputBytes) {
+        settled = true;
+        clearTimeout(timer);
+        child.kill('SIGKILL');
+        reject(new Error(`El resultado supera el tope de ${Math.round(maxOutputBytes / 1024 / 1024)} MB. Prueba con un archivo más corto.`));
+        return;
+      }
       chunks.push(d);
     });
     child.stderr.on('data', (d) => { err = (err + d).slice(-1000); });
@@ -194,12 +225,12 @@ async function conMetadataSticker(webp) {
   }
 }
 
-async function ffmpegFromBuffer(buffer, ext, buildArgs) {
+async function ffmpegFromBuffer(buffer, ext, buildArgs, opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'yuta-'));
   const input = join(dir, `input.${ext}`);
   try {
     writeFileSync(input, buffer);
-    return await ffmpegPipe(null, buildArgs(input));
+    return await ffmpegPipe(null, buildArgs(input), opts.timeoutMs || 120_000, opts.maxOutputBytes);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -793,7 +824,7 @@ const DOWNLOAD_COMMANDS = {
 };
 
 let _allCommands = null;
-const ALL_COMMANDS = () => _allCommands ??= [
+const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(DOWNLOAD_COMMANDS),
   ...Object.keys(EXTRA_COMMANDS),
   ...Object.keys(V3_COMMANDS),
@@ -803,13 +834,14 @@ const ALL_COMMANDS = () => _allCommands ??= [
   ...Object.keys(V7_COMMANDS),
   ...Object.keys(V8_COMMANDS),
   ...Object.keys(V9_COMMANDS),
+  ...Object.keys(V10_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
   'ver', 'bot', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
-];
+])];
 function distancia(a, b) {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) dp[0][j] = j;
@@ -907,6 +939,7 @@ const OWNER_ONLY = new Set([
   'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo',
   'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia',
   'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe',
+  'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto',
 ]);
 function senderJidDe(message) {
   return message.key.participantAlt || message.key.participant
@@ -991,7 +1024,7 @@ export async function handleCommand(sock, message, getState) {
     return true;
   }
 
-  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia', 'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe'].includes(command)
+  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia', 'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe', 'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto', 'wallpaper', 'fondo', 'wallhaven', 'fondoanime'].includes(command)
     ? await turnoPesado() : null;
   try {
     if (!command) {
@@ -1038,6 +1071,15 @@ export async function handleCommand(sock, message, getState) {
     }
     if (V9_COMMANDS[command]) {
       await V9_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
+      });
+      return true;
+    }
+    if (V10_COMMANDS[command]) {
+      await V10_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
@@ -1366,7 +1408,9 @@ export async function handleCommand(sock, message, getState) {
 
     // ¢hd citando una imagen: mejora calidad (x2 + enfoque).
     if (command === 'hd') {
-      const media = await downloadQuotedMedia(sock, message);
+      const media = await downloadQuotedMedia(sock, message, {
+        maxBytesByKind: { image: 15 * MB, video: 32 * MB }, maxSeconds: 60,
+      });
       if (!media || !['image', 'video'].includes(media.kind)) {
         throw new Error(`Cita una imagen o un video y escribe *${p}hd* para mejorar su calidad.`);
       }
@@ -1379,11 +1423,11 @@ export async function handleCommand(sock, message, getState) {
         let videoHd = null;
         for (const vf of filtros) {
           videoHd = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
-            '-hide_banner', '-loglevel', 'error', '-i', input,
+            '-hide_banner', '-loglevel', 'error', '-t', '60', '-i', input,
             '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
             '-c:a', 'aac', '-b:a', '128k', '-movflags', 'frag_keyframe+empty_moov',
             '-f', 'mp4', 'pipe:1',
-          ]).catch(() => null);
+          ], { timeoutMs: 180_000, maxOutputBytes: 48 * MB }).catch(() => null);
           if (videoHd?.length) break;
         }
         if (!videoHd?.length) throw new Error('No pude mejorar ese video. Prueba con uno más corto.');
