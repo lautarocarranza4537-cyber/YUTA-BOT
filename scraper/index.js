@@ -130,7 +130,8 @@ async function resolver(url, type) {
   return await ytDlpStream(url, type)
     || (esYouTube(url) ? await invidiousStream(url, type) : null)
     || (type === 'audio' && esYouTube(url)
-      ? await soundcloudStream((await invidiousInfo(videoId(url)))?.datos?.title || '')
+      ? await soundcloudStream((await invidiousInfo(videoId(url)))?.datos?.title
+        || await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { signal: AbortSignal.timeout(8_000) }).then((r) => r.json()).then((d) => d.title || '').catch(() => ''))
       : null);
 }
 
