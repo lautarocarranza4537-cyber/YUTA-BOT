@@ -10,6 +10,7 @@
 //   sharp lanczos x2/x4 + sharpen + normalize y se dice claro (no es IA).
 // - personaje: text.pollinations.ai GET -> 200 OK sin key (como v4).
 import { config } from './config.js';
+import { JUEGOS_HTML } from './games-html.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const need = (input, ej) => { if (!input) throw new Error(`Ejemplo: *${p}${ej}*`); return input; };
@@ -144,3 +145,19 @@ cmd(['reconocer', 'quees', 'describe'], async ({ reply, sock, message, downloadQ
   }
   await reply({ text: `👁️ ${texto}` });
 });
+
+// Juegos HTML interactivos: se envian como documento .html descargable
+// y se juegan en el celular (touch), estilo mini ventana de WhatsApp.
+const juegoHtml = (clave) => async ({ reply }) => {
+  const juego = JUEGOS_HTML[clave];
+  await reply({
+    document: Buffer.from(juego.html),
+    mimetype: 'text/html',
+    fileName: `${clave}.html`,
+    caption: `🎮 *${juego.nombre}*\nDescarga el archivo y ábrelo para jugar en tu celular.\n🤖 ${config.botName}`,
+  });
+};
+cmd(['uno'], juegoHtml('uno'));
+cmd(['gd', 'geometrydash'], juegoHtml('gd'));
+cmd(['snakeio'], juegoHtml('snakeio'));
+cmd(['viborita', 'serpiente'], juegoHtml('viborita'));

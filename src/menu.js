@@ -41,6 +41,7 @@ export function menuText(state = 'conectado') {
 • :･ﾟ⊹˚• \`『 Juegos y Colección 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}roll • ${p}claim • ${p}harem* > ✦ Colección de personajes
 ᰔᩚ *${p}ppt • ${p}ahorcado • ${p}tateti • ${p}slot*
+ᰔᩚ *${p}uno • ${p}gd • ${p}snakeio • ${p}viborita* > ✦ Juegos HTML para descargar y jugar
 • :･ﾟ⊹˚• \`『 Herramientas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
 ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
