@@ -22,6 +22,7 @@ import { V9_COMMANDS } from './commands-v9.js';
 import { V10_COMMANDS } from './commands-v10.js';
 import { V11_COMMANDS } from './commands-v11.js';
 import { V12_COMMANDS } from './commands-v12.js';
+import { V13_COMMANDS } from './commands-v13.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
@@ -841,6 +842,7 @@ const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(V10_COMMANDS),
   ...Object.keys(V11_COMMANDS),
   ...Object.keys(V12_COMMANDS),
+  ...Object.keys(V13_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
@@ -1096,6 +1098,15 @@ export async function handleCommand(sock, message, getState) {
     }
     if (V12_COMMANDS[command]) {
       await V12_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
+      });
+      return true;
+    }
+    if (V13_COMMANDS[command]) {
+      await V13_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],

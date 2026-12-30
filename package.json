@@ -7,7 +7,7 @@
     "wa-sticker-formatter": "^5.0.0",
     "node-shazam": "^1.2.7"
   },
-  "description": "Cocardo Bot - Bot de WhatsApp con descargas, juegos HTML y +980 comandos",
+  "description": "Cocardo Bot - Bot de WhatsApp con descargas, juegos HTML y +1010 comandos",
   "engines": {
     "node": ">=20"
   },
@@ -23,7 +23,7 @@
   "main": "src/index.js",
   "name": "yuta-bot",
   "scripts": {
-    "check": "node --check src/index.js && node --check src/config.js && node --check src/downloader.js && node --check src/api.js && node --check src/menu.js && node --check src/commands.js && node --check src/whatsapp.js && node --check src/banner.js && node --check src/providers.js && node --check src/commands-extra.js && node --check src/commands-v3.js && node --check src/commands-v4.js && node --check src/commands-v5.js && node --check src/commands-v6.js && node --check src/commands-v7.js && node --check src/commands-v8.js && node --check src/backup.js && node --check src/tiktok-stickers.js && node --check src/social.js && node --check src/carousel.js && node --check src/mega.js && node --check src/games-html.js && node --check src/games-html2.js && node --check src/games-html3.js && node --check src/games-html4.js && node --check src/games-html5.js && node --check src/uno-chat.js && node --check src/chat-state.js && node --check src/commands-v9.js && node --check src/commands-v10.js && node --check src/commands-v11.js && node --check src/commands-v12.js",
+    "check": "node --check src/index.js && node --check src/config.js && node --check src/downloader.js && node --check src/api.js && node --check src/menu.js && node --check src/commands.js && node --check src/whatsapp.js && node --check src/banner.js && node --check src/providers.js && node --check src/commands-extra.js && node --check src/commands-v3.js && node --check src/commands-v4.js && node --check src/commands-v5.js && node --check src/commands-v6.js && node --check src/commands-v7.js && node --check src/commands-v8.js && node --check src/backup.js && node --check src/tiktok-stickers.js && node --check src/social.js && node --check src/carousel.js && node --check src/mega.js && node --check src/games-html.js && node --check src/games-html2.js && node --check src/games-html3.js && node --check src/games-html4.js && node --check src/games-html5.js && node --check src/uno-chat.js && node --check src/chat-state.js && node --check src/commands-v9.js && node --check src/commands-v10.js && node --check src/commands-v11.js && node --check src/commands-v12.js && node --check src/commands-v13.js",
     "dev": "node --watch src/index.js",
     "start": "node src/index.js"
   },
