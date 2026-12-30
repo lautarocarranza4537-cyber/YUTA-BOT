@@ -2,9 +2,10 @@
 //
 // - Vinculación SOLO con código de 8 dígitos (nunca QR): el código sale
 //   en la consola/logs de Render para copiarlo desde ahí.
-// - El número viene predeterminado en config.js (PHONE_NUMBER en Render).
-// - Solo responde al usuario vinculado: mensajes que no sean del propio
-//   número (fromMe) se ignoran en silencio.
+// - El código sale para config.pairingNumber (env PAIRING_NUMBER,
+//   default subbot); el owner es config.ownerNumber.
+// - Responde a cualquiera solo en chats con bot on (ver commands.js);
+//   bot on/off y .ver funcionan siempre.
 
 import makeWASocket, {
   useMultiFileAuthState,
@@ -15,7 +16,6 @@ import makeWASocket, {
 import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
-import { esComandoUnoActivo } from './uno-chat.js';
 import { iniciarRecordatorios } from './commands-v3.js';
 import { rmSync } from 'node:fs';
 
@@ -30,14 +30,13 @@ globalThis.__yutaCodigo = () => (lastPairingCode && Date.now() - lastPairingCode
 
 /**
  * Pide un código de vinculación para la página web. Solo acepta el
- * número del owner: el bot es personal y no debe generar códigos
- * para terceros.
+ * número de vinculación configurado (subbot), no terceros.
  */
 export async function requestPairingCodeFor(phoneRaw) {
   const phone = String(phoneRaw || '').replace(/\D/g, '');
   if (!phone) throw new Error('Escribe tu número sin el +.');
-  if (phone !== config.phoneNumber) {
-    throw new Error('Este bot es personal: solo acepta el número del owner.');
+  if (phone !== config.pairingNumber) {
+    throw new Error('Solo acepta el número de vinculación configurado.');
   }
   if (state === 'conectado') throw new Error('El bot ya está vinculado a WhatsApp.');
   if (!currentSock) throw new Error('El bot todavía está arrancando, espera unos segundos.');
@@ -73,11 +72,6 @@ function digitsOf(jid = '') {
   return jid.split('@')[0].split(':')[0].replace(/\D/g, '');
 }
 
-function isOwnerMessage(message) {
-  if (message.key.fromMe) return true;
-  const sender = message.key.participant || message.key.remoteJid || '';
-  return digitsOf(sender) === config.phoneNumber;
-}
 
 function printPairingCode(code) {
   const formatted = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
@@ -150,9 +144,9 @@ export async function startWhatsApp() {
     }
     pairingRequested = true;
     try {
-      console.log(`🔑 Pidiendo código de vinculación para +${config.phoneNumber}…`);
+      console.log(`🔑 Pidiendo código de vinculación para el subbot …${config.pairingNumber.slice(-4)}…`);
       const code = await sock.requestPairingCode(
-        config.phoneNumber,
+        config.pairingNumber,
         config.pairingCode || undefined,
       );
       state = 'esperando código de vinculación';
@@ -191,7 +185,7 @@ export async function startWhatsApp() {
     if (connection === 'open') {
       state = 'conectado';
       iniciarRecordatorios(sock);
-      console.log(`✅ ${config.botName} conectado como +${digitsOf(sock.user?.id || config.phoneNumber)}`);
+      console.log(`✅ ${config.botName} conectado como +${digitsOf(sock.user?.id || config.pairingNumber)}`);
       console.log(`⌨️  Prefijo: ${config.prefix}  ·  Prueba escribiendo ${config.prefix}menu`);
     }
 
@@ -228,10 +222,8 @@ export async function startWhatsApp() {
         // FIFO: borrar solo el más viejo (clear() dejaba pasar duplicados).
         if (processedIds.size > 500) processedIds.delete(processedIds.values().next().value);
 
-        // 🔒 Solo el usuario vinculado puede usar el bot. Excepción
-        // mínima: el rival de una partida UNO 1v1 activa puede usar
-        // solo unocarta/unorobar; todo lo demás sigue owner-only.
-        if (!isOwnerMessage(message) && !esComandoUnoActivo(message)) continue;
+        // El gate bot on/off + owner para pesados/admin vive en
+        // handleCommand; acá pasan todos (bot on/off y .ver siempre).
 
         // Sin await: una descarga larga no debe frenar los demás
         // comandos (la cola de descargas ordena lo que haga falta).

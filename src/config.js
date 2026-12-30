@@ -10,10 +10,12 @@ export const config = {
   botName: process.env.BOT_NAME || 'Cocardo Bot',
   ownerName: process.env.OWNER_NAME || 'Jonathan|Owner',
 
-  // Número que se vincula como bot y único usuario al que responde.
-  // Formato internacional, solo dígitos (sin +, espacios ni guiones).
-  // En Render se puede cambiar con la variable PHONE_NUMBER.
-  phoneNumber: (process.env.PHONE_NUMBER || '5493513157041').replace(/\D/g, ''),
+  // Número OWNER (Jonathan): comandos pesados/admin. Env OWNER_NUMBER
+  // (PHONE_NUMBER queda como alias viejo).
+  ownerNumber: (process.env.OWNER_NUMBER || process.env.PHONE_NUMBER || '5493513157041').replace(/\D/g, ''),
+  // Número que se vincula como bot/subbot: el código sale para este.
+  // Env PAIRING_NUMBER; default el subbot pedido por Jonathan.
+  pairingNumber: (process.env.PAIRING_NUMBER || '18493946159').replace(/\D/g, ''),
 
   // Prefijo obligatorio antes de cada comando. Ej: ¢menu
   prefix: process.env.PREFIX || '¢', // mutable vía ¢setprefix, persiste en DATA_DIR/prefix.txt
@@ -84,4 +86,5 @@ export const config = {
   disableWhatsApp: process.env.DISABLE_WHATSAPP === '1',
 };
 
-export const ownerJid = `${config.phoneNumber}@s.whatsapp.net`;
+config.phoneNumber = config.ownerNumber; // compat: owner
+export const ownerJid = `${config.ownerNumber}@s.whatsapp.net`;

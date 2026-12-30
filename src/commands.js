@@ -31,6 +31,8 @@ import {
 } from './social.js';
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
 import { descargarMega } from './mega.js';
+import { isBotOn, setBotOn } from './chat-state.js';
+import { esComandoUnoActivo } from './uno-chat.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
@@ -794,7 +796,7 @@ const ALL_COMMANDS = () => _allCommands ??= [
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
-  'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
+  'ver', 'bot', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
 ];
@@ -886,6 +888,27 @@ function interpretarCocardo(text) {
 
 const ytPendientes = new Map(); // jid -> { results, vence }
 
+// --- Subbot: bot on/off por chat + .ver + owner para pesados/admin ---
+const OWNER_ONLY = new Set([
+  'setprefix', 'prefix', 'setname', 'setbanner', 'reload', 'reiniciar',
+  'backup', 'restaurar', 'limpiarcache', 'close', 'open', 'kick',
+  'promote', 'demote', 'tagall', 'tag', 'hidetag', 'del', 'delete',
+  'advertir', 'mute', 'unmute', 'setwelcome',
+  'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo',
+  'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia',
+  'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe',
+]);
+function senderJidDe(message) {
+  return message.key.participantAlt || message.key.participant
+    || message.key.remoteJidAlt || message.key.remoteJid || '';
+}
+function esOwner(message) {
+  const digitos = senderJidDe(message).split('@')[0].split(':')[0].replace(/\D/g, '');
+  if (digitos && digitos === config.ownerNumber) return true;
+  // Si el bot corre en el número del owner, fromMe es el owner.
+  return Boolean(message.key.fromMe) && config.pairingNumber === config.ownerNumber;
+}
+
 export async function handleCommand(sock, message, getState) {
   // Entradas gigantes se recortan antes de procesar (anti cuelgues).
   const jid = message.key.remoteJid;
@@ -893,7 +916,7 @@ export async function handleCommand(sock, message, getState) {
   let interpretado = null;
   // Elección por número tras ¢ytsearch (sin prefijo).
   const pendiente = ytPendientes.get(jid);
-  if (pendiente && /^\d{1,2}$/.test(text.trim())) {
+  if (pendiente && isBotOn(jid) && /^\d{1,2}$/.test(text.trim())) {
     const n = Number(text.trim());
     if (Date.now() < pendiente.vence && pendiente.results[n - 1]) {
       ytPendientes.delete(jid);
@@ -906,6 +929,28 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
     ytPendientes.delete(jid);
+  }
+  // Especiales siempre activos (aunque el chat esté OFF):
+  // .ver / /ver y bot on / bot off (con o sin prefijo).
+  const especial = text.trim().toLowerCase();
+  const replyEspecial = (content) => sock.sendMessage(jid, content, { quoted: message });
+  if (/^[./¢!#*+\-_~$%&?]?ver$/.test(especial)) {
+    const sender = senderJidDe(message);
+    const digitos = sender.split('@')[0].split(':')[0].replace(/\D/g, '');
+    const esNumero = sender.endsWith('@s.whatsapp.net') && digitos;
+    await replyEspecial({ text: esNumero
+      ? `👤 Tu número de WhatsApp es:\n*+${digitos}*\nID: ${sender}\n\nPásaselo a Jonathan para configurarte como owner si hace falta.`
+      : `👤 Tu ID de WhatsApp es:\n*${sender || 'desconocido'}*\n\nWhatsApp no mostró tu número en este chat (ID oculto). Prueba .ver en un chat privado.` });
+    return true;
+  }
+  const botMatch = especial.match(/^[./¢!#*+\-_~$%&?]?bot\s+(on|off)$/);
+  if (botMatch) {
+    const on = botMatch[1] === 'on';
+    setBotOn(jid, on);
+    await replyEspecial({ text: on
+      ? `✅ *${config.botName}* encendido en este chat. Escribe *${p}menu* para ver comandos. Apágalo con *bot off*.`
+      : `🌙 *${config.botName}* apagado en este chat. Enciéndelo con *bot on*.` });
+    return true;
   }
   const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
   const usado = prefijos.find((x) => text.startsWith(x));
@@ -927,6 +972,14 @@ export async function handleCommand(sock, message, getState) {
   const input = rest.join(' ').trim();
   const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
   const isGroup = jid.endsWith('@g.us');
+
+  // Gate por chat: OFF (default) = silencio, salvo especiales de
+  // arriba y jugadas UNO 1v1 activas por privado.
+  if (!isBotOn(jid) && !esComandoUnoActivo(message)) return false;
+  if (OWNER_ONLY.has(command) && !esOwner(message)) {
+    await reply({ text: '🔒 Ese comando es solo del owner.' });
+    return true;
+  }
 
   const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia', 'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe'].includes(command)
     ? await turnoPesado() : null;
