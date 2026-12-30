@@ -1,8 +1,7 @@
-FROM node:22-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip curl ca-certificates ffmpeg \
- && pip3 install --break-system-packages -U yt-dlp curl_cffi \
- && yt-dlp --version \
- && apt-get clean && rm -rf /var/lib/apt/lists/*
+FROM node:22-alpine
+RUN apk add --no-cache python3 py3-pip ffmpeg curl ca-certificates \
+ && pip3 install --break-system-packages -U "yt-dlp[default]" curl_cffi \
+ && yt-dlp --version
 WORKDIR /app
 COPY package.json index.js ./
 ENV PORT=3000

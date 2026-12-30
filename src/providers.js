@@ -277,19 +277,25 @@ export async function openInvidiousStream(url, { type }) {
 export async function openScraperStream(url, { type }) {
   const base = (process.env.SCRAPER_URL || '').replace(/\/$/, '');
   if (!base) return null;
-  const res = await fetch(`${base}/${type === 'audio' ? 'audio' : 'video'}?url=${encodeURIComponent(url)}`, {
-    headers: {
-      'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)',
-      ...(process.env.SCRAPER_KEY ? { 'x-scraper-key': process.env.SCRAPER_KEY } : {}),
-    },
-    signal: AbortSignal.timeout(config.streamTimeoutMs),
-  }).catch(() => null);
-  if (!res?.ok || !res.body) return null;
-  console.log(`⬇️ Descarga vía scraper propio (${res.headers.get('x-scraper-source') || '?'})`);
-  return {
-    stream: res.body,
-    title: decodeURIComponent(res.headers.get('x-title') || ''),
-    contentLength: res.headers.get('content-length'),
-    provider: 'scraper',
+  const headers = {
+    'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)',
+    ...(process.env.SCRAPER_KEY ? { 'x-scraper-key': process.env.SCRAPER_KEY } : {}),
   };
+  try {
+    const creado = await fetch(`${base}/job?type=${type === 'audio' ? 'audio' : 'video'}&url=${encodeURIComponent(url)}`, { headers, signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).catch(() => null);
+    if (!creado?.id) return null;
+    const limite = Date.now() + 240_000;
+    while (Date.now() < limite) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const est = await fetch(`${base}/job/${creado.id}`, { headers, signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).catch(() => null);
+      if (est?.estado === 'error') return null;
+      if (est?.estado === 'listo') {
+        const res = await fetch(`${base}/file/${creado.id}`, { headers, signal: AbortSignal.timeout(config.streamTimeoutMs) }).catch(() => null);
+        if (!res?.ok || !res.body) return null;
+        console.log(`⬇️ Descarga vía scraper propio (${est.source || '?'})`);
+        return { stream: res.body, title: est.title || '', contentLength: res.headers.get('content-length'), provider: 'scraper' };
+      }
+    }
+  } catch {}
+  return null;
 }

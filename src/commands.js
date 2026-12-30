@@ -496,6 +496,19 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       : meta?.captionInfo ? `${meta.captionInfo}\n┊⚡ Desde caché`
       : `🎬 *${tituloAudio || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
     if (type === 'audio') {
+      if (!sinTarjeta) {
+        let enviada = false;
+        if (thumbUrl) {
+          try {
+            const thumbRes = await fetch(thumbUrl, { signal: AbortSignal.timeout(10_000) });
+            if (thumbRes.ok) {
+              await sock.sendMessage(jid, { image: Buffer.from(await thumbRes.arrayBuffer()), caption }, { quoted: message });
+              enviada = true;
+            }
+          } catch {}
+        }
+        if (!enviada) await sock.sendMessage(jid, { text: caption }, { quoted: message });
+      }
       const portada = await portadaPromise?.catch(() => null);
       return sock.sendMessage(jid, {
         audio: cacheado, mimetype: mimetypeAudio(cacheado),

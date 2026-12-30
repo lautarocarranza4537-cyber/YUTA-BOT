@@ -7,11 +7,13 @@
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 
 const PORT = process.env.PORT || 8080;
 const KEY = process.env.SCRAPER_KEY || '';
 const UA = 'Mozilla/5.0 (compatible; CocardoScraper/1.0)';
-const tieneYtDlp = spawnSync('yt-dlp', ['--version'], { timeout: 5000 }).status === 0;
+const tieneYtDlp = spawnSync('yt-dlp', ['--version'], { timeout: 30000 }).status === 0;
 
 // --- cache de instancias Invidious vivas (TTL 10 min) ---
 let invCache = { at: 0, lista: [] };
@@ -132,6 +134,34 @@ async function resolver(url, type) {
       : null);
 }
 
+
+// --- trabajos asincronos (el proxy de Reverhost corta respuestas lentas) ---
+const trabajos = new Map();
+async function crearTrabajo(url, type) {
+  const id = crypto.randomBytes(8).toString('hex');
+  const job = { id, estado: 'procesando', type, creado: Date.now() };
+  trabajos.set(id, job);
+  (async () => {
+    try {
+      const r = await resolver(url, type);
+      if (!r) { job.estado = 'error'; job.error = 'ninguna fuente entregó el archivo'; return; }
+      const ruta = `/tmp/job-${id}.bin`;
+      await new Promise((res2, rej) => {
+        const ws = fs.createWriteStream(ruta);
+        r.stream.pipe(ws); r.stream.on('error', rej);
+        ws.on('finish', res2); ws.on('error', rej);
+      });
+      job.ruta = ruta; job.source = r.source; job.title = r.title || '';
+      job.contentType = r.contentType || (type === 'audio' ? 'audio/mp4' : 'video/mp4');
+      job.size = fs.statSync(ruta).size;
+      job.estado = job.size > 1000 ? 'listo' : 'error';
+      if (job.estado === 'error') job.error = 'archivo vacío';
+    } catch (e) { job.estado = 'error'; job.error = String(e.message || e); }
+    setTimeout(() => { trabajos.delete(id); if (job.ruta) fs.rm(job.ruta, { force: true }, () => {}); }, 600_000).unref();
+  })();
+  return job;
+}
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -144,6 +174,24 @@ const server = http.createServer(async (req, res) => {
   const url = u.searchParams.get('url') || '';
   if (!/^https?:\/\//.test(url) || url.length > 2048) return json(400, { ok: false, error: 'url inválida' });
   try {
+
+    if (u.pathname === '/job') {
+      const type = u.searchParams.get('type') === 'video' ? 'video' : 'audio';
+      const job = await crearTrabajo(url, type);
+      return json(202, { ok: true, id: job.id, estado: job.estado });
+    }
+    if (u.pathname.startsWith('/job/')) {
+      const job = trabajos.get(u.pathname.slice(5));
+      if (!job) return json(404, { ok: false, error: 'trabajo no encontrado' });
+      return json(200, { ok: true, id: job.id, estado: job.estado, error: job.error || null, source: job.source || null, title: job.title || null, size: job.size || null });
+    }
+    if (u.pathname.startsWith('/file/')) {
+      const job = trabajos.get(u.pathname.slice(6));
+      if (!job || job.estado !== 'listo') return json(404, { ok: false, error: 'archivo no listo' });
+      res.writeHead(200, { 'content-type': job.contentType, 'content-length': job.size, 'x-scraper-source': job.source || '', ...(job.title ? { 'x-title': encodeURIComponent(job.title) } : {}) });
+      fs.createReadStream(job.ruta).pipe(res);
+      return;
+    }
     if (u.pathname === '/info') {
       const info = esYouTube(url) ? await invidiousInfo(videoId(url)) : null;
       if (!info) return json(502, { ok: false, error: 'sin info' });
