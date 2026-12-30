@@ -22,7 +22,7 @@ async function instanciasInvidious() {
   let vivas = [];
   try {
     const lista = await fetch('https://api.invidious.io/instances.json?sort_by=type,users',
-      { signal: AbortSignal.timeout(10_000) }).then((r) => r.json());
+      { signal: AbortSignal.timeout(6_000) }).then((r) => r.json());
     vivas = (Array.isArray(lista) ? lista : [])
       .filter(([, d]) => d?.api && d?.type === 'https' && d?.uri)
       .map(([, d]) => d.uri.replace(/\/$/, ''));
@@ -70,7 +70,7 @@ async function invidiousInfo(id) {
   for (const base of await instanciasInvidious()) {
     try {
       const res = await fetch(`${base}/api/v1/videos/${id}`,
-        { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+        { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
       if (!res.ok) continue;
       const datos = await res.json().catch(() => null);
       if (datos?.adaptiveFormats?.length) return { base, datos };
@@ -106,17 +106,17 @@ async function soundcloudStream(titulo) {
   if (!titulo) return null;
   try {
     if (!scClientId) {
-      const html = await fetch('https://soundcloud.com/', { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(15_000) }).then((r) => r.text());
+      const html = await fetch('https://soundcloud.com/', { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8_000) }).then((r) => r.text());
       const scripts = [...html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js/g)].map((m) => m[0]).slice(-6);
       for (const s of scripts) {
-        const js = await fetch(s, { signal: AbortSignal.timeout(15_000) }).then((r) => r.text()).catch(() => '');
+        const js = await fetch(s, { signal: AbortSignal.timeout(8_000) }).then((r) => r.text()).catch(() => '');
         const m = js.match(/client_id:"([a-zA-Z0-9]{20,})"/) || js.match(/client_id=([a-zA-Z0-9]{20,})/);
         if (m) { scClientId = m[1]; break; }
       }
     }
     if (!scClientId) return null;
     const data = await fetch(`https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(titulo)}&client_id=${scClientId}&limit=5`,
-      { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(15_000) }).then((r) => r.json());
+      { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8_000) }).then((r) => r.json());
     const pista = (data?.collection || []).find((t) => t.permalink_url && t.policy !== 'BLOCK' && t.duration <= 600_000);
     if (!pista || !tieneYtDlp) return null;
     const r = await ytDlpStream(pista.permalink_url, 'audio');
