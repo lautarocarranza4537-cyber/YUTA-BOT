@@ -43,7 +43,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}ppt • ${p}ahorcado • ${p}tateti • ${p}slot*
 ᰔᩚ *${p}uno • ${p}gd • ${p}snakeio • ${p}viborita* [facil|normal|dificil] > ✦ Juegos HTML
 ᰔᩚ *${p}tetris • ${p}pacman • ${p}flappy • ${p}buscaminas • ${p}2048 • ${p}ajedrez • ${p}damas • ${p}tresenraya • ${p}memoria • ${p}rompecabezas • ${p}pinball • ${p}carreras • ${p}naves • ${p}sudoku • ${p}sopadeletras* [facil|normal|dificil] > ✦ Juegos HTML
-ᰔᩚ *${p}ascensor* [facil|normal|dificil] > ✦ Terror: cierra a las anomalías, 20 pisos
+ᰔᩚ *${p}ascensor* [facil|normal|dificil] > ✦ Terror: cierra a las anomalías, piso 48, rescata 15
 ᰔᩚ *${p}uno @usuario* > ✦ UNO 1v1 por privado (resultado al grupo) · ${p}unocarta <n> · ${p}unorobar
 • :･ﾟ⊹˚• \`『 Herramientas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
