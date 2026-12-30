@@ -15,6 +15,7 @@ import makeWASocket, {
 import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
+import { esComandoUnoActivo } from './uno-chat.js';
 import { iniciarRecordatorios } from './commands-v3.js';
 import { rmSync } from 'node:fs';
 
@@ -227,8 +228,10 @@ export async function startWhatsApp() {
         // FIFO: borrar solo el más viejo (clear() dejaba pasar duplicados).
         if (processedIds.size > 500) processedIds.delete(processedIds.values().next().value);
 
-        // 🔒 Solo el usuario vinculado puede usar el bot.
-        if (!isOwnerMessage(message)) continue;
+        // 🔒 Solo el usuario vinculado puede usar el bot. Excepción
+        // mínima: el rival de una partida UNO 1v1 activa puede usar
+        // solo unocarta/unorobar; todo lo demás sigue owner-only.
+        if (!isOwnerMessage(message) && !esComandoUnoActivo(message)) continue;
 
         // Sin await: una descarga larga no debe frenar los demás
         // comandos (la cola de descargas ordena lo que haga falta).

@@ -23,7 +23,7 @@
   "main": "src/index.js",
   "name": "yuta-bot",
   "scripts": {
-    "check": "node --check src/index.js && node --check src/config.js && node --check src/downloader.js && node --check src/api.js && node --check src/menu.js && node --check src/commands.js && node --check src/whatsapp.js && node --check src/banner.js && node --check src/providers.js && node --check src/commands-extra.js && node --check src/commands-v3.js && node --check src/commands-v4.js && node --check src/commands-v5.js && node --check src/commands-v6.js && node --check src/commands-v7.js && node --check src/commands-v8.js && node --check src/backup.js && node --check src/tiktok-stickers.js && node --check src/social.js && node --check src/carousel.js && node --check src/mega.js",
+    "check": "node --check src/index.js && node --check src/config.js && node --check src/downloader.js && node --check src/api.js && node --check src/menu.js && node --check src/commands.js && node --check src/whatsapp.js && node --check src/banner.js && node --check src/providers.js && node --check src/commands-extra.js && node --check src/commands-v3.js && node --check src/commands-v4.js && node --check src/commands-v5.js && node --check src/commands-v6.js && node --check src/commands-v7.js && node --check src/commands-v8.js && node --check src/backup.js && node --check src/tiktok-stickers.js && node --check src/social.js && node --check src/carousel.js && node --check src/mega.js && node --check src/games-html.js && node --check src/uno-chat.js",
     "dev": "node --watch src/index.js",
     "start": "node src/index.js"
   },

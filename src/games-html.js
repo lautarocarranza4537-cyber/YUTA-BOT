@@ -15,7 +15,7 @@ button{font-size:18px;padding:10px 22px;border:0;border-radius:24px;background:#
 <button id="robar">📥 Robar</button><button id="nuevo">↻ Nuevo</button></div>
 <div>Tu mano (toca una carta válida)</div><div id="mano"></div>
 <script>
-var COL=['rojo','verde','azul','amarillo'],EM={rojo:'🔴',verde:'🟢',azul:'🔵',amarillo:'🟡',negro:'⚫'};
+var DIF='__DIFICULTAD__';var COL=['rojo','verde','azul','amarillo'],EM={rojo:'🔴',verde:'🟢',azul:'🔵',amarillo:'🟡',negro:'⚫'};
 var mazo,mano,bot,mesa,turno,fin;
 function barajar(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=a[i];a[i]=a[j];a[j]=t}return a}
 function crearMazo(){var d=[];COL.forEach(function(c){for(var n=0;n<=9;n++){d.push({c:c,v:''+n});if(n)d.push({c:c,v:''+n})}
@@ -33,7 +33,7 @@ function decir(t){document.getElementById('msg').textContent=t}
 function efecto(x,esBot){var rival=esBot?mano:bot;
 if(x.v==='+2'){robarCarta(rival);robarCarta(rival);decir((esBot?'Bot':'Tú')+' jugó +2')}
 if(x.v==='+4'){for(var i=0;i<4;i++)robarCarta(rival);decir((esBot?'Bot':'Tú')+' jugó +4 😱')}
-if(x.c==='negro'){var c=COL[Math.floor(Math.random()*4)];mesa={c:c,v:x.v};decir('Color elegido: '+EM[c]+' '+c)}
+if(x.c==='negro'){var c=esBot&&DIF==='dificil'?COL.slice().sort(function(a,b){return bot.filter(function(k){return k.c===b}).length-bot.filter(function(k){return k.c===a}).length})[0]:COL[Math.floor(Math.random()*4)];mesa={c:c,v:x.v};decir('Color elegido: '+EM[c]+' '+c)}
 if(x.v==='Salta'||x.v==='Rev'){decir('¡Turno saltado!');return true}
 return false}
 function revisar(){if(!mano.length){fin=true;decir('🏆 ¡GANASTE!');pintar();return true}
@@ -42,7 +42,14 @@ function jugar(i){if(!turno||fin)return;var x=mano[i];if(!valida(x))return;mano.
 var salta=efecto(x,false);if(revisar())return;
 if(mano.length===1)decir('¡UNO! Te queda 1 carta');
 turno=salta;pintar();if(!salta)setTimeout(turnoBot,800)}
-function turnoBot(){if(fin)return;var i=bot.findIndex(valida);
+function turnoBot(){if(fin)return;var validas=bot.map(function(x,i){return i}).filter(function(i){return valida(bot[i])});
+var i=-1;
+if(validas.length){
+if(DIF==='facil'&&Math.random()<0.35)i=-1;
+else if(DIF==='dificil'){var orden=['+4','+2','Salta','Rev','Color'];
+validas.sort(function(a,b){var pa=orden.indexOf(bot[a].v),pb=orden.indexOf(bot[b].v);
+return (pa<0?9:pa)-(pb<0?9:pb)});i=validas[0]}
+else i=DIF==='facil'?validas[Math.floor(Math.random()*validas.length)]:validas[0]}
 if(i<0){robarCarta(bot);decir('Bot robó una carta');turno=true;pintar();return}
 var x=bot.splice(i,1)[0];mesa=x;var salta=efecto(x,true);
 if(bot.length===1)decir('🤖 ¡UNO! Al bot le queda 1');
@@ -50,7 +57,7 @@ if(revisar())return;turno=!salta;pintar();if(salta)setTimeout(turnoBot,900)}
 document.getElementById('robar').onclick=function(){if(!turno||fin)return;robarCarta(mano);decir('Robaste una carta');turno=false;pintar();setTimeout(turnoBot,700)};
 function nuevo(){mazo=crearMazo();mano=[];bot=[];fin=false;turno=true;
 for(var i=0;i<7;i++){robarCarta(mano);robarCarta(bot)}
-do{mesa=mazo.pop()}while(mesa.c==='negro');decir('👉 ¡Tu turno! '+EM[mesa.c]+' '+mesa.c.toUpperCase());pintar()}
+do{mesa=mazo.pop()}while(mesa.c==='negro');decir('👉 ¡Tu turno! ('+DIF+') '+EM[mesa.c]+' '+mesa.c.toUpperCase());pintar()}
 document.getElementById('nuevo').onclick=nuevo;nuevo();
 </script></body></html>` },
   gd: { nombre: 'GD Cocardo', html: `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>GD Cocardo</title><style>
@@ -62,8 +69,9 @@ button{font-size:20px;padding:12px 30px;border:0;border-radius:26px;background:#
 <canvas id="c" width="720" height="420"></canvas><button id="btn">▶ Jugar</button>
 <script>
 var cv=document.getElementById('c'),x=cv.getContext('2d'),W=720,H=420,SUELO=350;
+var DIF='__DIFICULTAD__';var VEL0=DIF==='facil'?4.5:DIF==='dificil'?8:6;var SPAWN=DIF==='facil'?95:DIF==='dificil'?58:75;
 var jugando=false,y,vy,obs,puntos,vel,frame,record=+localStorage.getItem('gdrecord')||0;
-function reset(){y=SUELO-40;vy=0;obs=[];puntos=0;vel=6;frame=0}
+function reset(){y=SUELO-40;vy=0;obs=[];puntos=0;vel=VEL0;frame=0}
 function saltar(){if(!jugando){empezar();return}if(y>=SUELO-41)vy=-15}
 function empezar(){reset();jugando=true;document.getElementById('btn').textContent='↻ Reiniciar';loop()}
 function morir(){jugando=false;if(puntos>record){record=puntos;localStorage.setItem('gdrecord',record)}
@@ -77,9 +85,9 @@ obs.forEach(function(o){x.fillStyle='#ff1744';x.beginPath();x.moveTo(o.x,SUELO);
 x.strokeStyle='#fff';x.stroke()});
 x.fillStyle='#fff';x.font='bold 26px sans-serif';x.fillText('⭐ '+puntos+'  🏆 '+record,16,34)}
 function loop(){if(!jugando)return;frame++;vy+=0.8;y+=vy;if(y>SUELO-40){y=SUELO-40;vy=0}
-if(frame%75===0)obs.push({x:W+20,h:38+Math.random()*42});
+if(frame%SPAWN===0)obs.push({x:W+20,h:38+Math.random()*42});
 obs.forEach(function(o){o.x-=vel});obs=obs.filter(function(o){return o.x>-60});
-puntos=Math.floor(frame/6);vel=6+puntos/220;
+puntos=Math.floor(frame/6);vel=VEL0+puntos/(DIF==='dificil'?150:220);
 for(var i=0;i<obs.length;i++){var o=obs[i];
 if(110+16>o.x+8&&110-16<o.x+36&&y+38>SUELO-o.h+8){morir();return}}
 document.getElementById('info').textContent='⭐ '+puntos+' puntos';
@@ -98,13 +106,14 @@ button{font-size:19px;padding:11px 28px;border:0;border-radius:26px;background:#
 <canvas id="c" width="640" height="480"></canvas><button id="btn">▶ Jugar</button>
 <script>
 var cv=document.getElementById('c'),x=cv.getContext('2d'),W=640,H=480;
+var DIF='__DIFICULTAD__';var NBOTS=DIF==='facil'?2:DIF==='dificil'?5:3;
 var jugando=false,serp,bots,comida,dir,dirNueva,puntos,frame;
 var COLORES=['#69f0ae','#40c4ff','#ff80ab','#ffd740','#b388ff'];
 function nuevaSerp(px,py,color,esBot){var s=[];for(var i=0;i<8;i++)s.push({x:px-i*12,y:py});
 return{seg:s,color:color,bot:!!esBot,dir:{x:1,y:0},largo:8}}
 function ponerComida(){comida=[];for(var i=0;i<70;i++)comida.push({x:Math.random()*W,y:Math.random()*H,r:4+Math.random()*4,c:COLORES[i%5]})}
 function empezar(){serp=nuevaSerp(160,240,COLORES[0]);dir={x:1,y:0};dirNueva=dir;
-bots=[nuevaSerp(480,110,COLORES[1],1),nuevaSerp(480,370,COLORES[2],1),nuevaSerp(320,80,COLORES[3],1)];
+bots=[];for(var bi=0;bi<NBOTS;bi++)bots.push(nuevaSerp(140+bi*110,80+(bi%3)*160,COLORES[1+bi%4],1));
 ponerComida();puntos=0;frame=0;jugando=true;document.getElementById('btn').textContent='↻ Reiniciar';loop()}
 function mover(s,d){var cab={x:s.seg[0].x+d.x*6,y:s.seg[0].y+d.y*6};
 cab.x=(cab.x+W)%W;cab.y=(cab.y+H)%H;s.seg.unshift(cab);
@@ -126,8 +135,15 @@ x.fillStyle='#fff';x.font='bold 22px sans-serif';x.fillText('⭐ '+puntos+'  �
 function loop(){if(!jugando)return;frame++;
 if(dirNueva.x!==-dir.x||dirNueva.y!==-dir.y)dir=dirNueva;
 if(frame%2===0){mover(serp,dir);comer(serp,true);
-bots.forEach(function(b){if(frame%36===0){var d=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}][Math.floor(Math.random()*4)];
-if(d.x!==-b.dir.x||d.y!==-b.dir.y)b.dir=d}mover(b,b.dir);comer(b,false)});
+bots.forEach(function(b){
+if(DIF==='dificil'&&frame%10===0&&comida.length){var f=comida[0],bd=1e18;
+comida.forEach(function(c){var dd=(c.x-b.seg[0].x)*(c.x-b.seg[0].x)+(c.y-b.seg[0].y)*(c.y-b.seg[0].y);if(dd<bd){bd=dd;f=c}});
+var dx=f.x-b.seg[0].x,dy=f.y-b.seg[0].y;
+var d=Math.abs(dx)>Math.abs(dy)?{x:dx>0?1:-1,y:0}:{x:0,y:dy>0?1:-1};
+if(d.x!==-b.dir.x||d.y!==-b.dir.y)b.dir=d}
+else if(frame%36===0){var d2=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}][Math.floor(Math.random()*4)];
+if(d2.x!==-b.dir.x||d2.y!==-b.dir.y)b.dir=d2}
+if(DIF!=='facil'||frame%4===0){mover(b,b.dir);comer(b,false)}});
 var muere=choca(serp.seg[0],serp.seg,14)||bots.some(function(b){return choca(serp.seg[0],b.seg,0)});
 if(muere){jugando=false;document.getElementById('info').textContent='💥 ¡Chocaste! Puntos: '+puntos+' · Largo: '+serp.largo;dibujar();return}
 document.getElementById('info').textContent='⭐ '+puntos+' puntos · 📏 largo '+serp.largo}
@@ -151,11 +167,12 @@ button{font-size:19px;padding:11px 28px;border:0;border-radius:26px;background:#
 <canvas id="c" width="480" height="480"></canvas><button id="btn">▶ Jugar</button>
 <script>
 var cv=document.getElementById('c'),x=cv.getContext('2d'),N=20,T=24;
+var DIF='__DIFICULTAD__';var VEL0=DIF==='facil'?220:DIF==='dificil'?120:170;var VELMIN=DIF==='facil'?110:DIF==='dificil'?55:75;
 var jugando=false,serp,dir,dirNueva,manzana,puntos,vel,ultimo,record=+localStorage.getItem('vibrecord')||0;
 function ponerManzana(){do{manzana={x:Math.floor(Math.random()*N),y:Math.floor(Math.random()*N)}}
 while(serp.some(function(s){return s.x===manzana.x&&s.y===manzana.y}))}
 function empezar(){serp=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];dir={x:1,y:0};dirNueva=dir;
-puntos=0;vel=170;ultimo=0;ponerManzana();jugando=true;
+puntos=0;vel=VEL0;ultimo=0;ponerManzana();jugando=true;
 document.getElementById('btn').textContent='↻ Reiniciar';requestAnimationFrame(loop)}
 function dibujar(){x.clearRect(0,0,480,480);
 x.fillStyle='#2c4d2c';for(var i=0;i<N;i++)for(var j=0;j<N;j++)if((i+j)%2===0)x.fillRect(i*T,j*T,T,T);
@@ -169,7 +186,7 @@ if(cab.x<0||cab.y<0||cab.x>=N||cab.y>=N||serp.some(function(s){return s.x===cab.
 jugando=false;if(puntos>record){record=puntos;localStorage.setItem('vibrecord',record)}
 document.getElementById('info').textContent='💥 Fin · 🍎 '+puntos+' · Récord: '+record;dibujar();return}
 serp.unshift(cab);
-if(cab.x===manzana.x&&cab.y===manzana.y){puntos++;vel=Math.max(75,vel-5);ponerManzana()}
+if(cab.x===manzana.x&&cab.y===manzana.y){puntos++;vel=Math.max(VELMIN,vel-5);ponerManzana()}
 else serp.pop();
 document.getElementById('info').textContent='🍎 '+puntos+' manzanas · 📏 largo '+serp.length+' · 🏆 '+record;
 dibujar()}
@@ -185,3 +202,16 @@ document.getElementById('btn').onclick=empezar;
 serp=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];manzana={x:14,y:10};puntos=0;dibujar();
 </script></body></html>` },
 };
+
+export const DIFICULTADES = ['facil', 'normal', 'dificil'];
+export function normalizarDificultad(input = '') {
+  const t = String(input).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/\bfacil\b/.test(t)) return 'facil';
+  if (/\bdificil\b/.test(t)) return 'dificil';
+  return 'normal';
+}
+export function juegoConDificultad(clave, dificultad = 'normal') {
+  const juego = JUEGOS_HTML[clave];
+  const dif = DIFICULTADES.includes(dificultad) ? dificultad : 'normal';
+  return { ...juego, dificultad: dif, html: juego.html.replaceAll('__DIFICULTAD__', dif) };
+}

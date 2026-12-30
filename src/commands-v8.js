@@ -10,7 +10,9 @@
 //   sharp lanczos x2/x4 + sharpen + normalize y se dice claro (no es IA).
 // - personaje: text.pollinations.ai GET -> 200 OK sin key (como v4).
 import { config } from './config.js';
-import { JUEGOS_HTML } from './games-html.js';
+import { juegoConDificultad, normalizarDificultad } from './games-html.js';
+import { crearPartidaUno, jugarCartaUno, robarUno } from './uno-chat.js';
+import { ownerJid } from './config.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const need = (input, ej) => { if (!input) throw new Error(`Ejemplo: *${p}${ej}*`); return input; };
@@ -146,18 +148,33 @@ cmd(['reconocer', 'quees', 'describe'], async ({ reply, sock, message, downloadQ
   await reply({ text: `👁️ ${texto}` });
 });
 
-// Juegos HTML interactivos: se envian como documento .html descargable
-// y se juegan en el celular (touch), estilo mini ventana de WhatsApp.
-const juegoHtml = (clave) => async ({ reply }) => {
-  const juego = JUEGOS_HTML[clave];
+// Juegos HTML interactivos: documento .html descargable, jugable en
+// el celular. Dificultad opcional: facil|normal|dificil (default normal).
+// /uno @usuario crea en cambio una partida 1v1 por chat (manos por DM).
+const juegoHtml = (clave) => async ({ input, reply }) => {
+  const juego = juegoConDificultad(clave, normalizarDificultad(input));
   await reply({
     document: Buffer.from(juego.html),
     mimetype: 'text/html',
-    fileName: `${clave}.html`,
-    caption: `🎮 *${juego.nombre}*\nDescarga el archivo y ábrelo para jugar en tu celular.\n🤖 ${config.botName}`,
+    fileName: `${clave}-${juego.dificultad}.html`,
+    caption: `🎮 *${juego.nombre}* · dificultad *${juego.dificultad}*\nDescarga el archivo y ábrelo para jugar. Dificultad: *${p}${clave} facil|normal|dificil*\n🤖 ${config.botName}`,
   });
 };
-cmd(['uno'], juegoHtml('uno'));
+const remitente = (message) => message.key.participant || (message.key.fromMe ? ownerJid : message.key.remoteJid);
+cmd(['uno'], async (ctx) => {
+  const mencionado = ctx.mentions?.[0];
+  if (mencionado) {
+    await crearPartidaUno(ctx.sock, ctx.jid, remitente(ctx.message), mencionado);
+    return;
+  }
+  await juegoHtml('uno')(ctx);
+});
+cmd(['unocarta'], async ({ sock, jid, message, input }) => {
+  await jugarCartaUno(sock, jid, remitente(message), input);
+});
+cmd(['unorobar'], async ({ sock, jid, message }) => {
+  await robarUno(sock, jid, remitente(message));
+});
 cmd(['gd', 'geometrydash'], juegoHtml('gd'));
 cmd(['snakeio'], juegoHtml('snakeio'));
 cmd(['viborita', 'serpiente'], juegoHtml('viborita'));
