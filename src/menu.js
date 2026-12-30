@@ -19,7 +19,7 @@ export function menuText(state = 'conectado') {
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +950 · ✎ Prefijo » *${p}*
+│✧ Comandos » +980 · ✎ Prefijo » *${p}*
 ╰─────────────────
 • :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}play • ${p}play5 • ${p}playaudio • ${p}mp4* > ✦ YouTube
@@ -55,6 +55,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}suertedeldia • ${p}horamundial • ${p}tareas • ${p}armarequipos* > ✦ +80 nuevos livianos
 ᰔᩚ *${p}numerooculto • ${p}quizgrupo • ${p}versus • ${p}historialoca • ${p}carrera* > ✦ Juegos de grupo
 ᰔᩚ *${p}glitch • ${p}vaporwave • ${p}uwu • ${p}pomodoro • ${p}ideavideo* > ✦ Estilos y generadores
+ᰔᩚ *${p}emojiquiz • ${p}cazatesoro • ${p}encuestaflash • ${p}perfilanime • ${p}textoneon* > ✦ Grupo y estilo
 ᰔᩚ *${p}ocr • ${p}transcribir* (cita media) · *${p}anime • ${p}manga • ${p}futbol • ${p}wallpaper • ${p}titulares* > ✦ APIs
 • :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
 ᰔᩚ *bot on • bot off* > ✦ Prende/apaga el bot en este chat

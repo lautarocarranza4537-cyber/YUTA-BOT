@@ -1,0 +1,47 @@
+// Cocardo Bot v12: estilo, juegos de grupo y generadores.
+// 100% local, sin APIs/claves/red. Estado acotado con TTL.
+import { randomInt } from 'node:crypto';
+import { config } from './config.js';
+const p={toString:()=>config.prefix,[Symbol.toPrimitive]:()=>config.prefix,get length(){return config.prefix.length}};
+const pick=a=>a[randomInt(a.length)];
+const need=(i,e)=>{if(!i?.trim())throw new Error(`Ejemplo: *${p}${e}*`);return i.trim().slice(0,300)};
+const nombre=m=>m?.pushName||'Jugador';
+export const V12_COMMANDS={};
+const cmd=(n,f)=>{for(const x of [].concat(n))V12_COMMANDS[x]=f};
+const estado=new Map();
+const guardar=(jid,v)=>{estado.delete(jid);if(estado.size>=80)estado.delete(estado.keys().next().value);estado.set(jid,{...v,vence:Date.now()+20*60e3})};
+const leer=(jid,t)=>{const e=estado.get(jid);if(!e||Date.now()>e.vence){estado.delete(jid);return null}return e.tipo===t?e:null};
+
+cmd(['ruletafrases','fraseruleta'],async({reply})=>reply({text:`🎡 ${pick(['Hoy es tu día de brillar ✨','La suerte te guiña un ojo 😉','Modo épico activado 🔥','Un paso más y llegas 🚀','Cocardo cree en ti 🌴','Energía al 1000% ⚡'])}`}));
+cmd(['batallaemojis','guerraemojis'],async({reply,input,message})=>{const a=need(input,'batallaemojis 🐉 vs 🦖').split(/\s+vs\s+/i);const x=a[0]||'🐉',y=a[1]||'🦖';const px=randomInt(101),py=randomInt(101);await reply({text:`⚔️ *Batalla de emojis*\n${x} poder ${px}\n${y} poder ${py}\n🏆 Gana ${px===py?'nadie, empate':px>py?x:y}`})});
+cmd(['emojiquiz','adivinaemoji'],async({jid,reply})=>{const q=pick([['🦁👑','El Rey León'],['🕷️🧑','Spider-Man'],['🧙‍♂️💍','El Señor de los Anillos'],['🚢🧊','Titanic'],['🐼🥋','Kung Fu Panda'],['⚡🧹','Harry Potter']]);guardar(jid,{tipo:'emoji',respuesta:q[1].toLowerCase()});await reply({text:`🎬 *Emoji Quiz*\n${q[0]}\nResponde con *${p}respuestaemoji <nombre>*`})});
+cmd(['respuestaemoji'],async({jid,reply,input,message})=>{const e=leer(jid,'emoji');if(!e)throw new Error(`Empieza con *${p}emojiquiz*`);const ok=need(input,'respuestaemoji Titanic').toLowerCase().includes(e.respuesta.split(' ').at(-1));if(ok)estado.delete(jid);await reply({text:ok?`🏆 ¡${nombre(message)} acertó!`:'❌ No es esa, sigue intentando.'})});
+cmd(['sorteoexpress','sorteoflash'],async({reply,input})=>{const xs=need(input,'sorteoexpress Ana, Luis, Mia').split(',').map(x=>x.trim()).filter(Boolean).slice(0,50);if(xs.length<2)throw new Error('Pon al menos 2 nombres separados por coma.');await reply({text:`🎁 *Sorteo express*\nParticipan: ${xs.join(', ')}\n🏆 Ganador: *${pick(xs)}*`})});
+cmd(['encuestaflash','votacionflash'],async({jid,reply,input})=>{const q=need(input,'encuestaflash ¿Pizza o hamburguesa?');guardar(jid,{tipo:'voto',q,si:0,no:0,votantes:new Set()});await reply({text:`🗳️ *${q}*\nVota con *${p}voto si* o *${p}voto no*\nResultado: *${p}resultadovoto*`})});
+cmd(['voto'],async({jid,reply,input,message})=>{const e=leer(jid,'voto');if(!e)throw new Error(`Empieza con *${p}encuestaflash <pregunta>*`);const id=message?.key?.participant||message?.key?.remoteJid;if(e.votantes.has(id))throw new Error('Ya votaste.');const v=need(input,'voto si').toLowerCase();if(!['si','sí','no'].includes(v))throw new Error(`Usa *${p}voto si* o *${p}voto no*`);e.votantes.add(id);v==='no'?e.no++:e.si++;await reply({text:`✅ Voto registrado. Sí ${e.si} · No ${e.no}`})});
+cmd(['resultadovoto'],async({jid,reply})=>{const e=leer(jid,'voto');if(!e)throw new Error('No hay votación activa.');await reply({text:`🗳️ *${e.q}*\n✅ Sí: ${e.si}\n❌ No: ${e.no}`})});
+cmd(['duelodados','dadosduelo'],async({reply,input})=>{const a=need(input,'duelodados Ana vs Luis').split(/\s+vs\s+/i);const x=1+randomInt(6),y=1+randomInt(6);await reply({text:`🎲 ${a[0]} sacó *${x}*\n🎲 ${a[1]||'Rival'} sacó *${y}*\n${x===y?'🤝 Empate':`🏆 Gana *${x>y?a[0]:a[1]}*`}`})});
+cmd(['cazatesoro','tesoro'],async({jid,reply})=>{guardar(jid,{tipo:'tesoro',n:1+randomInt(9),intentos:3});await reply({text:`🏴‍☠️ *Caza del tesoro*\nHay 9 cofres. Tienes 3 intentos.\nAbre uno con *${p}cofre <1-9>*`})});
+cmd(['cofre'],async({jid,reply,input,message})=>{const e=leer(jid,'tesoro');if(!e)throw new Error(`Empieza con *${p}cazatesoro*`);const n=parseInt(input);if(!(n>=1&&n<=9))throw new Error('Elige del 1 al 9.');if(n===e.n){estado.delete(jid);await reply({text:`💎 ¡${nombre(message)} encontró el tesoro!`});return}e.intentos--;if(!e.intentos){estado.delete(jid);await reply({text:`💀 Sin intentos. Estaba en el cofre ${e.n}.`});return}await reply({text:`📦 Vacío. Quedan ${e.intentos} intento(s).`})});
+cmd(['rankinggrupo','topgrupo'],async({reply,input})=>{const xs=need(input,'rankinggrupo Ana, Luis, Mia').split(',').map(x=>x.trim()).filter(Boolean).slice(0,20);const r=xs.map(x=>[x,randomInt(1001)]).sort((a,b)=>b[1]-a[1]);await reply({text:`🏆 *Ranking Cocardo*\n${r.map((x,i)=>`${i+1}. ${x[0]} — ${x[1]} pts`).join('\n')}`})});
+cmd(['retoflash'],async({reply})=>reply({text:`⚡ *Reto flash:* ${pick(['manda tu sticker más raro','di una palabra sin la letra A','adivina una canción con 3 emojis','manda una foto de algo rojo','cuenta un chiste en 10 segundos'])}`}));
+cmd(['perfilanime'],async({reply,message})=>reply({text:`🌸 *Perfil anime de ${nombre(message)}*\nClase: ${pick(['Espadachín','Mago','Ninja','Pirata','Cazador'])}\nElemento: ${pick(['Fuego 🔥','Agua 💧','Rayo ⚡','Sombra 🌑','Luz ✨'])}\nPoder: ${randomInt(10001)}/10000\nFrase: “${pick(['No me rindo','Mi camino es mío','Aún puedo más','Por mis amigos'])}”`}));
+cmd(['cartapoder'],async({reply,input})=>{const n=need(input,'cartapoder Goku');await reply({text:`🃏 *${n}*\n⚔️ Ataque ${randomInt(101)} · 🛡️ Defensa ${randomInt(101)}\n⚡ Velocidad ${randomInt(101)} · ✨ Suerte ${randomInt(101)}\nRareza: ${pick(['Común','Rara','Épica','Legendaria 🌟','Mítica 🔮'])}`})});
+cmd(['escudogamer','logogamer'],async({reply,input})=>{const n=need(input,'escudogamer Cocardo');await reply({text:`${pick(['🛡️','⚔️','🐉','👑','🔥'])}【 ${n.toUpperCase()} 】${pick(['🛡️','⚔️','🐉','👑','🔥'])}\n${pick(['★ ★ ★','✦ ✦ ✦','◆ ◆ ◆'])}`})});
+cmd(['bioanime'],async({reply,input})=>{const n=need(input,'bioanime Jonathan');await reply({text:`🌸 ${n} 🌸\n${pick(['Soñador','Guerrero','Leyenda','Viajero'])} de corazón · Modo ${pick(['épico','kawaii','oscuro','legendario'])} ✨`})});
+cmd(['firmaascii'],async({reply,input})=>{const n=need(input,'firmaascii Cocardo');await reply({text:`╭─✦ ${n} ✦─╮\n│  🌴 Cocardo Bot  │\n╰─✦ ${'─'.repeat(Math.min(14,n.length+4))} ✦─╯`})});
+cmd(['marcofoto'],async({reply,input})=>{const n=need(input,'marcofoto Mi foto');await reply({text:`╔════════════╗\n║ 📸 ${n}\n╚════════════╝`})});
+const estilo=(n,fn)=>cmd(n,async({reply,input})=>reply({text:fn(need(input,`${[].concat(n)[0]} hola`))}));
+estilo(['textoneon'],t=>`💜✨ ${t.split('').join(' ')} ✨💜`);
+estilo(['textofuego','fuego'],t=>`🔥 ${t.toUpperCase()} 🔥`);
+estilo(['textosombra','sombra'],t=>`🌑 ${t} 🌑`);
+estilo(['degradado'],t=>`🟪🟦🟩 ${t} 🟩🟦🟪`);
+estilo(['lluviaemojis'],t=>`✨🌧️ ${t} 🌧️✨`);
+estilo(['confeti'],t=>`🎉🎊 ${t} 🎊🎉`);
+estilo(['fuegosartificiales'],t=>`🎆✨ ${t} ✨🎆`);
+estilo(['modoepico','epico'],t=>`⚔️🔥【 ${t.toUpperCase()} 】🔥⚔️`);
+cmd(['titulogamer'],async({reply,input})=>{const n=need(input,'titulogamer Jonathan');await reply({text:`👑 ${n}, ${pick(['el Invencible','la Leyenda','el Cazador de Anomalías','el Rey del Ascensor','el Turbo'])}`})});
+cmd(['apodoanime'],async({reply,input})=>{const n=need(input,'apodoanime Jonathan');await reply({text:`🌸 Apodo anime: *${n}-${pick(['chan','kun','senpai','sama','sensei'])}*`})});
+cmd(['escudoclan'],async({reply,input})=>{const n=need(input,'escudoclan Cocardo');await reply({text:`🛡️ Clan *${n}*\nLema: “${pick(['Nunca retroceder','Juntos hasta el final','La noche es nuestra','Sin miedo'])}”\nNivel ${1+randomInt(100)} · Poder ${randomInt(100001)}`})});
+cmd(['batallaanimales'],async({reply})=>{const a=pick(['🦁 León','🐺 Lobo','🐉 Dragón','🦅 Águila','🐯 Tigre']),b=pick(['🦁 León','🐺 Lobo','🐉 Dragón','🦅 Águila','🐯 Tigre']);await reply({text:`⚔️ ${a} vs ${b}\n🏆 Gana ${pick([a,b])}`})});
+cmd(['dadohistoria'],async({reply})=>reply({text:`🎲 Historia: ${pick(['Un héroe','Una ninja','Un pirata','Un robot'])} ${pick(['encontró un mapa','abrió una puerta secreta','despertó un dragón','perdió su espada'])} ${pick(['en la luna 🌙','bajo el mar 🌊','en un ascensor 👁️','en la selva 🌴'])}.`}));

@@ -21,6 +21,7 @@ import { V8_COMMANDS } from './commands-v8.js';
 import { V9_COMMANDS } from './commands-v9.js';
 import { V10_COMMANDS } from './commands-v10.js';
 import { V11_COMMANDS } from './commands-v11.js';
+import { V12_COMMANDS } from './commands-v12.js';
 import { crearBackup, restaurarBackup, listarBackups } from './backup.js';
 import {
   resolverVideoTikTok, buscarStickersTikTok, descargarStickerTikTok, MAX_STICKERS_TT,
@@ -825,6 +826,8 @@ const DOWNLOAD_COMMANDS = {
 };
 
 let _allCommands = null;
+let _allCommandsSet = null;
+const ALL_SET = () => _allCommandsSet ??= new Set(ALL_COMMANDS());
 const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(DOWNLOAD_COMMANDS),
   ...Object.keys(EXTRA_COMMANDS),
@@ -837,6 +840,7 @@ const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(V9_COMMANDS),
   ...Object.keys(V10_COMMANDS),
   ...Object.keys(V11_COMMANDS),
+  ...Object.keys(V12_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
@@ -859,6 +863,7 @@ function distancia(a, b) {
 }
 function sugerencia(command) {
   const ordenados = ALL_COMMANDS()
+    .filter((c) => Math.abs(c.length - command.length) <= 3)
     .map((c) => [distancia(command, c), c])
     .sort((a, b) => a[0] - b[0]);
   return ordenados[0][0] <= 3 ? ordenados[0][1] : null;
@@ -924,7 +929,7 @@ function interpretarCocardo(text) {
   if (mapa[primera]) {
     return { command: mapa[primera], input: sinUrl.slice(primera.length).trim() };
   }
-  if (ALL_COMMANDS().includes(primera)) {
+  if (ALL_SET().has(primera)) {
     return { command: primera, input: sinUrl.slice(primera.length).trim() };
   }
   return { command: 'ia', input: orden };
@@ -1010,7 +1015,7 @@ export async function handleCommand(sock, message, getState) {
   const [rawCommand, ...rest] = body.split(/\s+/);
   let command = (rawCommand || '').toLowerCase();
   const sinAcentos = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  if (command && !ALL_COMMANDS().includes(command)) {
+  if (command && !ALL_SET().has(command)) {
     const equivalente = ALL_COMMANDS().find((c) => sinAcentos(c) === sinAcentos(command));
     if (equivalente) command = equivalente;
   }
@@ -1082,6 +1087,15 @@ export async function handleCommand(sock, message, getState) {
     }
     if (V11_COMMANDS[command]) {
       await V11_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: getContext(message).mentionedJid || [],
+        quotedParticipant: getContext(message).participant || '',
+      });
+      return true;
+    }
+    if (V12_COMMANDS[command]) {
+      await V12_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
@@ -1569,7 +1583,7 @@ export async function handleCommand(sock, message, getState) {
           tagall: 'Menciona a todos en el grupo (solo grupos).',
           encuesta: 'Encuesta en el grupo. Ej: *' + p + 'encuesta* ¿Pizza o empanadas? | Pizza | Empanadas',
         };
-        const existe = ALL_COMMANDS().includes(buscado);
+        const existe = ALL_SET().has(buscado);
         await reply({ text: DESCRIPCIONES[buscado]
           ? `📖 *${p}${buscado}*: ${DESCRIPCIONES[buscado]}`
           : existe
