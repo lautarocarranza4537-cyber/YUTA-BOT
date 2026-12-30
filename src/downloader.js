@@ -528,14 +528,16 @@ export function esTikTok(url) {
   } catch { return false; }
 }
 const tikwmCache = new Map();
-async function tikwmDatos(url) {
+async function tikwmDatos(url, signal) {
   const cached = tikwmCache.get(url);
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.data;
   const res = await fetch(
     `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`,
     {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
-      signal: AbortSignal.timeout(10_000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+        : AbortSignal.timeout(10_000),
     },
   );
   if (!res.ok) throw new Error(`tikwm ${res.status}`);
@@ -561,15 +563,17 @@ async function tiktokInfoRapida(url) {
  * Stream de TikTok vía tikwm (video sin marca de agua o música).
  * Devuelve null si no es TikTok; lanza si tikwm falla (fallback yt-dlp).
  */
-export async function openTikTokFast(rawUrl, { type = 'video' } = {}) {
+export async function openTikTokFast(rawUrl, { type = 'video', signal, bypassLimit = false } = {}) {
   const url = assertPublicUrl(rawUrl);
   if (!esTikTok(url)) return null;
-  if (activeStreams >= config.maxConcurrentStreams) {
+  // bypassLimit: en la carrera en paralelo convive un instante con el
+  // yt-dlp de la misma descarga; al ganar una fuente se cancela la otra.
+  if (!bypassLimit && activeStreams >= config.maxConcurrentStreams) {
     const error = new Error('Ya hay descargas en curso, espera a que termine una.');
     error.status = 429;
     throw error;
   }
-  const d = await tikwmDatos(url);
+  const d = await tikwmDatos(url, signal);
   const mediaUrl = type === 'audio' ? d.music : (d.hdplay || d.play);
   if (!mediaUrl) throw new Error('tikwm sin ese tipo de media');
   assertPublicUrl(mediaUrl);
@@ -578,7 +582,9 @@ export async function openTikTokFast(rawUrl, { type = 'video' } = {}) {
       'user-agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
       referer: 'https://www.tiktok.com/',
     },
-    signal: AbortSignal.timeout(config.streamTimeoutMs),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(config.streamTimeoutMs)])
+      : AbortSignal.timeout(config.streamTimeoutMs),
   });
   if (!res.ok || !res.body) throw new Error(`CDN TikTok ${res.status}`);
   activeStreams += 1;

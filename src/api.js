@@ -15,14 +15,12 @@
 import express from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
-import { Readable } from 'node:stream';
 import {
-  getInfo, searchYouTube, openStream, openMediaFireStream,
-  getActiveStreams, safeFilename, YOUTUBE_CLIENT_SETS,
-  openYouTubeAudioFast, openTikTokFast, MAX_AUDIO_BYTES,
+  getInfo, searchYouTube, openMediaFireStream,
+  getActiveStreams, safeFilename, MAX_AUDIO_BYTES,
 } from './downloader.js';
 import { Transform } from 'node:stream';
-import { openProviderStream, openEsdeathStream, openAlyacoreStream, openInvidiousStream, openScraperStream } from './providers.js';
+import { openParallelStream } from './providers.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -134,194 +132,129 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
     req.on('close', () => cancelacion.abort());
 
     try {
-      // Primero la info: sirve para nombrar el archivo y frenar a tiempo
-      // lo que sea demasiado largo o pesado para WhatsApp/Render.
-      let info = null;
-      if (type !== 'file' && req.query.fast !== '1') {
-        info = await getInfo(url).catch(() => null);
-        if (info?.duration && info.duration > config.maxDurationSec) {
-          return res.status(413).json({
-            ok: false,
-            error: `Dura más de ${Math.round(config.maxDurationSec / 60)} minutos.`,
-          });
-        }
-        if (info?.filesize && info.filesize > maxMb * 1024 * 1024) {
-          return res.status(413).json({
-            ok: false,
-            error: type === 'audio'
-              ? `Esa canción pesa más de 20 MB, el límite de play.`
-              : `Pesa más de ${maxMb} MB, el límite configurado.`,
-          });
-        }
-        // Estimación por duración para audio (96-128 kbps ≈ 16 KB/s).
-        if (type === 'audio' && info?.duration && info.duration * 16 * 1024 > MAX_AUDIO_BYTES) {
-          return res.status(413).json({
-            ok: false,
-            error: 'Esa canción es demasiado larga: supera los 20 MB de límite de play.',
-          });
-        }
-      }
-
-      const contentType = type === 'audio' ? 'audio/ogg; codecs=opus' : 'video/mp4';
-
-      // Esperar el primer byte antes de responder: si yt-dlp falla al
-      // arrancar, se prueba el siguiente conjunto de clientes de
-      // YouTube y recién al final los proveedores de respaldo.
-      const waitFirstChunk = (opened, timeoutMs = 75_000) => new Promise((resolve) => {
-        let settled = false;
-        const settle = (chunk) => {
-          if (settled) return;
-          settled = true;
-          resolve(chunk);
-        };
-        opened.stream.once('data', (chunk) => {
-          opened.stream.pause();
-          settle(chunk);
-        });
-        opened.stream.once('end', () => settle(null));
-        opened.stream.once('error', () => settle(null));
-        cancelacion.signal.addEventListener('abort', () => { opened.kill(); settle(null); }, { once: true });
-        opened.done.then(() => setTimeout(() => settle(null), 250));
-        // Si en 75 s no llega ni un byte, se abandona ese intento
-        // en vez de dejar la petición colgada 10 minutos.
-        setTimeout(() => settle(null), timeoutMs).unref?.();
-      });
-
-      let opened = null;
-      let firstChunk = null;
-      let stderr = '';
-      const attempts = type === 'file'
-        ? [null]
-        : YOUTUBE_CLIENT_SETS.slice(0, 3);
-      for (const clients of attempts) {
-        if (clients === attempts[0] && type !== 'file') {
-          // Ruta rápida TikTok (tikwm): primer byte en ~3 s vs ~8 s
-          // de yt-dlp en Render. Si no entrega en 12 s, yt-dlp.
-          try {
-            opened = await openTikTokFast(url, { type });
-          } catch { opened = null; }
-          if (opened) {
-            firstChunk = await waitFirstChunk(opened, 12_000);
-            if (firstChunk) break;
-            opened.kill();
-            opened = null;
-          }
-        }
-        // Sin ruta rápida Innertube para audio: googlevideo corta
-        // en ~1 MB sin PO token y la canción llegaba cortada
-        // (medido 2026-12-29: 0.82 MB de 3.4 MB en 1.6 s).
-        // yt-dlp con cookies entrega el audio completo.
-        opened = type === 'file'
-          ? await openMediaFireStream(url)
-          : openStream(url, { type, clients });
-        firstChunk = await waitFirstChunk(opened);
-        if (firstChunk) break;
-        // Matar ANTES de esperar done: si el intento se colgó sin dar
-        // ni un byte, done no resuelve hasta el timeout de 10 min.
-        opened.kill();
-        ({ stderr } = await opened.done);
-        // Si el error no es de bloqueo, reintentar con otro cliente
-        // no ayuda (privado, borrado, no soportado…).
-        if (!/bloqueó|anti-bot|privado|iniciar sesión/i.test(stderr || '')) break;
-      }
-
-      const filename = type === 'file'
-        ? opened.filename
-        : safeFilename(opened.title || info?.title || 'descarga',
-          opened.ext || (type === 'audio' ? 'ogg' : 'mp4'));
-      const finalContentType = opened.contentType || contentType;
-
-      if (!firstChunk) {
-        let fallback = null;
-        if (type !== 'file' && !cancelacion.signal.aborted) {
-          for (const abrir of [openScraperStream, openAlyacoreStream, openEsdeathStream, openInvidiousStream, openProviderStream]) {
-            if (cancelacion.signal.aborted) break;
-            fallback = await abrir(url, { type, signal: cancelacion.signal }).catch(() => null);
-            if (fallback) break;
-          }
-        }
-        if (cancelacion.signal.aborted) {
-          fallback?.stream?.cancel?.().catch(() => {});
-          return undefined;
-        }
-        if (!fallback) {
-          return res.status(502).json({
-            ok: false,
-            error: stderr || 'La plataforma no entregó el archivo. Prueba con otro enlace.',
-          });
-        }
-        const fallbackName = safeFilename(
-          fallback.title || info?.title || 'descarga',
-          type === 'audio' ? 'ogg' : 'mp4',
-        );
-        res.setHeader('Content-Type', finalContentType);
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename*=UTF-8''${encodeURIComponent(fallbackName)}`,
-        );
-        res.setHeader('Cache-Control', 'no-store');
-        if (fallback.title || info?.title) {
-          res.setHeader('X-Title', encodeURIComponent(fallback.title || info.title));
-        }
-        if (fallback.contentLength) res.setHeader('Content-Length', fallback.contentLength);
-        const fallbackStream = Readable.fromWeb(fallback.stream);
-        let enviadosFallback = 0;
-        const topeFallback = new Transform({
+      const maxBytes = maxMb * 1024 * 1024;
+      // Tope duro de bytes en streaming, sea cual sea la fuente ganadora.
+      const crearTope = (alSuperar) => {
+        let enviados = 0;
+        return new Transform({
           transform(chunk, _enc, cb) {
-            enviadosFallback += chunk.length;
-            if (enviadosFallback > maxMb * 1024 * 1024) {
-              fallbackStream.destroy();
-              cb(new Error(`Supera el límite de ${maxMb} MB.`));
+            enviados += chunk.length;
+            if (enviados > maxBytes) {
+              alSuperar?.();
+              cb(new Error(type === 'audio' && !asDocument
+                ? 'Esa canción supera los 20 MB de límite de play.'
+                : `Supera el límite de ${maxMb} MB.`));
               return;
             }
             cb(null, chunk);
           },
         });
-        req.on('close', () => fallbackStream.destroy());
-        fallbackStream.on('error', () => res.destroy());
-        topeFallback.on('error', () => res.destroy());
-        fallbackStream.pipe(topeFallback).pipe(res);
+      };
+
+      if (type === 'file') {
+        // MediaFire: archivo genérico, fuera de la carrera de media.
+        const opened = await openMediaFireStream(url);
+        const firstChunk = await new Promise((resolve) => {
+          let settled = false;
+          const settle = (chunk) => { if (!settled) { settled = true; resolve(chunk); } };
+          opened.stream.once('data', (chunk) => { opened.stream.pause(); settle(chunk); });
+          opened.stream.once('end', () => settle(null));
+          opened.stream.once('error', () => settle(null));
+          cancelacion.signal.addEventListener('abort', () => { opened.kill(); settle(null); }, { once: true });
+          setTimeout(() => settle(null), 30_000).unref?.();
+        });
+        if (!firstChunk) {
+          opened.kill();
+          if (cancelacion.signal.aborted) return undefined;
+          return res.status(502).json({
+            ok: false,
+            error: 'MediaFire no entregó el archivo. Prueba con otro enlace.',
+          });
+        }
+        res.setHeader('Content-Type', opened.contentType || 'application/octet-stream');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename*=UTF-8''${encodeURIComponent(opened.filename || 'archivo')}`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        if (opened.contentLength) res.setHeader('Content-Length', opened.contentLength);
+        req.on('close', () => opened.kill());
+        opened.stream.on('error', () => res.destroy());
+        const topeFile = crearTope(() => opened.kill());
+        topeFile.on('error', () => res.destroy());
+        res.write(firstChunk);
+        opened.stream.pipe(topeFile).pipe(res);
+        opened.stream.resume();
         return undefined;
       }
 
-      res.setHeader('Content-Type', finalContentType);
+      // Carrera EN PARALELO: yt-dlp, Cobalt, todos los proveedores
+      // públicos, Invidious, AlyaCore, ES-DEATH y scraper a la vez;
+      // gana el primer archivo válido y se cancelan los perdedores.
+      // La info corre en paralelo (solo nombra y frena lo demasiado
+      // largo/pesado), ya no retrasa el arranque de la descarga.
+      const carrera = openParallelStream(url, {
+        type, signal: cancelacion.signal, maxBytes,
+      });
+      carrera.catch(() => {});
+
+      let info = null;
+      if (req.query.fast !== '1') {
+        info = await Promise.race([
+          getInfo(url).catch(() => null),
+          new Promise((r) => setTimeout(() => r(null), 8_000).unref?.()),
+        ]);
+        const rechazar = (error) => {
+          cancelacion.abort();
+          carrera.then(({ winner }) => winner?.kill?.()).catch(() => {});
+          return res.status(413).json({ ok: false, error });
+        };
+        if (info?.duration && info.duration > config.maxDurationSec) {
+          return rechazar(`Dura más de ${Math.round(config.maxDurationSec / 60)} minutos.`);
+        }
+        if (info?.filesize && info.filesize > maxBytes) {
+          return rechazar(type === 'audio'
+            ? 'Esa canción pesa más de 20 MB, el límite de play.'
+            : `Pesa más de ${maxMb} MB, el límite configurado.`);
+        }
+        // Estimación por duración para audio (96-128 kbps ≈ 16 KB/s).
+        if (type === 'audio' && info?.duration && info.duration * 16 * 1024 > MAX_AUDIO_BYTES) {
+          return rechazar('Esa canción es demasiado larga: supera los 20 MB de límite de play.');
+        }
+      }
+
+      const { winner } = await carrera;
+      if (cancelacion.signal.aborted) {
+        winner?.kill?.();
+        return undefined;
+      }
+      if (!winner) {
+        return res.status(502).json({
+          ok: false,
+          error: `Ninguna fuente entregó el ${type === 'audio' ? 'audio' : 'video'} tras probar todas en paralelo (yt-dlp, Cobalt, proveedores, Invidious…). Prueba de nuevo en un momento o con otro enlace.`,
+        });
+      }
+
+      // El título de la info/búsqueda manda sobre el del proveedor
+      // (hay proveedores con metadata mala, ej. PrinceTech).
+      const titulo = info?.title || winner.title || 'descarga';
+      const filename = safeFilename(titulo, winner.ext || (type === 'audio' ? 'ogg' : 'mp4'));
+      res.setHeader('Content-Type', winner.contentType || (type === 'audio' ? 'audio/ogg; codecs=opus' : 'video/mp4'));
       res.setHeader(
         'Content-Disposition',
         `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
       );
       res.setHeader('Accept-Ranges', 'none');
       res.setHeader('Cache-Control', 'no-store');
-      if (opened.title || info?.title) res.setHeader('X-Title', encodeURIComponent(opened.title || info.title));
-      if (opened.contentLength) res.setHeader('Content-Length', opened.contentLength);
+      res.setHeader('X-Title', encodeURIComponent(titulo));
+      res.setHeader('X-Provider', winner.provider || '?');
+      if (winner.contentLength) res.setHeader('Content-Length', winner.contentLength);
 
-      // Si el cliente corta (WhatsApp terminó, el navegador canceló),
-      // se mata yt-dlp para no gastar CPU ni ancho de banda en Render.
-      req.on('close', () => opened.kill());
-      opened.stream.on('error', () => {
-        opened.kill();
-        if (!res.headersSent) res.status(502).json({ ok: false, error: 'La descarga falló.' });
-        else res.destroy();
-      });
-      res.write(firstChunk);
-      if (type === 'audio' && !asDocument) {
-        let enviados = firstChunk.length;
-        const limite = new Transform({
-          transform(chunk, _enc, cb) {
-            enviados += chunk.length;
-            if (enviados > MAX_AUDIO_BYTES) {
-              opened.kill();
-              cb(new Error('Supera los 20 MB de límite de play.'));
-              return;
-            }
-            cb(null, chunk);
-          },
-        });
-        limite.on('error', () => res.destroy());
-        opened.stream.pipe(limite).pipe(res);
-      } else {
-        opened.stream.pipe(res);
-      }
-      opened.stream.resume();
+      req.on('close', () => winner.kill());
+      winner.stream.on('error', () => res.destroy());
+      const tope = crearTope(() => winner.kill());
+      tope.on('error', () => res.destroy());
+      winner.stream.pipe(tope).pipe(res);
       return undefined;
     } catch (error) {
       if (res.headersSent) { res.destroy(); return undefined; }

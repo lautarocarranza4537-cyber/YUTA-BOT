@@ -208,7 +208,15 @@ function mimetypeAudio(buffer) {
   if (buffer?.subarray(0, 4).toString() === 'OggS') return 'audio/ogg; codecs=opus';
   if (buffer?.subarray(0, 3).toString() === 'ID3'
     || (buffer?.[0] === 0xff && (buffer?.[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
+  // EBML = WebM/Opus (algún proveedor/Invidious puede entregarlo).
+  if (buffer?.[0] === 0x1a && buffer?.[1] === 0x45 && buffer?.[2] === 0xdf && buffer?.[3] === 0xa3) return 'audio/webm';
   return 'audio/ogg; codecs=opus';
+}
+
+function extAudio(mimetype) {
+  return mimetype === 'audio/mpeg' ? 'mp3'
+    : mimetype === 'audio/mp4' ? 'm4a'
+      : mimetype === 'audio/webm' ? 'webm' : 'ogg';
 }
 
 // ffmpeg sobre archivo temporal: los MP4 de WhatsApp traen el índice
@@ -558,7 +566,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       return sock.sendMessage(jid, {
         audio: cacheado, mimetype: mimetypeAudio(cacheado),
         ...(voz && mimetypeAudio(cacheado).startsWith('audio/ogg') ? { ptt: true } : {}),
-        fileName: safeFilename(tituloAudio || 'audio', mimetypeAudio(cacheado) === 'audio/mpeg' ? 'mp3' : mimetypeAudio(cacheado) === 'audio/mp4' ? 'm4a' : 'ogg'),
+        fileName: safeFilename(tituloAudio || 'audio', extAudio(mimetypeAudio(cacheado))),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
     }
@@ -570,10 +578,13 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   // La descarga arranca ya, en paralelo con la tarjeta.
   const inicioDescarga = Date.now();
   // Reintento automático una vez si la descarga falla al arrancar.
+  // Si la carrera en paralelo ya probó TODAS las fuentes y ninguna
+  // entregó, no se repite entera (serían otros ~90 s): se cae al
+  // fallback de SoundCloud o al error claro, según el caso.
   const descargaPromise = fetchStreamFromApi({
     url: target, type, document: asDocument, fast: Boolean(knownTitle),
   }).catch(async (error) => {
-    if (/privado|no está disponible|no es válido|red privada|Dura más|Pesa más/i.test(error.message)) throw error;
+    if (/privado|no está disponible|no es válido|red privada|Dura más|Pesa más|Ninguna fuente|supera los 20 MB|demasiado larga/i.test(error.message)) throw error;
     await new Promise((r) => setTimeout(r, 2000));
     return fetchStreamFromApi({
       url: target, type, document: asDocument, fast: Boolean(knownTitle),
@@ -753,7 +764,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       return sock.sendMessage(jid, {
         audio: { stream: salida }, mimetype: voz ? 'audio/ogg; codecs=opus' : mimeAudio,
         ...(voz ? { ptt: true } : {}),
-        fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), mimeAudio === 'audio/mpeg' ? 'mp3' : mimeAudio === 'audio/mp4' ? 'm4a' : 'ogg'),
+        fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), extAudio(mimeAudio)),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
     }
@@ -1528,13 +1539,22 @@ export async function handleCommand(sock, message, getState) {
       try {
         await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }));
       } catch (error) {
-        // Respaldo: si YouTube bloquea, la misma canción desde SoundCloud.
+        // Respaldo: si ninguna fuente entregó el audio, la misma
+        // canción desde SoundCloud. Solo por NOMBRE (como antes): con
+        // un link no hay qué buscar en SoundCloud, error claro.
         const esPlay = ['play', 'playaudio', 'yt', 'ytaudio', 'sp', 'spotify'].includes(command);
-        if (!esPlay || isUrl(input)) throw error;
+        if (!esPlay) throw error;
+        if (isUrl(input)) {
+          throw new Error(`No se pudo entregar el audio de ese link tras probar todas las fuentes en paralelo. Prueba buscándola por nombre: *${p}sc* <nombre de la canción>, o pega otro link.`);
+        }
         await reply({ text: '⚠️ YouTube no entregó el audio, lo busco en SoundCloud…' });
-        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
-          input, label: 'sc', type: 'audio', voz: Boolean(spec.voz),
-        }));
+        try {
+          await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+            input, label: 'sc', type: 'audio', voz: Boolean(spec.voz),
+          }));
+        } catch {
+          throw new Error(`YouTube no entregó el audio y SoundCloud tampoco encontró esa canción. Prueba con otro nombre o con *${p}sc* <nombre>.`);
+        }
       }
       return true;
     }
