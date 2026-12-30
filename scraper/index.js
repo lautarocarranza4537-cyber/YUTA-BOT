@@ -48,7 +48,7 @@ function ytDlpStream(url, type) {
   return new Promise((resolve) => {
     if (!tieneYtDlp) return resolve(null);
     const args = ['--no-playlist', '--no-warnings', '--no-progress',
-      '--impersonate', 'chrome', '--socket-timeout', '15',
+      '--impersonate', 'chrome', '--socket-timeout', '15', '--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=web_safari,mweb,tv',
       '-f', type === 'audio' ? 'bestaudio[ext=m4a]/bestaudio' : 'best[height<=720][ext=mp4]/best[height<=720]',
       '-o', '-', url];
     const cookies = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt';
