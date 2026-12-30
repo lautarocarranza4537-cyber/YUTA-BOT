@@ -123,6 +123,7 @@ export async function enviarBotones(sock, jid, { texto, botones }) {
         },
       }, {});
       await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+      globalThis.__cocardoAlbumes.set(msg.key.id, registro);
     }
     return 'botones';
   } catch (error) {
@@ -170,6 +171,9 @@ export async function enviarAlbum(sock, jid, medias, captionAlbum) {
       },
     }, {});
     await sock.relayMessage(jid, album.message, { messageId: album.key.id });
+    globalThis.__cocardoAlbumes = globalThis.__cocardoAlbumes || new Map();
+    const registro = { medias: lista, at: Date.now() };
+    globalThis.__cocardoAlbumes.set(album.key.id, registro);
     for (const [i, m] of lista.entries()) {
       const contenido = m.buffer ? { [m.tipo]: m.buffer } : { [m.tipo]: { url: m.url } };
       const media = await prepareWAMessageMedia(contenido, { upload: sock.waUploadToServer });
@@ -183,6 +187,7 @@ export async function enviarAlbum(sock, jid, medias, captionAlbum) {
         },
       }, {});
       await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+      globalThis.__cocardoAlbumes.set(msg.key.id, registro);
     }
     return 'album';
   } catch (error) {

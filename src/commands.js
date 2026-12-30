@@ -1065,8 +1065,8 @@ export async function handleCommand(sock, message, getState) {
         return true;
       }
       await reply({ text: `📌 Descargando imágenes de Pinterest: *${input}*…` });
-      const resultados = await pinterestBuscar(input, 10);
-      const imagenes = resultados.filter((r) => r.tipo === 'imagen').slice(0, 10);
+      const resultados = await pinterestBuscar(input, 24);
+      const imagenes = resultados.filter((r) => r.tipo === 'imagen').slice(0, 20);
       const videosPin = resultados.filter((r) => r.tipo === 'video').slice(0, 3);
       await reply({
         text: `📌 Resultado de: *${input}*\n🖼️ ${imagenes.length} imágenes en álbum${videosPin.length ? ` + ${videosPin.length} video(s)` : ''}. Toca una para verla en grande.`,
@@ -1404,7 +1404,7 @@ export async function handleCommand(sock, message, getState) {
           tiktok: 'Descarga un TikTok: *' + p + 'tt* <link>. Para buscar por nombre: *' + p + 'ttsearch* goku edit',
           sp: 'Spotify: *' + p + 'sp* <link o nombre> (portada e info de Spotify)',
           sc: 'SoundCloud: *' + p + 'sc* <link o nombre> (más rápido que play)',
-          pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 10 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
+          pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 20 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
           instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
           mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mf* <link> (también *' + p + 'mediafire*)',
           ytsearch: 'Busca en YouTube por número y eliges cuál descargar. Ej: *' + p + 'ytsearch* goku edit',
@@ -1690,6 +1690,25 @@ export async function handleCommand(sock, message, getState) {
 
       case 'sticker':
       case 's': {
+        const albumCit = globalThis.__cocardoAlbumes?.get(getContext(message).stanzaId);
+        if (albumCit?.medias?.length > 1) {
+          await reply({ text: `🎨 Haciendo ${albumCit.medias.length} stickers del álbum…` });
+          let hechos = 0;
+          for (const m of albumCit.medias.slice(0, 30)) {
+            try {
+              const buffer = m.buffer || (await descargarArchivo(m.url)).buffer;
+              const webp = await ffmpegFromBuffer(buffer, m.tipo === 'video' ? 'mp4' : 'jpg', (input) => [
+                '-hide_banner', '-loglevel', 'error', '-i', input,
+                '-frames:v', '1',
+                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba',
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '80', '-f', 'webp', 'pipe:1',
+              ]);
+              if (webp?.length) { await reply({ sticker: webp }); hechos++; }
+            } catch {}
+          }
+          await reply({ text: `✅ ${hechos} stickers del álbum listos.` });
+          return true;
+        }
         const media = await downloadQuotedMedia(sock, message);
         if (!media || !['image', 'video'].includes(media.kind)) {
           throw new Error(`Cita una imagen o un video corto y escribe *${p}sticker*.`);

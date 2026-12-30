@@ -172,9 +172,9 @@ const server = http.createServer(async (req, res) => {
     return json(401, { ok: false, error: 'API key inválida' });
   }
   const url = u.searchParams.get('url') || '';
-  if (!/^https?:\/\//.test(url) || url.length > 2048) return json(400, { ok: false, error: 'url inválida' });
   try {
 
+    if ((u.pathname === '/job' || u.pathname === '/info' || u.pathname === '/audio' || u.pathname === '/video') && (!/^https?:\/\//.test(url) || url.length > 2048)) return json(400, { ok: false, error: 'url inválida' });
     if (u.pathname === '/job') {
       const type = u.searchParams.get('type') === 'video' ? 'video' : 'audio';
       const job = await crearTrabajo(url, type);
