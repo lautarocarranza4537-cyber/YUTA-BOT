@@ -102,20 +102,28 @@ document.getElementById('btn').onclick=empezar;reset();dibujar();
 h1{margin:6px}canvas{display:block;margin:auto;background:#1b3a2a;width:100vw;max-width:640px;height:64vh;touch-action:none}
 button{font-size:19px;padding:11px 28px;border:0;border-radius:26px;background:#69f0ae;font-weight:900;margin:8px}
 #info{font-weight:800;font-size:18px}
-</style></head><body><h1>🐍 Snake.io Cocardo</h1><div id="info">Desliza el dedo para moverte · come bolitas y crece</div>
+#joy{position:fixed;left:18px;bottom:18px;width:132px;height:132px;border-radius:50%;background:#ffffff22;border:3px solid #69f0ae;touch-action:none}
+#stick{position:absolute;left:41px;top:41px;width:50px;height:50px;border-radius:50%;background:#69f0ae;box-shadow:0 3px 8px #0009}
+#turbo{position:fixed;right:18px;bottom:34px;width:92px;height:92px;border-radius:50%;background:#ff9100;color:#111;font-size:17px;touch-action:none}
+</style></head><body><h1>🐍 Snake.io Cocardo</h1><div id="info">Joystick redondo: gira a cualquier lado · come bolitas y crece</div>
 <canvas id="c" width="640" height="480"></canvas><button id="btn">▶ Jugar</button>
+<div id="joy"><div id="stick"></div></div><button id="turbo">⚡ TURBO</button>
 <script>
 var cv=document.getElementById('c'),x=cv.getContext('2d'),W=640,H=480;
 var DIF='__DIFICULTAD__';var NBOTS=DIF==='facil'?2:DIF==='dificil'?5:3;
-var jugando=false,serp,bots,comida,dir,dirNueva,puntos,frame;
+var jugando=false,serp,bots,comida,angulo,anguloMeta,puntos,frame,turbo=false;
 var COLORES=['#69f0ae','#40c4ff','#ff80ab','#ffd740','#b388ff'];
 function nuevaSerp(px,py,color,esBot){var s=[];for(var i=0;i<8;i++)s.push({x:px-i*12,y:py});
-return{seg:s,color:color,bot:!!esBot,dir:{x:1,y:0},largo:8}}
+return{seg:s,color:color,bot:!!esBot,angulo:0,anguloMeta:0,largo:8}}
 function ponerComida(){comida=[];for(var i=0;i<70;i++)comida.push({x:Math.random()*W,y:Math.random()*H,r:4+Math.random()*4,c:COLORES[i%5]})}
-function empezar(){serp=nuevaSerp(160,240,COLORES[0]);dir={x:1,y:0};dirNueva=dir;
+function empezar(){serp=nuevaSerp(160,240,COLORES[0]);angulo=0;anguloMeta=0;
 bots=[];for(var bi=0;bi<NBOTS;bi++)bots.push(nuevaSerp(140+bi*110,80+(bi%3)*160,COLORES[1+bi%4],1));
 ponerComida();puntos=0;frame=0;jugando=true;document.getElementById('btn').textContent='↻ Reiniciar';loop()}
-function mover(s,d){var cab={x:s.seg[0].x+d.x*6,y:s.seg[0].y+d.y*6};
+function girar(s){var dif=s.anguloMeta-s.angulo;
+while(dif>Math.PI)dif-=Math.PI*2;while(dif<-Math.PI)dif+=Math.PI*2;
+s.angulo+=Math.max(-0.22,Math.min(0.22,dif))}
+function mover(s,vel){girar(s);
+var cab={x:s.seg[0].x+Math.cos(s.angulo)*vel,y:s.seg[0].y+Math.sin(s.angulo)*vel};
 cab.x=(cab.x+W)%W;cab.y=(cab.y+H)%H;s.seg.unshift(cab);
 while(s.seg.length>s.largo)s.seg.pop()}
 function comer(s,esJugador){for(var i=comida.length-1;i>=0;i--){var f=comida[i],dx=s.seg[0].x-f.x,dy=s.seg[0].y-f.y;
@@ -133,17 +141,14 @@ comida.forEach(function(f){x.fillStyle=f.c;x.beginPath();x.arc(f.x,f.y,f.r,0,7);
 bots.forEach(dibujarSerp);dibujarSerp(serp);
 x.fillStyle='#fff';x.font='bold 22px sans-serif';x.fillText('⭐ '+puntos+'  📏 '+serp.largo,14,28)}
 function loop(){if(!jugando)return;frame++;
-if(dirNueva.x!==-dir.x||dirNueva.y!==-dir.y)dir=dirNueva;
-if(frame%2===0){mover(serp,dir);comer(serp,true);
+serp.anguloMeta=anguloMeta;
+if(frame%2===0){mover(serp,turbo?11:6);comer(serp,true);
 bots.forEach(function(b){
 if(DIF==='dificil'&&frame%10===0&&comida.length){var f=comida[0],bd=1e18;
 comida.forEach(function(c){var dd=(c.x-b.seg[0].x)*(c.x-b.seg[0].x)+(c.y-b.seg[0].y)*(c.y-b.seg[0].y);if(dd<bd){bd=dd;f=c}});
-var dx=f.x-b.seg[0].x,dy=f.y-b.seg[0].y;
-var d=Math.abs(dx)>Math.abs(dy)?{x:dx>0?1:-1,y:0}:{x:0,y:dy>0?1:-1};
-if(d.x!==-b.dir.x||d.y!==-b.dir.y)b.dir=d}
-else if(frame%36===0){var d2=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}][Math.floor(Math.random()*4)];
-if(d2.x!==-b.dir.x||d2.y!==-b.dir.y)b.dir=d2}
-if(DIF!=='facil'||frame%4===0){mover(b,b.dir);comer(b,false)}});
+b.anguloMeta=Math.atan2(f.y-b.seg[0].y,f.x-b.seg[0].x)}
+else if(frame%36===0){b.anguloMeta=Math.random()*Math.PI*2}
+if(DIF!=='facil'||frame%4===0){mover(b,6);comer(b,false)}});
 var muere=choca(serp.seg[0],serp.seg,14)||bots.some(function(b){return choca(serp.seg[0],b.seg,0)});
 if(muere){jugando=false;document.getElementById('info').textContent='💥 ¡Chocaste! Puntos: '+puntos+' · Largo: '+serp.largo;dibujar();return}
 document.getElementById('info').textContent='⭐ '+puntos+' puntos · 📏 largo '+serp.largo}
@@ -152,9 +157,28 @@ var tx=0,ty=0;
 cv.addEventListener('touchstart',function(e){tx=e.touches[0].clientX;ty=e.touches[0].clientY},{passive:true});
 cv.addEventListener('touchmove',function(e){e.preventDefault();
 var dx=e.touches[0].clientX-tx,dy=e.touches[0].clientY-ty;
-if(Math.abs(dx)+Math.abs(dy)>24){dirNueva=Math.abs(dx)>Math.abs(dy)?{x:dx>0?1:-1,y:0}:{x:0,y:dy>0?1:-1};tx=e.touches[0].clientX;ty=e.touches[0].clientY}},{passive:false});
-document.addEventListener('keydown',function(e){var m={ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0}};
-if(m[e.key]){e.preventDefault();dirNueva=m[e.key]}});
+if(Math.abs(dx)+Math.abs(dy)>14){anguloMeta=Math.atan2(dy,dx);tx=e.touches[0].clientX;ty=e.touches[0].clientY}},{passive:false});
+document.addEventListener('keydown',function(e){var m={ArrowUp:-Math.PI/2,ArrowDown:Math.PI/2,ArrowLeft:Math.PI,ArrowRight:0};
+if(e.key in m){e.preventDefault();anguloMeta=m[e.key]}
+if(e.code==='Space'){e.preventDefault();turbo=true}});
+document.addEventListener('keyup',function(e){if(e.code==='Space')turbo=false});
+var joy=document.getElementById('joy'),stick=document.getElementById('stick'),joyId=null;
+function joyMover(t){var r=joy.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+var dx=t.clientX-cx,dy=t.clientY-cy,d=Math.hypot(dx,dy),max=42;
+if(d>6)anguloMeta=Math.atan2(dy,dx);
+var k=d>max?max/d:1;stick.style.left=(41+dx*k)+'px';stick.style.top=(41+dy*k)+'px'}
+joy.addEventListener('touchstart',function(e){e.preventDefault();joyId=e.changedTouches[0].identifier;joyMover(e.changedTouches[0])},{passive:false});
+joy.addEventListener('touchmove',function(e){e.preventDefault();
+for(var i=0;i<e.changedTouches.length;i++)if(e.changedTouches[i].identifier===joyId)joyMover(e.changedTouches[i])},{passive:false});
+function joyFin(e){for(var i=0;i<e.changedTouches.length;i++)if(e.changedTouches[i].identifier===joyId){joyId=null;stick.style.left='41px';stick.style.top='41px'}}
+joy.addEventListener('touchend',joyFin);joy.addEventListener('touchcancel',joyFin);
+joy.addEventListener('mousedown',function(e){joyMover(e);
+var mv=function(ev){joyMover(ev)},up=function(){document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);stick.style.left='41px';stick.style.top='41px'};
+document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up)});
+var tb=document.getElementById('turbo');
+tb.addEventListener('touchstart',function(e){e.preventDefault();turbo=true},{passive:false});
+tb.addEventListener('touchend',function(){turbo=false});
+tb.addEventListener('mousedown',function(){turbo=true});tb.addEventListener('mouseup',function(){turbo=false});
 document.getElementById('btn').onclick=empezar;
 serp=nuevaSerp(160,240,COLORES[0]);bots=[];ponerComida();puntos=0;dibujar();
 </script></body></html>` },
@@ -163,16 +187,22 @@ serp=nuevaSerp(160,240,COLORES[0]);bots=[];ponerComida();puntos=0;dibujar();
 h1{margin:6px}canvas{display:block;margin:auto;background:#244024;width:94vw;max-width:480px;height:94vw;max-height:480px;touch-action:none;border:4px solid #69f0ae;border-radius:12px}
 button{font-size:19px;padding:11px 28px;border:0;border-radius:26px;background:#ff5252;color:#fff;font-weight:900;margin:8px}
 #info{font-weight:800;font-size:18px}
-</style></head><body><h1>🍎 Viborita Cocardo</h1><div id="info">Desliza el dedo o usa flechas · come manzanas</div>
+#cruceta{display:grid;grid-template-columns:76px 76px 76px;grid-template-rows:64px 64px 64px;gap:6px;justify-content:center;margin:8px auto;touch-action:none}
+#cruceta button{margin:0;padding:0;font-size:30px;border-radius:16px;background:#2e7d32}
+#cruceta .pausa{font-size:24px;background:#ffb300;color:#111}
+</style></head><body><h1>🍎 Viborita Cocardo</h1><div id="info">Botones, desliza el dedo o flechas · come manzanas</div>
 <canvas id="c" width="480" height="480"></canvas><button id="btn">▶ Jugar</button>
+<div id="cruceta"><span></span><button data-d="0,-1">⬆️</button><span></span>
+<button data-d="-1,0">⬅️</button><button class="pausa" id="pausa">⏸️</button><button data-d="1,0">➡️</button>
+<span></span><button data-d="0,1">⬇️</button><span></span></div>
 <script>
 var cv=document.getElementById('c'),x=cv.getContext('2d'),N=20,T=24;
 var DIF='__DIFICULTAD__';var VEL0=DIF==='facil'?220:DIF==='dificil'?120:170;var VELMIN=DIF==='facil'?110:DIF==='dificil'?55:75;
-var jugando=false,serp,dir,dirNueva,manzana,puntos,vel,ultimo,record=+localStorage.getItem('vibrecord')||0;
+var jugando=false,pausado=false,serp,dir,dirNueva,manzana,puntos,vel,ultimo,record=+localStorage.getItem('vibrecord')||0;
 function ponerManzana(){do{manzana={x:Math.floor(Math.random()*N),y:Math.floor(Math.random()*N)}}
 while(serp.some(function(s){return s.x===manzana.x&&s.y===manzana.y}))}
 function empezar(){serp=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];dir={x:1,y:0};dirNueva=dir;
-puntos=0;vel=VEL0;ultimo=0;ponerManzana();jugando=true;
+puntos=0;vel=VEL0;ultimo=0;ponerManzana();jugando=true;pausado=false;
 document.getElementById('btn').textContent='↻ Reiniciar';requestAnimationFrame(loop)}
 function dibujar(){x.clearRect(0,0,480,480);
 x.fillStyle='#2c4d2c';for(var i=0;i<N;i++)for(var j=0;j<N;j++)if((i+j)%2===0)x.fillRect(i*T,j*T,T,T);
@@ -190,7 +220,7 @@ if(cab.x===manzana.x&&cab.y===manzana.y){puntos++;vel=Math.max(VELMIN,vel-5);pon
 else serp.pop();
 document.getElementById('info').textContent='🍎 '+puntos+' manzanas · 📏 largo '+serp.length+' · 🏆 '+record;
 dibujar()}
-function loop(t){if(!jugando)return;if(t-ultimo>=vel){ultimo=t;paso()}if(jugando)requestAnimationFrame(loop)}
+function loop(t){if(!jugando)return;if(!pausado&&t-ultimo>=vel){ultimo=t;paso()}if(jugando)requestAnimationFrame(loop)}
 var tx=0,ty=0;
 cv.addEventListener('touchstart',function(e){tx=e.touches[0].clientX;ty=e.touches[0].clientY},{passive:true});
 cv.addEventListener('touchmove',function(e){e.preventDefault();
@@ -198,6 +228,12 @@ var dx=e.touches[0].clientX-tx,dy=e.touches[0].clientY-ty;
 if(Math.abs(dx)+Math.abs(dy)>24){dirNueva=Math.abs(dx)>Math.abs(dy)?{x:dx>0?1:-1,y:0}:{x:0,y:dy>0?1:-1};tx=e.touches[0].clientX;ty=e.touches[0].clientY}},{passive:false});
 document.addEventListener('keydown',function(e){var m={ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0}};
 if(m[e.key]){e.preventDefault();dirNueva=m[e.key]}});
+document.querySelectorAll('#cruceta button[data-d]').forEach(function(b){
+var fijar=function(e){e.preventDefault();var p=b.dataset.d.split(',');dirNueva={x:+p[0],y:+p[1]}};
+b.addEventListener('touchstart',fijar,{passive:false});b.addEventListener('mousedown',fijar)});
+document.getElementById('pausa').onclick=function(){pausado=!pausado;
+this.textContent=pausado?'▶️':'⏸️';
+document.getElementById('info').textContent=pausado?'⏸️ Pausa':'🍎 '+puntos+' manzanas'};
 document.getElementById('btn').onclick=empezar;
 serp=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];manzana={x:14,y:10};puntos=0;dibujar();
 </script></body></html>` },
