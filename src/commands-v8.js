@@ -150,7 +150,8 @@ cmd(['reconocer', 'quees', 'describe'], async ({ reply, sock, message, downloadQ
 
 // Juegos HTML interactivos: documento .html descargable, jugable en
 // el celular. Dificultad opcional: facil|normal|dificil (default normal).
-// /uno @usuario crea en cambio una partida 1v1 por chat (manos por DM).
+// /uno @usuario crea en cambio una partida 1v1 totalmente por privado:
+// en el grupo solo se anuncia el inicio y quién ganó al final.
 const juegoHtml = (clave) => async ({ input, reply }) => {
   const juego = juegoConDificultad(clave, normalizarDificultad(input));
   await reply({
@@ -169,12 +170,18 @@ cmd(['uno'], async (ctx) => {
   }
   await juegoHtml('uno')(ctx);
 });
-cmd(['unocarta'], async ({ sock, jid, message, input }) => {
-  await jugarCartaUno(sock, jid, remitente(message), input);
-});
-cmd(['unorobar'], async ({ sock, jid, message }) => {
-  await robarUno(sock, jid, remitente(message));
-});
+// Las respuestas (incluidos errores) van siempre por privado, aunque
+// el comando se escriba en el grupo.
+const comandoUnoPrivado = (fn) => async ({ sock, jid, message, input }) => {
+  const sender = remitente(message);
+  try {
+    await fn(sock, jid, sender, input);
+  } catch (error) {
+    await sock.sendMessage(sender, { text: `⚠️ ${error.message}` }).catch(() => {});
+  }
+};
+cmd(['unocarta'], comandoUnoPrivado(jugarCartaUno));
+cmd(['unorobar'], comandoUnoPrivado(robarUno));
 cmd(['gd', 'geometrydash'], juegoHtml('gd'));
 cmd(['snakeio'], juegoHtml('snakeio'));
 cmd(['viborita', 'serpiente'], juegoHtml('viborita'));

@@ -42,7 +42,7 @@ export function menuText(state = 'conectado') {
 ᰔᩚ *${p}roll • ${p}claim • ${p}harem* > ✦ Colección de personajes
 ᰔᩚ *${p}ppt • ${p}ahorcado • ${p}tateti • ${p}slot*
 ᰔᩚ *${p}uno • ${p}gd • ${p}snakeio • ${p}viborita* [facil|normal|dificil] > ✦ Juegos HTML
-ᰔᩚ *${p}uno @usuario* > ✦ UNO 1v1 (manos por privado) · ${p}unocarta <n> · ${p}unorobar
+ᰔᩚ *${p}uno @usuario* > ✦ UNO 1v1 por privado (resultado al grupo) · ${p}unocarta <n> · ${p}unorobar
 • :･ﾟ⊹˚• \`『 Herramientas 』\` •˚⊹:･ﾟ•
 ᰔᩚ *${p}clima • ${p}dolar • ${p}noticias • ${p}wiki*
 ᰔᩚ *${p}recordar • ${p}recordatorios • ${p}notas*
