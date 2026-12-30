@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 
 const PORT = process.env.PORT || 8080;
 const KEY = process.env.SCRAPER_KEY || '';
-const UA = 'Mozilla/5.0 (compatible; CocardoScraper/1.0)';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const tieneYtDlp = spawnSync('yt-dlp', ['--version'], { timeout: 30000 }).status === 0;
 
 // --- cache de instancias Invidious vivas (TTL 10 min) ---
