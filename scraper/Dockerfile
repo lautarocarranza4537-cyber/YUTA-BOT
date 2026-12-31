@@ -21,4 +21,4 @@ WORKDIR /app
 COPY package.json index.js ./
 ENV PORT=3000
 EXPOSE 3000
-CMD ["node", "--max-old-space-size=256", "index.js"]
+CMD ["node", "--max-old-space-size=128", "--optimize-for-size", "index.js"]

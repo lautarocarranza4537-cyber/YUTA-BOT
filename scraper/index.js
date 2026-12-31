@@ -27,7 +27,7 @@ const tieneYtDlp = spawnSync('yt-dlp', ['--version'], { timeout: 30000 }).status
 let tienePot = false;
 if (fs.existsSync('/opt/bgutil/server/build/main.js')) {
   try {
-    const pot = spawn('node', ['--max-old-space-size=96', '/opt/bgutil/server/build/main.js', '--port', '4416'], { stdio: 'ignore' });
+    const pot = spawn('node', ['--max-old-space-size=64', '--optimize-for-size', '/opt/bgutil/server/build/main.js', '--port', '4416'], { stdio: 'ignore' });
     pot.on('error', () => {});
     tienePot = true;
     if (!process.env.POT_PROVIDER_URL) process.env.POT_PROVIDER_URL = 'http://127.0.0.1:4416';
