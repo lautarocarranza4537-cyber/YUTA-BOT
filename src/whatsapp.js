@@ -197,7 +197,7 @@ export async function startWhatsApp() {
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       // Permite pedir un código nuevo si la conexión se reinicia.
       pairingRequested = false;
-      state = loggedOut ? 'sesión cerrada' : 'desconectado, reintentando';
+      state = loggedOut ? 'sesión cerrada' : (config.pairingPaused && !sock.authState.creds.registered ? 'vinculación pausada' : 'desconectado, reintentando');
       console.log(`🔌 Conexión cerrada (código ${statusCode ?? '—'}).`);
       if (loggedOut) {
         console.log('⚠️ La sesión fue cerrada desde WhatsApp. Limpio la sesión');
