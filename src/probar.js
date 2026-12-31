@@ -84,70 +84,105 @@ export function comandosBloqueados() {
 export function paginaProbar() {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Probar comandos · ${config.botName}</title>
+<title>${config.botName}</title>
 <style>
-body{font-family:system-ui;background:#160a1e;color:#ffe4f1;margin:0;padding:16px}
-main{max-width:760px;margin:auto}h1{font-size:22px}
-input,button{font-size:16px;padding:12px;border-radius:12px;border:1px solid #6b3a7d}
-input{width:100%;box-sizing:border-box;background:#24102f;color:#fff}
-button{background:#ff5fa2;color:#fff;border:0;font-weight:700;cursor:pointer}
-.fila{display:flex;gap:8px}.fila input{flex:1}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
-.chip{background:#2e1540;color:#ffd7ea;padding:6px 10px;border-radius:999px;font-size:13px;cursor:pointer;border:1px solid #6b3a7d}
-.card{background:#24102f;border:1px solid #6b3a7d;border-radius:14px;padding:12px;margin:10px 0;white-space:pre-wrap;word-break:break-word}
-.ok{color:#7dffb0}.mal{color:#ff8fa3}img,video{max-width:100%;border-radius:10px}audio{width:100%}
-small{opacity:.75}
-</style></head><body><main>
-<h1>🌴 Probar comandos de ${config.botName}</h1>
-<p><small>Escribí un comando como en WhatsApp y mirá qué respondería el bot. No se manda nada a WhatsApp.</small></p>
-<div class="fila"><input id="cmd" value="${config.prefix}ping" autocomplete="off"><button id="run">Probar</button></div>
-<p><small id="total">Cargando comandos…</small></p>
-<input id="buscar" placeholder="🔎 Buscar comando entre todos…" autocomplete="off">
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#0b141a;color:#e9edef;height:100dvh;display:flex;flex-direction:column}
+header{background:#1f2c34;padding:10px 14px;display:flex;align-items:center;gap:12px}
+.avatar{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#00a884,#7c4dff);display:grid;place-items:center;font-size:22px;flex:none}
+header h1{font-size:17px;margin:0}header small{color:#8696a0}
+header button{margin-left:auto;background:#00a884;color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer}
+#chat{flex:1;overflow-y:auto;padding:16px 12px;background:#0b141a;background-image:radial-gradient(#ffffff08 1px,transparent 1px);background-size:22px 22px}
+.burbuja{max-width:82%;padding:8px 10px 6px;border-radius:10px;margin:4px 0;white-space:pre-wrap;word-break:break-word;font-size:15px;line-height:1.35;position:relative;clear:both}
+.yo{background:#005c4b;float:right;border-top-right-radius:0}
+.bot{background:#1f2c34;float:left;border-top-left-radius:0}
+.hora{display:block;text-align:right;font-size:11px;color:#ffffff99;margin-top:2px}
+.estado{font-size:12px;color:#8696a0;text-align:center;clear:both;margin:8px 0}
+img,video{max-width:100%;border-radius:8px;display:block}audio{width:240px;max-width:100%}
+.doc{background:#111b21;border-radius:8px;padding:10px}
+#escribiendo{display:none;color:#00a884;font-size:13px;padding:2px 16px}
+footer{background:#1f2c34;padding:8px;display:flex;gap:8px;align-items:center}
+footer input{flex:1;background:#2a3942;border:0;border-radius:999px;padding:13px 16px;color:#e9edef;font-size:16px;outline:none}
+#enviar{width:48px;height:48px;border-radius:50%;background:#00a884;border:0;color:#fff;font-size:20px;cursor:pointer;flex:none}
+#panel{display:none;background:#111b21;padding:10px;max-height:45dvh;overflow-y:auto}
+#panel input{width:100%;background:#2a3942;border:0;border-radius:999px;padding:11px 14px;color:#e9edef;font-size:15px;outline:none;margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{background:#2a3942;color:#e9edef;padding:6px 10px;border-radius:999px;font-size:13px;cursor:pointer}
+.acciones{display:flex;gap:8px;margin:8px 0}
+.acciones button{flex:1;background:#00a884;color:#fff;border:0;border-radius:999px;padding:10px;font-weight:700;cursor:pointer}
+small.nota{color:#8696a0}
+</style></head><body>
+<header><div class="avatar">🌴</div><div><h1>${config.botName}</h1><small id="presencia">en línea · página de pruebas</small></div>
+<button id="toggle">Comandos</button></header>
+<div id="panel">
+<input id="buscar" placeholder="🔎 Buscar entre todos los comandos…">
+<div class="acciones"><button id="batch">▶ Batería segura</button><button id="todos">▶▶ Probar TODOS</button></div>
+<small class="nota" id="total">Cargando…</small>
 <div class="chips" id="chips"></div>
-<div class="fila"><button id="batch">▶ Batería segura</button><button id="todos">▶▶ Probar TODOS</button></div>
-<p><small id="resumen"></small></p>
-<div id="out"></div>
+</div>
+<div id="chat"></div>
+<div id="escribiendo">Cocardo está escribiendo…</div>
+<footer><input id="cmd" placeholder="Escribí un comando, ej: ${config.prefix}play lofi" autocomplete="off"><button id="enviar">➤</button></footer>
 <script>
 const $=id=>document.getElementById(id);
 const clave=new URLSearchParams(location.search).get('key')||localStorage.getItem('cocardoKey')||'';
 if(clave)localStorage.setItem('cocardoKey',clave);
 async function api(ruta,opciones={}){const r=await fetch(ruta,{...opciones,headers:{'content-type':'application/json','x-api-key':clave}});return r.json()}
-function pintar(cmd,d){
-  const div=document.createElement('div');div.className='card';
-  let html='<b>'+cmd+'</b> '+(d.ok?'<span class="ok">✅ funciona</span>':'<span class="mal">❌ no respondió bien</span>')+' <small>'+(d.ms?d.ms+' ms':'')+'</small>';
-  if(d.error)html+='\\n⚠️ '+d.error;
-  for(const r of d.respuestas||[]){
-    if(r.tipo==='reaccion')continue;
-    if(r.texto)html+='\\n'+r.texto.replace(/</g,'&lt;');
-    if(r.dataUrl&&r.tipo==='imagen')html+='\\n<img src="'+r.dataUrl+'">';
-    if(r.dataUrl&&r.tipo==='video')html+='\\n<video controls src="'+r.dataUrl+'"></video>';
-    if(r.dataUrl&&r.tipo==='audio')html+='\\n<audio controls src="'+r.dataUrl+'"></audio>';
-    if(r.bytes)html+='\\n<small>'+r.tipo+' · '+Math.round(r.bytes/1024)+' KB</small>';
+function hora(){return new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}
+function burbuja(clase,html){
+  const d=document.createElement('div');d.className='burbuja '+clase;d.innerHTML=html+'<span class="hora">'+hora()+(clase==='yo'?' ✓✓':'')+'</span>';
+  $('chat').appendChild(d);$('chat').scrollTop=$('chat').scrollHeight;return d;
+}
+function estado(t){const d=document.createElement('div');d.className='estado';d.textContent=t;$('chat').appendChild(d);$('chat').scrollTop=$('chat').scrollHeight}
+function escapar(t){return String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function formatoWA(t){
+  return escapar(t)
+    .replace(/\\*([^*\\n]+)\\*/g,'<b>$1</b>')
+    .replace(/_([^_\\n]+)_/g,'<i>$1</i>')
+    .replace(/~([^~\\n]+)~/g,'<s>$1</s>');
+}
+async function probar(texto){
+  texto=texto.trim();if(!texto)return;
+  burbuja('yo',escapar(texto));
+  $('escribiendo').style.display='block';$('presencia').textContent='escribiendo…';
+  try{
+    const d=await api('/api/probar',{method:'POST',body:JSON.stringify({texto})});
+    $('escribiendo').style.display='none';$('presencia').textContent='en línea · página de pruebas';
+    if(d.error&&!(d.respuestas||[]).length){burbuja('bot','⚠️ '+escapar(d.error))}
+    for(const r of d.respuestas||[]){
+      if(r.tipo==='reaccion')continue;
+      let html='';
+      if(r.dataUrl&&r.tipo==='imagen')html+='<img src="'+r.dataUrl+'">';
+      if(r.dataUrl&&r.tipo==='video')html+='<video controls autoplay muted loop src="'+r.dataUrl+'"></video>';
+      if(r.dataUrl&&r.tipo==='audio')html+='<audio controls src="'+r.dataUrl+'"></audio>';
+      if(r.tipo==='documento')html+='<div class="doc">📄 '+(r.nombre||'archivo')+(r.bytes?' · '+Math.round(r.bytes/1024)+' KB':'')+'</div>';
+      if(r.tipo==='sticker')html+='<div class="doc">🩷 sticker'+(r.bytes?' · '+Math.round(r.bytes/1024)+' KB':'')+'</div>';
+      if(r.texto)html+=formatoWA(r.texto);
+      if(html)burbuja('bot',html);
+    }
+    estado((d.ok?'✅':'❌')+' '+texto+' · '+(d.ms??'?')+' ms');
+  }catch(e){
+    $('escribiendo').style.display='none';$('presencia').textContent='en línea · página de pruebas';
+    burbuja('bot','⚠️ No pude conectar. Revisá la clave en la URL (?key=…).');
   }
-  div.innerHTML=html;$('out').prepend(div);
 }
-async function probar(cmd){
-  $('run').disabled=true;
-  try{pintar(cmd,await api('/api/probar',{method:'POST',body:JSON.stringify({texto:cmd})}))}
-  catch(e){pintar(cmd,{ok:false,error:String(e)})}
-  $('run').disabled=false;
-}
-$('run').onclick=()=>probar($('cmd').value);
-$('cmd').onkeydown=e=>{if(e.key==='Enter')probar($('cmd').value)};
-$('batch').onclick=async()=>{for(const c of ['${config.prefix}ping','${config.prefix}menu','${config.prefix}ayuda play','${config.prefix}dolar','${config.prefix}frase','${config.prefix}botinfo'])await probar(c)};
+$('enviar').onclick=()=>{probar($('cmd').value);$('cmd').value=''};
+$('cmd').onkeydown=e=>{if(e.key==='Enter'){$('enviar').click()}};
+$('toggle').onclick=()=>{$('panel').style.display=$('panel').style.display==='block'?'none':'block'};
+$('batch').onclick=async()=>{$('panel').style.display='none';for(const c of ['${config.prefix}ping','${config.prefix}menu','${config.prefix}ayuda play','${config.prefix}dolar','${config.prefix}frase','${config.prefix}botinfo'])await probar(c)};
 let TODOS=[],BLOQUEADOS=new Set();
 function pintarChips(){
   const q=$('buscar').value.trim().toLowerCase();
   const lista=TODOS.filter(c=>!q||c.includes(q));
-  $('total').textContent=TODOS.length+' comandos en total'+(q?' · '+lista.length+' coinciden':'')+' · tocá uno para cargarlo';
+  $('total').textContent=TODOS.length+' comandos'+(q?' · '+lista.length+' coinciden':'')+' · tocá uno para escribirlo';
   $('chips').innerHTML=lista.map(c=>'<span class="chip" data-c="'+c+'">${config.prefix}'+c+(BLOQUEADOS.has(c)?' 🔒':'')+'</span>').join('');
-  document.querySelectorAll('.chip').forEach(ch=>ch.onclick=()=>{$('cmd').value='${config.prefix}'+ch.dataset.c+' ';$('cmd').focus();window.scrollTo({top:0,behavior:'smooth'})});
+  document.querySelectorAll('.chip').forEach(ch=>ch.onclick=()=>{$('cmd').value='${config.prefix}'+ch.dataset.c+' ';$('panel').style.display='none';$('cmd').focus()});
 }
 $('buscar').oninput=pintarChips;
 $('todos').onclick=async()=>{
+  $('panel').style.display='none';
   const lista=TODOS.filter(c=>!BLOQUEADOS.has(c));
   let ok=0,mal=0,hechos=0;const fallos=[];
-  $('todos').disabled=true;
+  estado('Probando '+lista.length+' comandos…');
   const cola=[...lista];
   async function trabajador(){
     while(cola.length){
@@ -157,16 +192,14 @@ $('todos').onclick=async()=>{
         if(d.ok)ok++;else{mal++;fallos.push(c)}
       }catch(e){mal++;fallos.push(c)}
       hechos++;
-      $('resumen').textContent='Probando todos: '+hechos+'/'+lista.length+' · ✅ '+ok+' · ❌ '+mal+(fallos.length?' · fallan: '+fallos.slice(-20).join(', '):'');
+      if(hechos%100===0)estado('Probando todos: '+hechos+'/'+lista.length+' · ✅ '+ok+' · ❌ '+mal);
     }
   }
   await Promise.all([trabajador(),trabajador(),trabajador()]);
-  $('resumen').textContent='Listo: '+lista.length+' comandos probados · ✅ '+ok+' funcionan · ❌ '+mal+' sin respuesta útil'+(fallos.length?' · fallan: '+fallos.join(', '):'');
-  $('todos').disabled=false;
+  burbuja('bot','📊 *Prueba completa*\\n'+lista.length+' comandos\\n✅ '+ok+' funcionan\\n❌ '+mal+' sin respuesta útil'+(fallos.length?'\\nFallan: '+fallos.join(', '):''));
 };
-api('/api/comandos').then(d=>{
-  TODOS=d.comandos||[];BLOQUEADOS=new Set(d.bloqueados||[]);
-  pintarChips();
-}).catch(()=>{$('total').textContent='No pude cargar la lista. Revisá la clave en la URL (?key=…).'});
-</script></main></body></html>`;
+api('/api/comandos').then(d=>{TODOS=d.comandos||[];BLOQUEADOS=new Set(d.bloqueados||[]);pintarChips()})
+  .catch(()=>{$('total').textContent='No pude cargar la lista. Revisá la clave (?key=…).'});
+burbuja('bot','🌴 ¡Hola, Jonathan! Soy *Cocardo Bot*.\\nEscribime un comando como en WhatsApp, por ejemplo *${config.prefix}menu* o *${config.prefix}play lofi*, y te respondo acá mismo. Nada se manda a WhatsApp de verdad.');
+</script></body></html>`;
 }

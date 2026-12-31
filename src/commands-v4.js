@@ -364,17 +364,23 @@ async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, 
   }
   try {
     const clave = GIF_MAP[nombre] || nombre;
-    let url = null;
-    for (const fuente of [
-      `https://api.otakugifs.xyz/gif?reaction=${clave}`,
-      `https://api.waifu.pics/sfw/${clave}`,
-      `https://nekos.best/api/v2/${clave}`,
-    ]) {
-      const r = await fetch(fuente, { signal: AbortSignal.timeout(10_000), headers: { 'user-agent': 'Mozilla/5.0' } }).catch(() => null);
-      const d = await r?.json().catch(() => null);
-      url = d?.url || d?.results?.[0]?.url || null;
-      if (url) break;
-    }
+    // Claves que otakugifs/nekos no tienen: equivalente cercano.
+    const ALT = { push: 'yeet', kill: 'shoot', call: 'wave', coffee: 'sip', cold: 'shiver', comfort: 'hug', cringe: 'facepalm', dramatic: 'shocked', draw: 'think', gaming: 'happy', heat: 'blush', jump: 'happy', peek: 'lurk', sad: 'cry', scared: 'shocked', shy: 'blush', sniff: 'nom', snuggle: 'cuddle', trip: 'fall', walk: 'run', bath: 'blush', drunk: 'blush', eat: 'nom', sing: 'dance', love: 'kiss', curious: 'think' };
+    const claves = [clave, ALT[clave]].filter(Boolean);
+    const fuentes = claves.flatMap((c) => [
+      `https://api.otakugifs.xyz/gif?reaction=${c}`,
+      `https://nekos.best/api/v2/${c}`,
+      `https://api.waifu.pics/sfw/${c}`,
+    ]);
+    // En paralelo: la primera fuente válida gana (antes era en serie
+    // y una reacción sin GIF tardaba hasta 30 s en rendirse).
+    const url = await Promise.any(fuentes.map(async (fuente) => {
+      const r = await fetch(fuente, { signal: AbortSignal.timeout(8_000), headers: { 'user-agent': 'Mozilla/5.0' } });
+      const d = await r.json().catch(() => null);
+      const u = d?.url || d?.results?.[0]?.url || null;
+      if (!u) throw new Error('sin url');
+      return u;
+    })).catch(() => null);
     if (!url) throw new Error('sin gif');
     // WhatsApp no reproduce GIF crudo: se convierte a MP4 (gifPlayback).
     const gifRes = await fetch(url, { signal: AbortSignal.timeout(15_000) });
