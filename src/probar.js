@@ -114,6 +114,8 @@ small.nota{color:#8696a0}
 <header><div class="avatar">🌴</div><div><h1>${config.botName}</h1><small id="presencia">en línea · página de pruebas</small></div>
 <button id="toggle">Comandos</button></header>
 <div id="panel">
+<input id="claveInput" placeholder="🔑 Pegá tu API_KEY de Cloady acá (una sola vez)">
+<div class="acciones"><button id="guardarClave">Guardar clave</button></div>
 <input id="buscar" placeholder="🔎 Buscar entre todos los comandos…">
 <div class="acciones"><button id="batch">▶ Batería segura</button><button id="todos">▶▶ Probar TODOS</button></div>
 <small class="nota" id="total">Cargando…</small>
@@ -124,9 +126,23 @@ small.nota{color:#8696a0}
 <footer><input id="cmd" placeholder="Escribí un comando, ej: ${config.prefix}play lofi" autocomplete="off"><button id="enviar">➤</button></footer>
 <script>
 const $=id=>document.getElementById(id);
-const clave=new URLSearchParams(location.search).get('key')||localStorage.getItem('cocardoKey')||'';
+let clave=new URLSearchParams(location.search).get('key')||localStorage.getItem('cocardoKey')||'';
 if(clave)localStorage.setItem('cocardoKey',clave);
-async function api(ruta,opciones={}){const r=await fetch(ruta,{...opciones,headers:{'content-type':'application/json','x-api-key':clave}});return r.json()}
+function pedirClave(){
+  $('panel').style.display='block';
+  $('claveInput').focus();
+  estado('🔑 Falta la clave: pegá tu API_KEY de Cloady arriba y tocá Guardar clave');
+}
+async function api(ruta,opciones={}){
+  const r=await fetch(ruta,{...opciones,headers:{'content-type':'application/json','x-api-key':clave}});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401){pedirClave();throw new Error('clave')}
+  return d;
+}
+function cargarComandos(){
+  api('/api/comandos').then(d=>{TODOS=d.comandos||[];BLOQUEADOS=new Set(d.bloqueados||[]);pintarChips()})
+    .catch(()=>{$('total').textContent='Pegá tu API_KEY arriba para cargar los comandos.'});
+}
 function hora(){return new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}
 function burbuja(clase,html){
   const d=document.createElement('div');d.className='burbuja '+clase;d.innerHTML=html+'<span class="hora">'+hora()+(clase==='yo'?' ✓✓':'')+'</span>';
@@ -162,7 +178,7 @@ async function probar(texto){
     estado((d.ok?'✅':'❌')+' '+texto+' · '+(d.ms??'?')+' ms');
   }catch(e){
     $('escribiendo').style.display='none';$('presencia').textContent='en línea · página de pruebas';
-    burbuja('bot','⚠️ No pude conectar. Revisá la clave en la URL (?key=…).');
+    burbuja('bot','⚠️ Falta tu clave. Tocá *Comandos* arriba, pegá tu API_KEY de Cloady y guardala.');
   }
 }
 $('enviar').onclick=()=>{probar($('cmd').value);$('cmd').value=''};
@@ -198,8 +214,15 @@ $('todos').onclick=async()=>{
   await Promise.all([trabajador(),trabajador(),trabajador()]);
   burbuja('bot','📊 *Prueba completa*\\n'+lista.length+' comandos\\n✅ '+ok+' funcionan\\n❌ '+mal+' sin respuesta útil'+(fallos.length?'\\nFallan: '+fallos.join(', '):''));
 };
-api('/api/comandos').then(d=>{TODOS=d.comandos||[];BLOQUEADOS=new Set(d.bloqueados||[]);pintarChips()})
-  .catch(()=>{$('total').textContent='No pude cargar la lista. Revisá la clave (?key=…).'});
+$('guardarClave').onclick=()=>{
+  clave=$('claveInput').value.trim();
+  if(!clave)return;
+  localStorage.setItem('cocardoKey',clave);
+  $('claveInput').value='';
+  estado('🔑 Clave guardada en este celular');
+  cargarComandos();
+};
+cargarComandos();
 burbuja('bot','🌴 ¡Hola, Jonathan! Soy *Cocardo Bot*.\\nEscribime un comando como en WhatsApp, por ejemplo *${config.prefix}menu* o *${config.prefix}play lofi*, y te respondo acá mismo. Nada se manda a WhatsApp de verdad.');
 </script></body></html>`;
 }
