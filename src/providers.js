@@ -718,6 +718,9 @@ export function scraperUrls() {
     process.env.SCRAPER_URL || '',
     'https://yuta-bot-9d1c546b.reverhost.com',
     'https://cocardo-scraper.onrender.com',
+    // HOKAS gratis (cupo liberado 2026-12-31): uptime 12 h renovable
+    // desde el panel con verificación; si vence, la carrera lo saltea.
+    'https://cocardo-scraper-2b6a55.subp.tr',
   ];
   const vistas = new Set();
   const urls = [];
