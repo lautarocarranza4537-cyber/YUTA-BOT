@@ -72,17 +72,13 @@ export const config = {
   // Proveedores públicos de descarga como respaldo para YouTube
   // cuando yt-dlp cae en el bloqueo anti-bot de la IP de Render.
   providersEnabled: process.env.PROVIDERS !== '0',
+  // Proveedores públicos: podados 2026-12-31 tras fallar TODOS en dos
+  // carreras reales (siputzx 404, davidcyril/agatz/vreden/giftedtech/
+  // dreaded/maher fetch failed, ryzendesu 401, akuari 404). Quedan
+  // PrinceTech (entregó MP3 real el 2026-12-30) y NexOracle (timeout,
+  // no muerte comprobada). PROVIDER_URLS por env sigue mandando.
   providerUrls: (process.env.PROVIDER_URLS || [
-    'https://api.siputzx.my.id/api/d/yt{type}?url={url}',
-    'https://api.davidcyriltech.my.id/download/yt{type}?url={url}',
-    'https://api.agatz.xyz/api/yt{type}?url={url}',
-    'https://api.vreden.my.id/api/yt{type}?url={url}',
-    'https://api.ryzendesu.vip/api/downloader/yt{type}?url={url}',
-    'https://api.akuari.my.id/downloader/youtube?link={url}',
-    'https://api.giftedtech.my.id/api/download/yt{type}?apikey=gifted&url={url}',
-    'https://api.dreaded.site/api/ytdl/audio?url={url}',
     'https://api.princetechn.com/api/download/yt{type}?apikey=prince&url={url}',
-    'https://api.maher-zubair.tech/download/yt{type}?url={url}',
     'https://api.nexoracle.com/downloader/yt-audio?apikey=free_key@maher_apis&url={url}',
   ].join(',')).split(',').map((u) => u.trim()).filter(Boolean),
 

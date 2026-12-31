@@ -95,10 +95,24 @@ cmd(['imagen'], async ({ input, reply }) => {
 });
 cmd(['animesearch'], async ({ input, reply }) => {
   const q = need(input, 'animesearch jujutsu kaisen');
+  // Kitsu primero: Jikan dio timeout en pruebas reales 2026-12-30.
+  const kitsu = await fetch(
+    `https://kitsu.io/api/edge/anime?filter%5Btext%5D=${encodeURIComponent(q)}&page%5Blimit%5D=1`,
+    { signal: AbortSignal.timeout(12_000), headers: { accept: 'application/vnd.api+json' } },
+  ).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const a = kitsu?.data?.[0]?.attributes;
+  if (a) {
+    const nota = a.averageRating ? (Number(a.averageRating) / 10).toFixed(1) : '—';
+    const caption = `📺 *${a.canonicalTitle || q}*\n⭐ Nota: ${nota} · 🎬 Episodios: ${a.episodeCount || '—'}\n📅 ${(a.startDate || '').slice(0, 4)} · ${a.status || ''}\n📝 ${(a.synopsis || '').slice(0, 400)}`;
+    const img = a.posterImage?.large || a.posterImage?.medium;
+    if (img) await reply({ image: { url: img }, caption });
+    else await reply({ text: caption });
+    return;
+  }
   const res = await fetch(`https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=1`, {
     signal: AbortSignal.timeout(12_000),
-  });
-  const data = await res.json().catch(() => null);
+  }).catch(() => null);
+  const data = await res?.json().catch(() => null);
   const anime = data?.data?.[0];
   if (!anime) throw new Error('Anime no encontrado.');
   await reply({ image: { url: anime.images.jpg.image_url }, caption:
@@ -386,7 +400,7 @@ async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, 
       child.stdin.on('error', () => {});
       child.stdin.end(gif);
     });
-    if (gifCache.size > 12) gifCache.clear();
+    while (gifCache.size > 12) gifCache.delete(gifCache.keys().next().value);
     gifCache.set(claveGif, mp4);
     await reply({
       video: mp4, gifPlayback: true,

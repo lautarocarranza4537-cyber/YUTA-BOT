@@ -16,7 +16,7 @@ import { iniciarBackupAutomatico } from './backup.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 if (existsSync('/opt/bgutil/server/build/main.js')) {
-  const pot = spawn('node', ['--max-old-space-size=96', '/opt/bgutil/server/build/main.js', '--port', '4416'], {
+  const pot = spawn('node', ['--max-old-space-size=64', '--optimize-for-size', '/opt/bgutil/server/build/main.js', '--port', '4416'], {
     stdio: 'ignore', detached: false,
   });
   pot.on('error', (e) => console.error('[pot]', e.message));

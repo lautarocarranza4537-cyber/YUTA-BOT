@@ -13,7 +13,7 @@ async function conCache(clave, ms, fn) {
   const hit = cacheViva.get(clave);
   if (hit && Date.now() - hit.at < ms) return hit.valor;
   const valor = await fn();
-  if (cacheViva.size > 50) cacheViva.clear();
+  while (cacheViva.size > 50) cacheViva.delete(cacheViva.keys().next().value);
   cacheViva.set(clave, { at: Date.now(), valor });
   return valor;
 }
@@ -294,11 +294,11 @@ cmd('tateti', async ({ input, reply }) => {
     await reply({ text: `🎮 *Ta-te-ti*\n${vista}\nTu turno: *${p}tateti* <1-9>` });
   }
 });
-cmd('memoria', async ({ reply }) => {
+cmd('memoriza', async ({ reply }) => {
   const secuencia = Array.from({ length: 5 }, () => pick(['🌸', '⚔️', '👻', '🕶️', '🐺', '🔨']));
   await reply({ text: `🧠 Memoriza: ${secuencia.join(' ')}\n(Te la pregunto en el próximo mensaje… mentira, era broma 😄)` });
 });
-cmd('velocidad', async ({ reply }) => {
+cmd('velocidadbot', async ({ reply }) => {
   const inicio = Date.now();
   await reply({ text: '⚡ Midiendo…' });
   await reply({ text: `⚡ Respuesta en *${Date.now() - inicio} ms*` });

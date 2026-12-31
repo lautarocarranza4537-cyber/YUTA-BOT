@@ -312,7 +312,7 @@ function prepararPortada(thumbUrl) {
       return jpg?.length && jpg.length < 200_000 ? jpg : null;
     } catch { return null; }
   })();
-  if (portadaCache.size > 20) portadaCache.clear();
+  while (portadaCache.size > 20) portadaCache.delete(portadaCache.keys().next().value);
   portadaCache.set(thumbUrl, promesa);
   return promesa;
 }
@@ -840,7 +840,7 @@ const DOWNLOAD_COMMANDS = {
 let _allCommands = null;
 let _allCommandsSet = null;
 const ALL_SET = () => _allCommandsSet ??= new Set(ALL_COMMANDS());
-const ALL_COMMANDS = () => _allCommands ??= [...new Set([
+export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(DOWNLOAD_COMMANDS),
   ...Object.keys(EXTRA_COMMANDS),
   ...Object.keys(V3_COMMANDS),

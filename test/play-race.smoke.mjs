@@ -3,9 +3,11 @@
 //   node test/play-race.smoke.mjs --real   -> + Cobalt e Invidious reales
 //                                             (video sgjA4O76lSc)
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import {
   raceMediaSources, esChunkMediaValido, validarRespuestaMedia,
-  openCobaltStream, openInvidiousStream,
+  openCobaltStream, openInvidiousStream, vigilarStream,
+  fuenteEnCooldown, registrarResultadoFuente, _resetCircuitBreaker,
 } from '../src/providers.js';
 
 const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(64, 1)]);
@@ -128,5 +130,45 @@ if (process.argv.includes('--real')) {
     + `contentLength=${invidious.contentLength} titulo="${invidious.title}" (cancelo tras validar)`);
   invidious.kill();
 }
+
+// --- vigilancia anti-estancamiento del ganador ---
+const consumir = async (stream) => { let n = 0; for await (const c of stream) n += c.length; return n; };
+// OK: entrega rápido y completo
+assert.equal(await consumir(vigilarStream(Readable.from([mp3, mp3]), { provider: 'fake' })), mp3.length * 2);
+// Estancado: primer chunk y silencio -> error en ~idleMs, no cuelga
+const t0 = Date.now();
+await assert.rejects(
+  consumir(vigilarStream(Readable.from((async function* () {
+    yield mp3;
+    await new Promise((r) => setTimeout(r, 5_000));
+    yield mp3;
+  })()), { idleMs: 150, provider: 'fake-lenta' })),
+  /stream estancado/,
+);
+assert.ok(Date.now() - t0 < 2_000, 'el estancamiento se detecta rápido');
+// Lento: gotea bajo el mínimo tras la gracia -> error
+await assert.rejects(
+  consumir(vigilarStream(Readable.from((async function* () {
+    for (let i = 0; i < 50; i += 1) {
+      yield Buffer.alloc(100);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  })()), { idleMs: 5_000, graciaMs: 100, minBps: 24 * 1024, provider: 'fake-goteo' })),
+  /demasiado lento/,
+);
+console.log('✓ vigilarStream: ok pasa, estancado y lento abortan rápido');
+
+// --- circuit breaker por fuente ---
+_resetCircuitBreaker();
+registrarResultadoFuente('muerta', false);
+registrarResultadoFuente('muerta', false);
+assert.equal(fuenteEnCooldown('muerta'), false);
+registrarResultadoFuente('muerta', false);
+assert.equal(fuenteEnCooldown('muerta'), true, '3 fallos -> cooldown');
+registrarResultadoFuente('viva', false);
+registrarResultadoFuente('viva', true);
+assert.equal(fuenteEnCooldown('viva'), false, 'éxito resetea');
+_resetCircuitBreaker();
+console.log('✓ circuit breaker: 3 fallos enfrían la fuente, éxito resetea');
 
 console.log('SMOKE OK');

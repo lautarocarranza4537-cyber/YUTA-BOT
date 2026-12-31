@@ -37,6 +37,33 @@ const MEDIA_HEADERS_MS = 10_000; // hasta que llegan los headers
 const PRIMER_BYTE_MS = 10_000; // desde headers hasta el primer chunk
 const YTDLP_PRIMER_BYTE_MS = 45_000; // yt-dlp extrae antes de emitir
 const DEADLINE_MS = 90_000;
+// Vigilancia del stream GANADOR: ganar la carrera no alcanza, tiene que
+// entregar. Sin bytes por IDLE_MS o demasiado lento tras la gracia, se
+// aborta con error 'stream estancado' y el caller reintenta con otra
+// fuente (evidencia 2026-12-31: Invidious ganó en 14 s y colgó >110 s).
+const STREAM_IDLE_MS = 12_000;
+const STREAM_GRACIA_MS = 8_000;
+const STREAM_MIN_BPS = 24 * 1024; // 24 KB/s: bajo eso, ETA inaceptable
+const STREAM_TOTAL_MS = 150_000;
+
+// Circuit breaker por fuente: 3 fallos seguidos -> 10 min sin lanzarla.
+// Evita gastar sockets/CPU en proveedores muertos en cada /play.
+const CB_FALLOS = 3;
+const CB_COOLDOWN_MS = 10 * 60_000;
+const cbEstado = new Map(); // nombre -> { fallos, hasta }
+export function fuenteEnCooldown(nombre, ahora = Date.now()) {
+  const e = cbEstado.get(nombre);
+  return Boolean(e && e.hasta > ahora);
+}
+export function registrarResultadoFuente(nombre, ok, ahora = Date.now()) {
+  if (ok) { cbEstado.delete(nombre); return; }
+  const e = cbEstado.get(nombre) || { fallos: 0, hasta: 0 };
+  e.fallos += 1;
+  if (e.fallos >= CB_FALLOS) { e.hasta = ahora + CB_COOLDOWN_MS; e.fallos = 0; }
+  cbEstado.set(nombre, e);
+  if (cbEstado.size > 200) cbEstado.delete(cbEstado.keys().next().value);
+}
+export function _resetCircuitBreaker() { cbEstado.clear(); }
 
 const combinar = (signal, ms) => signal
   ? AbortSignal.any([signal, AbortSignal.timeout(ms)])
@@ -136,6 +163,50 @@ async function leerPrefijo(leerSiguiente, { primerByteMs, alTimeout }) {
 }
 
 /**
+ * Envuelve un stream ya validado con vigilancia anti-estancamiento:
+ * error si no llegan bytes por idleMs, si tras la gracia el ritmo es
+ * menor a minBps (y no está por terminar) o si supera totalMs.
+ */
+export function vigilarStream(stream, {
+  idleMs = STREAM_IDLE_MS, graciaMs = STREAM_GRACIA_MS,
+  minBps = STREAM_MIN_BPS, totalMs = STREAM_TOTAL_MS,
+  contentLength = null, kill, provider = '?',
+} = {}) {
+  const iterador = stream[Symbol.asyncIterator]();
+  return Readable.from((async function* () {
+    const inicio = Date.now();
+    let bytes = 0;
+    for (;;) {
+      let timer;
+      const paso = await Promise.race([
+        iterador.next(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(
+            `stream estancado de ${provider}: sin bytes por ${Math.round(idleMs / 1000)}s`,
+          )), idleMs);
+          timer.unref?.();
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (paso.done) break;
+      const chunk = Buffer.from(paso.value);
+      bytes += chunk.length;
+      const transcurrido = Date.now() - inicio;
+      if (transcurrido > totalMs) {
+        kill?.();
+        throw new Error(`stream estancado de ${provider}: superó ${Math.round(totalMs / 1000)}s descargando`);
+      }
+      const porTerminar = contentLength && bytes >= contentLength * 0.9;
+      if (!porTerminar && transcurrido > graciaMs
+        && bytes / (transcurrido / 1000) < minBps) {
+        kill?.();
+        throw new Error(`stream estancado de ${provider}: demasiado lento (${Math.round(bytes / transcurrido)} KB/s)`);
+      }
+      yield chunk;
+    }
+  })());
+}
+
+/**
  * Valida una Response de media: status, content-length ≤ límite y
  * magic del primer chunk. Devuelve { stream (Node), firstChunk,
  * contentLength, ext, contentType, provider, title, kill } o lanza.
@@ -174,7 +245,7 @@ export async function validarRespuestaMedia(res, {
     throw errorChunkInvalido(prefijo, type);
   }
   const magic = magicMedia(prefijo);
-  const stream = Readable.from((async function* () {
+  const streamCrudo = Readable.from((async function* () {
     yield prefijo;
     try {
       for (;;) {
@@ -186,6 +257,12 @@ export async function validarRespuestaMedia(res, {
       reader.cancel().catch(() => {});
     }
   })());
+  const matar = () => {
+    try { controller?.abort(); } catch {}
+    reader.cancel().catch(() => {});
+    streamCrudo.destroy();
+  };
+  const stream = vigilarStream(streamCrudo, { contentLength, kill: matar, provider });
   stream.once('close', () => signal?.removeEventListener('abort', alAbortar));
   return {
     stream,
@@ -197,11 +274,7 @@ export async function validarRespuestaMedia(res, {
     contentType: type === 'audio' && magic.ext === 'mp4' ? 'audio/mp4'
       : type === 'audio' && magic.ext === 'webm' ? 'audio/webm'
         : magic.contentType,
-    kill: () => {
-      try { controller?.abort(); } catch {}
-      reader.cancel().catch(() => {});
-      stream.destroy();
-    },
+    kill: () => { matar(); stream.destroy(); },
   };
 }
 
@@ -283,7 +356,7 @@ async function validarStreamNode(opened, {
   }
   const magic = magicMedia(prefijo);
   let completo = false;
-  const stream = Readable.from((async function* () {
+  const streamCrudo = Readable.from((async function* () {
     yield prefijo;
     try {
       for (;;) {
@@ -296,6 +369,11 @@ async function validarStreamNode(opened, {
       if (!completo) { try { opened.kill(); } catch {} }
     }
   })());
+  const stream = vigilarStream(streamCrudo, {
+    contentLength: opened.contentLength || null,
+    kill: () => { try { opened.kill(); } catch {} },
+    provider,
+  });
   stream.once('close', () => signal?.removeEventListener('abort', alAbortar));
   return {
     stream,
@@ -610,13 +688,22 @@ function instanciasInvidiousConfiguradas() {
     .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
 }
 
+let invDescubiertasCache = { at: 0, lista: [] };
 async function instanciasInvidiousDescubiertas(signal) {
+  // Antes se pedía la lista en CADA descarga: un fetch extra y decenas
+  // de instancias lanzadas por /play. TTL 10 min y tope de 6 extras.
+  if (Date.now() - invDescubiertasCache.at < 600_000 && invDescubiertasCache.lista.length) {
+    return invDescubiertasCache.lista;
+  }
   const lista = await fetch('https://api.invidious.io/instances.json?sort_by=type,users', {
     signal: combinar(signal, 10_000),
   }).then((r) => r.json()).catch(() => []);
-  return (Array.isArray(lista) ? lista : [])
+  const vivas = (Array.isArray(lista) ? lista : [])
     .filter(([, d]) => d?.api && d?.type === 'https' && d?.uri)
-    .map(([, d]) => d.uri.replace(/\/$/, ''));
+    .map(([, d]) => d.uri.replace(/\/$/, ''))
+    .slice(0, 6);
+  if (vivas.length) invDescubiertasCache = { at: Date.now(), lista: vivas };
+  return vivas;
 }
 
 async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes } = {}) {
@@ -819,7 +906,7 @@ async function openTiktokStream(url, { type, signal, maxBytes } = {}) {
  * Devuelve { winner, failures, cancelled, ms } de raceMediaSources;
  * winner.stream ya viene validado (magic + content-length).
  */
-export function openParallelStream(url, { type = 'audio', signal, maxBytes, deadlineMs } = {}) {
+export function openParallelStream(url, { type = 'audio', signal, maxBytes, deadlineMs, excluir = new Set() } = {}) {
   const limite = maxBytes || (type === 'audio' ? 20 * 1024 * 1024 : config.maxDownloadMb * 1024 * 1024);
   const opts = { type, maxBytes: limite };
   const youtube = isYouTube(url);
@@ -869,7 +956,28 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
   }
   fuentes.push({ name: 'yt-dlp', run: (s) => openYtdlpStream(url, { ...opts, signal: s }) });
 
-  return raceMediaSources(fuentes, {
+  // Fuera las excluidas (reintento tras estancamiento) y las que están
+  // en cooldown del circuit breaker. Cada resultado alimenta el breaker.
+  const hostDe = (n) => String(n).split(':').pop();
+  const hostsExcluidos = new Set([...excluir].map(hostDe));
+  const utiles = fuentes
+    .filter((f) => !excluir.has(f.name) && !hostsExcluidos.has(hostDe(f.name)) && !fuenteEnCooldown(f.name))
+    .map((f) => ({
+      name: f.name,
+      run: async (s2) => {
+        try {
+          const r = await f.run(s2);
+          if (r) registrarResultadoFuente(f.name, true);
+          else registrarResultadoFuente(f.name, false);
+          return r;
+        } catch (error) {
+          if (!s2.aborted) registrarResultadoFuente(f.name, false);
+          throw error;
+        }
+      },
+    }));
+
+  return raceMediaSources(utiles, {
     signal,
     deadlineMs: deadlineMs || Number(process.env.PLAY_DEADLINE_MS) || DEADLINE_MS,
     etiqueta: type,
@@ -883,4 +991,48 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
       }
     } : undefined,
   });
+}
+
+/**
+ * Descarga completa a buffer con reintento: si el ganador se estanca
+ * o cae a mitad de camino, se repite la carrera excluyendo esa fuente.
+ * Para audio (≤20 MB) esto es mucho más confiable que streamear a
+ * ciegas: el error llega antes de responder y se puede reintentar.
+ * Devuelve { buffer, winner, intentos } o { buffer: null, failures }.
+ */
+export async function descargarBufferConReintento(url, {
+  type = 'audio', signal, maxBytes, intentos = 2, deadlineMs,
+} = {}) {
+  const excluir = new Set();
+  let ultimoFallo = null;
+  for (let intento = 1; intento <= intentos; intento += 1) {
+    const { winner, failures } = await openParallelStream(url, {
+      type, signal, maxBytes, deadlineMs, excluir,
+    });
+    if (!winner) return { buffer: null, winner: null, failures, intentos: intento };
+    try {
+      const partes = [];
+      let total = 0;
+      for await (const chunk of winner.stream) {
+        total += chunk.length;
+        if (maxBytes && total > maxBytes) {
+          winner.kill?.();
+          throw new Error(`supera el límite de ${Math.round(maxBytes / 1024 / 1024)} MB`);
+        }
+        partes.push(chunk);
+      }
+      if (total < 10_000) throw new Error('archivo demasiado chico, probablemente incompleto');
+      return { buffer: Buffer.concat(partes), winner, failures, intentos: intento };
+    } catch (error) {
+      winner.kill?.();
+      ultimoFallo = error;
+      if (signal?.aborted || /supera el límite/.test(error.message)) throw error;
+      // Excluir la fuente que se estancó (nombre base sin sufijo :source).
+      const base = String(winner.provider || '').split(':').slice(0, 2).join(':');
+      excluir.add(winner.provider);
+      if (base) excluir.add(base);
+      console.log(`↻ Descarga ${type}: ${winner.provider} falló a mitad (${mensajeError(error)}), reintento ${intento + 1} sin esa fuente`);
+    }
+  }
+  return { buffer: null, winner: null, failures: [{ name: 'reintentos', error: mensajeError(ultimoFallo) }], intentos };
 }

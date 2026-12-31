@@ -334,7 +334,7 @@ async function youtubeDirectAudio(videoId) {
         uploader: data.videoDetails?.author || '',
         views: Number(data.videoDetails?.viewCount) || 0,
       };
-      if (directCache.size > 100) directCache.clear();
+      while (directCache.size > 100) directCache.delete(directCache.keys().next().value);
       directCache.set(videoId, info);
       return info;
     } catch (error) {
@@ -547,7 +547,7 @@ async function tikwmDatos(url, signal) {
   const json = await res.json().catch(() => null);
   const data = json?.code === 0 ? json.data : null;
   if (!data?.play && !data?.music) throw new Error('tikwm sin media');
-  if (tikwmCache.size > 50) tikwmCache.clear();
+  while (tikwmCache.size > 50) tikwmCache.delete(tikwmCache.keys().next().value);
   tikwmCache.set(url, { at: Date.now(), data });
   return data;
 }
@@ -635,7 +635,7 @@ export async function getInfo(rawUrl) {
         ...baseArgs(clients), '--skip-download', '--dump-single-json', url,
       ]);
       const normalizada = normalizeInfo(info, url);
-      if (infoCache.size > 200) infoCache.clear();
+      while (infoCache.size > 200) infoCache.delete(infoCache.keys().next().value);
       infoCache.set(url, { at: Date.now(), info: normalizada });
       return normalizada;
     } catch (error) {
@@ -655,7 +655,7 @@ export async function searchYouTube(query, limit = 10) {
   if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.results;
   const rapidos = await searchInnertube(query, limit).catch(() => null);
   if (rapidos) {
-    if (searchCache.size > 100) searchCache.clear();
+    while (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value);
     searchCache.set(key, { at: Date.now(), results: rapidos });
     return rapidos;
   }
@@ -676,7 +676,7 @@ export async function searchYouTube(query, limit = 10) {
       thumbnail: entry.thumbnails?.[entry.thumbnails.length - 1]?.url || '',
       views: entry.view_count || 0,
     }));
-  if (searchCache.size > 100) searchCache.clear();
+  while (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value);
   searchCache.set(key, { at: Date.now(), results });
   return results;
 }

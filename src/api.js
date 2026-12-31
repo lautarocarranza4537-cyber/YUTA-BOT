@@ -20,7 +20,8 @@ import {
   getActiveStreams, safeFilename, MAX_AUDIO_BYTES,
 } from './downloader.js';
 import { Transform } from 'node:stream';
-import { openParallelStream } from './providers.js';
+import { openParallelStream, descargarBufferConReintento } from './providers.js';
+import { paginaProbar, probarComando, listaComandos } from './probar.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -78,6 +79,19 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
       }
     }
     return next();
+  });
+
+  app.get('/probar', (_req, res) => {
+    res.type('html').send(paginaProbar());
+  });
+
+  app.get('/api/comandos', (_req, res) => {
+    res.json({ ok: true, comandos: listaComandos() });
+  });
+
+  app.post('/api/probar', async (req, res) => {
+    const resultado = await probarComando(req.body?.texto, getWhatsAppState);
+    res.json(resultado);
   });
 
   app.get('/api/status', (_req, res) => {
@@ -193,9 +207,13 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
       // gana el primer archivo válido y se cancelan los perdedores.
       // La info corre en paralelo (solo nombra y frena lo demasiado
       // largo/pesado), ya no retrasa el arranque de la descarga.
-      const carrera = openParallelStream(url, {
-        type, signal: cancelacion.signal, maxBytes,
-      });
+      // Audio: descarga completa a buffer con reintento excluyendo la
+      // fuente estancada (≤20 MB, RAM acotada). Streamear a ciegas hacía
+      // que un ganador lento colgara el /play sin poder reintentar.
+      // Video: stream directo con vigilancia anti-estancamiento.
+      const carrera = type === 'audio'
+        ? descargarBufferConReintento(url, { type, signal: cancelacion.signal, maxBytes })
+        : openParallelStream(url, { type, signal: cancelacion.signal, maxBytes });
       carrera.catch(() => {});
 
       let info = null;
@@ -223,12 +241,13 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
         }
       }
 
-      const { winner } = await carrera;
+      const resultado = await carrera;
+      const winner = resultado.winner;
       if (cancelacion.signal.aborted) {
         winner?.kill?.();
         return undefined;
       }
-      if (!winner) {
+      if (!winner || (type === 'audio' && !resultado.buffer)) {
         return res.status(502).json({
           ok: false,
           error: `Ninguna fuente entregó el ${type === 'audio' ? 'audio' : 'video'} tras probar todas en paralelo (yt-dlp, Cobalt, proveedores, Invidious…). Prueba de nuevo en un momento o con otro enlace.`,
@@ -248,6 +267,10 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Title', encodeURIComponent(titulo));
       res.setHeader('X-Provider', winner.provider || '?');
+      if (type === 'audio') {
+        res.setHeader('Content-Length', resultado.buffer.length);
+        return res.end(resultado.buffer);
+      }
       if (winner.contentLength) res.setHeader('Content-Length', winner.contentLength);
 
       req.on('close', () => winner.kill());

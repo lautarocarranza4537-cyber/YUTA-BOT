@@ -10,11 +10,6 @@
 //   sharp lanczos x2/x4 + sharpen + normalize y se dice claro (no es IA).
 // - personaje: text.pollinations.ai GET -> 200 OK sin key (como v4).
 import { config } from './config.js';
-import { juegoConDificultad, normalizarDificultad } from './games-html.js';
-import { JUEGOS_HTML2 } from './games-html2.js';
-import { JUEGOS_HTML3 } from './games-html3.js';
-import { JUEGOS_HTML4 } from './games-html4.js';
-import { JUEGOS_HTML5 } from './games-html5.js';
 import { crearPartidaUno, jugarCartaUno, robarUno } from './uno-chat.js';
 import { ownerJid } from './config.js';
 
@@ -156,8 +151,19 @@ cmd(['reconocer', 'quees', 'describe'], async ({ reply, sock, message, downloadQ
 // el celular. Dificultad opcional: facil|normal|dificil (default normal).
 // /uno @usuario crea en cambio una partida 1v1 totalmente por privado:
 // en el grupo solo se anuncia el inicio y quién ganó al final.
-const REGISTROS = { ...JUEGOS_HTML2, ...JUEGOS_HTML3, ...JUEGOS_HTML4, ...JUEGOS_HTML5 };
+// Carga diferida: los ~250 KB de HTML de juegos no se parsean al
+// arrancar; recién cuando alguien pide el primer juego.
+let juegosPromise = null;
+const cargarJuegos = () => juegosPromise ??= Promise.all([
+  import('./games-html.js'), import('./games-html2.js'), import('./games-html3.js'),
+  import('./games-html4.js'), import('./games-html5.js'),
+]).then(([g1, g2, g3, g4, g5]) => ({
+  juegoConDificultad: g1.juegoConDificultad,
+  normalizarDificultad: g1.normalizarDificultad,
+  REGISTROS: { ...g2.JUEGOS_HTML2, ...g3.JUEGOS_HTML3, ...g4.JUEGOS_HTML4, ...g5.JUEGOS_HTML5 },
+}));
 const juegoHtml = (clave) => async ({ input, reply }) => {
+  const { juegoConDificultad, normalizarDificultad, REGISTROS } = await cargarJuegos();
   const dif = normalizarDificultad(input);
   const juego = REGISTROS[clave]
     ? { ...REGISTROS[clave], dificultad: dif, html: REGISTROS[clave].html.replaceAll('__DIFICULTAD__', dif) }

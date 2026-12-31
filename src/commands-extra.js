@@ -12,7 +12,7 @@ async function conCache(clave, ms, fn) {
   const hit = cacheExterna.get(clave);
   if (hit && Date.now() - hit.at < ms) return hit.valor;
   const valor = await fn();
-  if (cacheExterna.size > 100) cacheExterna.clear();
+  while (cacheExterna.size > 100) cacheExterna.delete(cacheExterna.keys().next().value);
   cacheExterna.set(clave, { at: Date.now(), valor });
   return valor;
 }
@@ -47,7 +47,7 @@ const numCmd = (ejemplo, fn) => async ({ input, reply }) =>
 cmd('hola', say(['👋 ¡Hola! ¿Qué descargamos hoy?', '🌸 ¡Hola! Escribe *' + p + 'menu* para ver todo.', '⚔️ ¡Hola, hechicero!']));
 cmd('chau', say(['👋 ¡Chau! Vuelve pronto.', '🌸 Nos vemos, cuida tu energía maldita.']));
 cmd('gracias', say(['💖 ¡De nada!', '🌸 Para eso estoy.']));
-cmd('amor', async ({ reply }) => reply({ text: `💘 Nivel de amor de hoy: *${Math.floor(Math.random() * 101)}%*` }));
+cmd('amordeldia', async ({ reply }) => reply({ text: `💘 Nivel de amor de hoy: *${Math.floor(Math.random() * 101)}%*` }));
 cmd('suerte', async ({ reply }) => reply({ text: `🍀 Tu suerte hoy: *${Math.floor(Math.random() * 101)}%*` }));
 cmd('chiste', say(['😂 ¿Por qué el libro de matemáticas estaba triste? Porque tenía muchos problemas.', '😂 ¿Qué hace una abeja en el gimnasio? ¡Zum-ba!', '😂 ¿Cómo se despiden los químicos? Ácido un placer.']));
 cmd('dato', say(['🧠 Dato: el corazón de un camarón está en su cabeza.', '🧠 Dato: los pulpos tienen tres corazones.', '🧠 Dato: la miel nunca se echa a perder.']));
@@ -152,7 +152,7 @@ cmd('slot', async ({ reply }) => {
   const premio = tirada[0] === tirada[1] && tirada[1] === tirada[2] ? '🏆 ¡JACKPOT!' : new Set(tirada).size === 2 ? '🎉 ¡Dos iguales!' : '😢 Sin premio';
   await reply({ text: `🎰 ${tirada.join(' | ')}\n${premio}` });
 });
-cmd('trivia', say([
+cmd('triviaextra', say([
   '🧠 Trivia: ¿Cuál es el planeta más grande? ||Júpiter||',
   '🧠 Trivia: ¿Cuántos lados tiene un hexágono? ||6||',
   '🧠 Trivia: ¿Quién escribió Don Quijote? ||Miguel de Cervantes||',
@@ -169,11 +169,11 @@ cmd('yuta', say(['⚔️ Cocardo: hechicero de grado especial, katana y Rika a s
 cmd('gojo', say(['🕶️ Satoru Gojo: el más fuerte, Seis Ojos e Infinito.', '♾️ «No te preocupes, soy el más fuerte.» — Gojo']));
 cmd('sukuna', say(['👑 Ryomen Sukuna: el Rey de las Maldiciones.', '🔥 «Conoce tu lugar, tonto.» — Sukuna']));
 cmd('rika', say(['👻 Rika Orimoto: la Reina de las Maldiciones, siempre con Cocardo.']));
-cmd('personaje', say(['🎭 Hoy eres: *Cocardo* ⚔️', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
+cmd('quienhoy', say(['🎭 Hoy eres: *Cocardo* ⚔️', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
 
 // ------------------------------------------------------------ utilidades
 cmd('hora', async ({ reply }) => reply({ text: `🕐 Hora: *${new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Buenos_Aires' })}* (Argentina)` }));
-cmd('qr', async ({ input, reply }) => {
+cmd('qr2', async ({ input, reply }) => {
   const text = needText(input, 'qr https://ejemplo.com');
   const url = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&margin=16&color=1a0512&bgcolor=ffe4f1&data=${encodeURIComponent(text)}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
@@ -213,7 +213,7 @@ cmd('wiki', async ({ input, reply }) => {
     await reply({ text: texto });
   }
 });
-cmd('acortar', async ({ input, reply }) => {
+cmd('acortar2', async ({ input, reply }) => {
   const url = needText(input, 'acortar https://ejemplo.com/muy/largo');
   const res = await fetch(`https://is.gd/create.php?format=simple&url=${encodeURIComponent(url)}`, {
     signal: AbortSignal.timeout(15_000),
@@ -222,7 +222,7 @@ cmd('acortar', async ({ input, reply }) => {
   if (!res.ok || !short.startsWith('http')) throw new Error('No se pudo acortar ese enlace.');
   await reply({ text: `🔗 ${short}` });
 });
-cmd('traducir', async ({ input, reply }) => {
+cmd('traducir2', async ({ input, reply }) => {
   const text = needText(input, 'traducir hello world');
   const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|es`, {
     signal: AbortSignal.timeout(15_000),
