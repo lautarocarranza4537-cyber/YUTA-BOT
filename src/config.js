@@ -15,7 +15,7 @@ export const config = {
   ownerNumber: (process.env.OWNER_NUMBER || process.env.PHONE_NUMBER || '5493513157041').replace(/\D/g, ''),
   // Número que se vincula como bot/subbot: el código sale para este.
   // Env PAIRING_NUMBER; default el subbot pedido por Jonathan.
-  pairingNumber: (process.env.PAIRING_NUMBER || '18493946159').replace(/\D/g, ''),
+  pairingNumber: (process.env.PAIRING_NUMBER || '5493513157041').replace(/\D/g, ''),
 
   // Prefijo obligatorio antes de cada comando. Ej: ¢menu
   prefix: process.env.PREFIX || '¢', // mutable vía ¢setprefix, persiste en DATA_DIR/prefix.txt
