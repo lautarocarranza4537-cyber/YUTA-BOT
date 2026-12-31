@@ -125,7 +125,7 @@ export async function startWhatsApp() {
     // OJO: la identidad del navegador importa. WhatsApp rechaza el código
     // (bad-request) con etiquetas no canónicas como "Chrome (Ubuntu)";
     // "Chrome (Mac OS)" es la que acepta.
-    browser: Browsers.macOS('Chrome'),
+    browser: Browsers.windows('Chrome'),
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
