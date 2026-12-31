@@ -21,7 +21,7 @@ import {
 } from './downloader.js';
 import { Transform } from 'node:stream';
 import { openParallelStream, descargarBufferConReintento } from './providers.js';
-import { paginaProbar, probarComando, listaComandos } from './probar.js';
+import { paginaProbar, probarComando, listaComandos, comandosBloqueados } from './probar.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -86,7 +86,7 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
   });
 
   app.get('/api/comandos', (_req, res) => {
-    res.json({ ok: true, comandos: listaComandos() });
+    res.json({ ok: true, comandos: listaComandos(), bloqueados: comandosBloqueados() });
   });
 
   app.post('/api/probar', async (req, res) => {

@@ -74,7 +74,11 @@ export async function probarComando(textoCrudo, getState = () => 'prueba') {
 }
 
 export function listaComandos() {
-  return ALL_COMMANDS().filter((c) => !BLOQUEADOS.has(c)).sort();
+  return ALL_COMMANDS().sort();
+}
+
+export function comandosBloqueados() {
+  return [...BLOQUEADOS];
 }
 
 export function paginaProbar() {
@@ -97,8 +101,11 @@ small{opacity:.75}
 <h1>🌴 Probar comandos de ${config.botName}</h1>
 <p><small>Escribí un comando como en WhatsApp y mirá qué respondería el bot. No se manda nada a WhatsApp.</small></p>
 <div class="fila"><input id="cmd" value="${config.prefix}ping" autocomplete="off"><button id="run">Probar</button></div>
+<p><small id="total">Cargando comandos…</small></p>
+<input id="buscar" placeholder="🔎 Buscar comando entre todos…" autocomplete="off">
 <div class="chips" id="chips"></div>
-<button id="batch">▶ Probar batería segura</button>
+<div class="fila"><button id="batch">▶ Batería segura</button><button id="todos">▶▶ Probar TODOS</button></div>
+<p><small id="resumen"></small></p>
 <div id="out"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -128,10 +135,38 @@ async function probar(cmd){
 $('run').onclick=()=>probar($('cmd').value);
 $('cmd').onkeydown=e=>{if(e.key==='Enter')probar($('cmd').value)};
 $('batch').onclick=async()=>{for(const c of ['${config.prefix}ping','${config.prefix}menu','${config.prefix}ayuda play','${config.prefix}dolar','${config.prefix}frase','${config.prefix}botinfo'])await probar(c)};
+let TODOS=[],BLOQUEADOS=new Set();
+function pintarChips(){
+  const q=$('buscar').value.trim().toLowerCase();
+  const lista=TODOS.filter(c=>!q||c.includes(q));
+  $('total').textContent=TODOS.length+' comandos en total'+(q?' · '+lista.length+' coinciden':'')+' · tocá uno para cargarlo';
+  $('chips').innerHTML=lista.map(c=>'<span class="chip" data-c="'+c+'">${config.prefix}'+c+(BLOQUEADOS.has(c)?' 🔒':'')+'</span>').join('');
+  document.querySelectorAll('.chip').forEach(ch=>ch.onclick=()=>{$('cmd').value='${config.prefix}'+ch.dataset.c+' ';$('cmd').focus();window.scrollTo({top:0,behavior:'smooth'})});
+}
+$('buscar').oninput=pintarChips;
+$('todos').onclick=async()=>{
+  const lista=TODOS.filter(c=>!BLOQUEADOS.has(c));
+  let ok=0,mal=0,hechos=0;const fallos=[];
+  $('todos').disabled=true;
+  const cola=[...lista];
+  async function trabajador(){
+    while(cola.length){
+      const c=cola.shift();
+      try{
+        const d=await api('/api/probar',{method:'POST',body:JSON.stringify({texto:'${config.prefix}'+c})});
+        if(d.ok)ok++;else{mal++;fallos.push(c)}
+      }catch(e){mal++;fallos.push(c)}
+      hechos++;
+      $('resumen').textContent='Probando todos: '+hechos+'/'+lista.length+' · ✅ '+ok+' · ❌ '+mal+(fallos.length?' · fallan: '+fallos.slice(-20).join(', '):'');
+    }
+  }
+  await Promise.all([trabajador(),trabajador(),trabajador()]);
+  $('resumen').textContent='Listo: '+lista.length+' comandos probados · ✅ '+ok+' funcionan · ❌ '+mal+' sin respuesta útil'+(fallos.length?' · fallan: '+fallos.join(', '):'');
+  $('todos').disabled=false;
+};
 api('/api/comandos').then(d=>{
-  const lista=(d.comandos||[]).slice(0,120);
-  $('chips').innerHTML=lista.map(c=>'<span class="chip">${config.prefix}'+c+'</span>').join('');
-  document.querySelectorAll('.chip').forEach(ch=>ch.onclick=()=>{$('cmd').value=ch.textContent+' ';$('cmd').focus()});
-}).catch(()=>{});
+  TODOS=d.comandos||[];BLOQUEADOS=new Set(d.bloqueados||[]);
+  pintarChips();
+}).catch(()=>{$('total').textContent='No pude cargar la lista. Revisá la clave en la URL (?key=…).'});
 </script></main></body></html>`;
 }
