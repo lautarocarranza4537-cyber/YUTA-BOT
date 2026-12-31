@@ -2,7 +2,7 @@
 // gacha sin monedas, herramientas, grupo, juegos y reacciones anime).
 // Se omiten a propósito: NSFW, spam, OSINT/doxeo y contenido adulto.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
 
@@ -429,7 +429,6 @@ for (const nombre of Object.keys(GIF_MAP)) {
 // IA real (modelo de lenguaje) vía servicio gratuito sin clave.
 // Un modelo local no entra en los 512 MB del plan gratis de Render;
 // esto responde como IA de verdad con personalidad de Cocardo.
-const iaHistorial = [];
 const iaMemFile = join(config.dataDir, 'ia-memoria.json');
 let iaMemoria = { gustos: [], canciones: [], notas: [] };
 try {
@@ -442,7 +441,8 @@ for (const k of ['gustos', 'canciones', 'notas']) {
 function guardarIaMemoria() {
   try {
     mkdirSync(config.dataDir, { recursive: true });
-    writeFileSync(iaMemFile, JSON.stringify(iaMemoria));
+    writeFileSync(`${iaMemFile}.tmp`, JSON.stringify(iaMemoria));
+    renameSync(`${iaMemFile}.tmp`, iaMemFile);
   } catch {}
 }
 export function ultimasCanciones() {
@@ -453,52 +453,165 @@ export function recordarCancion(titulo) {
   iaMemoria.canciones = [titulo, ...iaMemoria.canciones.filter((c) => c !== titulo)].slice(0, 20);
   guardarIaMemoria();
 }
-async function preguntarIA(pregunta) {
-  const gusto = pregunta.match(/me gusta(?:n)?\s+([^.!?]{2,60})/i)?.[1];
+// Historial por chat (antes era global: se mezclaban conversaciones).
+const iaHistoriales = new Map(); // jid -> { turnos: [], vence }
+const iaCache = new Map(); // pregunta normalizada -> { texto, vence }
+const iaCircuitos = new Map(); // fuente -> { fallos, hasta }
+
+export function limpiarRespuestaIA(texto, pregunta = '') {
+  let t = String(texto || '').trim();
+  if (!t) return '';
+  if (t.startsWith('<') || /<\/?(html|body|div|script)/i.test(t)) return '';
+  if (t.startsWith('{') || t.startsWith('[')) {
+    try {
+      const d = JSON.parse(t);
+      t = String(d?.choices?.[0]?.message?.content || d?.response || d?.text || '').trim();
+      if (!t) return '';
+    } catch { return ''; }
+  }
+  if (/free limit reached|api key is required|rate.?limit|too many requests/i.test(t)) return '';
+  // Eco del prompt/sistema o de la pregunta.
+  t = t.replace(/^(sos cocardo|eres cocardo|system:|sistema:).*$/gim, '').trim();
+  t = t.replace(/^(usuario|cocardo bot|cocardo|assistant)\s*:\s*/gim, '').trim();
+  if (pregunta && t.toLowerCase() === pregunta.trim().toLowerCase()) return '';
+  if (/jujutsu|energ[ií]a maldita|yuta okkotsu/i.test(t)) {
+    t = t.replace(/[^.!?\n]*(jujutsu|energ[ií]a maldita|yuta okkotsu)[^.!?\n]*[.!?]?/gi, '').trim();
+    if (!t) return '';
+  }
+  // Markdown excesivo -> formato WhatsApp.
+  t = t.replace(/^#{1,6}\s+/gm, '').replace(/\*\*([^*]+)\*\*/g, '*$1*')
+    .replace(/`{3}[\s\S]*?`{3}/g, (m) => m.replace(/`/g, ''))
+    .replace(/\n{3,}/g, '\n\n').trim();
+  if (t.length > 1200) {
+    const corte = t.slice(0, 1200);
+    t = corte.slice(0, Math.max(corte.lastIndexOf('. '), corte.lastIndexOf(' '))).trim() + '…';
+  }
+  return t;
+}
+
+export function fallbackIA(pregunta) {
+  const q = String(pregunta || '').toLowerCase();
+  if (/\b(hola|buenas|hey|que tal|qué tal)\b/.test(q)) {
+    return '🌴 ¡Hola! Soy Cocardo, el bot de Jonathan. Pedime música con *cocardo descarga <nombre>* o mirá todo con *¢menu*.';
+  }
+  if (/qui[eé]n sos|qui[eé]n eres|tu nombre|qu[eé] sos/.test(q)) {
+    return '🌴 Soy Cocardo, el bot de WhatsApp de Jonathan: gafas puestas, pose épica y descargas rápidas. Mi reacción es 🍨.';
+  }
+  if (/descarg|m[uú]sica|canci[oó]n|video|mp3|play/.test(q)) {
+    return '🌴 Para descargar escribí *cocardo descarga <nombre>* o *¢play <nombre>*. Si es un link, pegalo y lo bajo directo.';
+  }
+  if (/men[uú]|comando|qu[eé] (pod[eé]s|puedes|hac[eé]s)/.test(q)) {
+    return '🌴 Escribí *¢menu* y te muestro todo: descargas, stickers, juegos, IA y más de mil comandos.';
+  }
+  if (/hora|fecha|qu[eé] d[ií]a/.test(q)) {
+    const ahora = new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', dateStyle: 'full', timeStyle: 'short' });
+    return `🌴 Ahora es ${ahora} en Argentina.`;
+  }
+  if (/gracias/.test(q)) return '🌴 De nada. Para eso estoy, con las gafas puestas.';
+  if (/chau|adi[oó]s|nos vemos/.test(q)) return '🌴 Nos vemos. Cocardo queda en guardia.';
+  if (/chiste/.test(q)) return '🌴 ¿Por qué Cocardo nunca pierde las gafas? Porque las tiene pegadas a la pose épica. Probá *¢chiste* para uno mejor.';
+  return '🌴 Mi IA está sin cuota gratuita por ahora y no pude pensar esa. Probá de nuevo en un rato, o usá *¢menu* y *cocardo descarga <nombre>* que siguen firmes.';
+}
+
+function circuitoAbierto(fuente) {
+  const c = iaCircuitos.get(fuente);
+  return Boolean(c && c.hasta > Date.now());
+}
+function registrarFalloIA(fuente) {
+  const c = iaCircuitos.get(fuente) || { fallos: 0, hasta: 0 };
+  c.fallos += 1;
+  if (c.fallos >= 3) { c.hasta = Date.now() + 10 * 60_000; c.fallos = 0; }
+  iaCircuitos.set(fuente, c);
+}
+function registrarExitoIA(fuente) { iaCircuitos.delete(fuente); }
+
+async function preguntarIA(pregunta, jid = 'global') {
+  const preguntaLimpia = String(pregunta || '').trim().slice(0, 600);
+  if (!preguntaLimpia) return fallbackIA('');
+  const sensible = /contrase|password|clave|token|cookie|api.?key|tarjeta|cuenta bancaria/i.test(preguntaLimpia);
+  const gusto = sensible ? null : preguntaLimpia.match(/me gusta(?:n)?\s+([^.!?]{2,60})/i)?.[1];
   if (gusto && !iaMemoria.gustos.includes(gusto.trim())) {
     iaMemoria.gustos = [gusto.trim(), ...iaMemoria.gustos].slice(0, 20);
     guardarIaMemoria();
   }
-  const sistema = `Sos Cocardo, el bot de WhatsApp de Jonathan|Owner, creado por él. Tu identidad: palmera 🌴, gafas de sol, pose épica de perfil, serio y seguro, mirando al frente. Sos especialista en descargar música y videos rápido, juegos, stickers y comandos útiles. Tono directo, seguro, un poco épico y juguetón, español informal, breve, máximo 120 palabras. REGLAS: nunca digas que sos Yuta Okkotsu ni de Jujutsu Kaisen; nada de energía maldita, katana, Rika, hechicero ni dominio como identidad. Si te preguntan quién sos: sos Cocardo, el bot de Jonathan. Si te piden descargar música o videos, deciles que escriban: cocardo descarga <nombre>. Tu reacción es 🍨 y tu emoji es 🌴.` + ` Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
-  const contexto = iaHistorial.slice(-4).join('\n');
-  const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nCocardo Bot:`;
-  // Multi-IA en paralelo: varios modelos a la vez, gana el primero
-  // que responda bien. Con keys en Render se suman Gemini y Groq.
-  const pedir = async (url, opciones = {}) => {
-    const r = await fetch(url, { signal: AbortSignal.timeout(45_000), ...opciones });
-    if (!r.ok) throw new Error(String(r.status));
+  const claveCache = preguntaLimpia.toLowerCase().replace(/\s+/g, ' ');
+  const cacheado = iaCache.get(claveCache);
+  if (cacheado && cacheado.vence > Date.now()) return cacheado.texto;
+
+  const sistema = 'Sos Cocardo, el bot de WhatsApp de Jonathan|Owner. Palmera 🌴, gafas de sol, pose épica, serio y seguro, directo y un poco juguetón. Especialista en descargas rápidas de música y video, juegos y stickers. Respondé en español informal, breve, máximo 100 palabras. Nunca digas que sos Yuta ni de Jujutsu Kaisen; nada de energía maldita. Si te preguntan quién sos: sos Cocardo, el bot de Jonathan. Para descargar: cocardo descarga <nombre>.'
+    + ` Gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}. Canciones recientes: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna'}.`;
+  const historial = iaHistoriales.get(jid);
+  const contexto = historial && historial.vence > Date.now() ? historial.turnos.slice(-4).join('\n') : '';
+  const prompt = `${sistema}\n${contexto}\nUsuario: ${preguntaLimpia}\nCocardo:`;
+
+  const pedir = async (url, opciones = {}, ms = 18_000) => {
+    const r = await fetch(url, { signal: AbortSignal.timeout(ms), ...opciones });
     const t = (await r.text()).trim();
-    if (!t || t.startsWith('<') || /^\{.*"(error|message)"/s.test(t)) throw new Error('vacio');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return t;
   };
-  const tareas = ['openai', 'openai-fast', 'mistral'].map((modelo) =>
-    pedir(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=${modelo}`));
-  if (process.env.GEMINI_API_KEY) {
-    tareas.push(pedir(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-      { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) },
-    ).then((t) => JSON.parse(t).candidates?.[0]?.content?.parts?.[0]?.text?.trim() || Promise.reject(new Error('vacio'))));
-  }
+  // En serie y con cuota cuidada: antes 3 modelos en paralelo quemaban
+  // 3 respuestas de la cuota gratuita por pregunta, y mistral ya no existe.
+  const fuentes = [];
   if (process.env.GROQ_API_KEY) {
-    tareas.push(pedir('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.GROQ_API_KEY}` },
-      body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages: [{ role: 'user', content: prompt }] }),
-    }).then((t) => JSON.parse(t).choices?.[0]?.message?.content?.trim() || Promise.reject(new Error('vacio'))));
+    fuentes.push(['groq', async () => {
+      const t = await pedir('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+        body: JSON.stringify({ model: 'llama-3.3-70b-versatile', max_tokens: 300, messages: [{ role: 'system', content: sistema }, { role: 'user', content: preguntaLimpia }] }),
+      });
+      return JSON.parse(t).choices?.[0]?.message?.content || '';
+    }]);
   }
-  const texto = await Promise.any(tareas).catch(() => '');
-  // Pollinations caído a veces devuelve HTML o un error en JSON.
-  if (!texto || texto.startsWith('<') || /^\{.*"(error|message)"/s.test(texto)) {
-    return '🌴 Mi IA está recargando y no responde ahora. Probá de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o decime *cocardo descarga* <canción>.';
+  if (process.env.GEMINI_API_KEY) {
+    fuentes.push(['gemini', async () => {
+      const t = await pedir(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) },
+      );
+      return JSON.parse(t).candidates?.[0]?.content?.parts?.[0]?.text || '';
+    }]);
   }
-  iaHistorial.push(`Usuario: ${pregunta}`, `Cocardo Bot: ${texto.slice(0, 300)}`);
-  if (iaHistorial.length > 12) iaHistorial.splice(0, iaHistorial.length - 12);
+  if (process.env.POLLINATIONS_API_KEY) {
+    fuentes.push(['pollinations-key', () => pedir(
+      `https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=openai-fast&referrer=cocardo-bot`,
+      { headers: { authorization: `Bearer ${process.env.POLLINATIONS_API_KEY}` } },
+    )]);
+  }
+  fuentes.push(['pollinations', () => pedir(
+    `https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=openai-fast&referrer=cocardo-bot`,
+  )]);
+
+  const deadline = Date.now() + 35_000;
+  let texto = '';
+  for (const [nombre, fn] of fuentes) {
+    if (circuitoAbierto(nombre) || Date.now() > deadline) continue;
+    for (let intento = 0; intento < 2 && !texto; intento += 1) {
+      try {
+        texto = limpiarRespuestaIA(await fn(), preguntaLimpia);
+        if (texto) registrarExitoIA(nombre);
+        else registrarFalloIA(nombre);
+      } catch {
+        registrarFalloIA(nombre);
+        if (intento === 0 && Date.now() < deadline - 5000) {
+          await new Promise((res) => setTimeout(res, 800));
+        }
+      }
+    }
+    if (texto) break;
+  }
+  if (!texto) return fallbackIA(preguntaLimpia);
+
+  const turnos = [...(historial?.turnos || []), `Usuario: ${preguntaLimpia.slice(0, 200)}`, `Cocardo: ${texto.slice(0, 300)}`].slice(-8);
+  iaHistoriales.set(jid, { turnos, vence: Date.now() + 30 * 60_000 });
+  while (iaHistoriales.size > 50) iaHistoriales.delete(iaHistoriales.keys().next().value);
+  iaCache.set(claveCache, { texto, vence: Date.now() + 5 * 60_000 });
+  while (iaCache.size > 100) iaCache.delete(iaCache.keys().next().value);
   return texto;
 }
-cmd(['ia', 'ai'], async ({ input, reply }) => {
+cmd(['ia', 'ai'], async ({ input, reply, jid }) => {
   const pregunta = need(input, 'ia ¿quién sos?');
-  const respuesta = await preguntarIA(pregunta);
+  const respuesta = await preguntarIA(pregunta, jid);
   await reply({ text: respuesta.startsWith('🌴') ? respuesta : `🌴 ${respuesta}` });
 });
 export { preguntarIA };
