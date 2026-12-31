@@ -99,6 +99,7 @@ globalThis.__yutaReload = reiniciarConexion;
 // rate-overlimit), reinicia el socket solo tras la pausa.
 let ultimoReinicioWatchdog = 0;
 setInterval(() => {
+  if (config.pairingPaused) return;
   const registrado = currentSock?.authState?.creds?.registered;
   if (registrado || state === 'conectado' || reiniciando) return;
   if (Date.now() < pairingBackoffUntil) return;
@@ -134,6 +135,7 @@ export async function startWhatsApp() {
   currentSock = sock;
   let pairingRequested = false;
   const requestPairingCode = async () => {
+    if (config.pairingPaused) { state = 'vinculación pausada'; return; }
     if (pairingRequested || sock.authState.creds.registered) return;
     if (Date.now() < pairingBackoffUntil) {
       // Sin esto, si el qr llega durante la pausa nadie vuelve a pedir
@@ -179,7 +181,7 @@ export async function startWhatsApp() {
     if (qr) await requestPairingCode();
 
     if (connection === 'connecting') {
-      state = sock.authState.creds.registered ? 'conectando' : 'esperando vinculación';
+      state = sock.authState.creds.registered ? 'conectando' : (config.pairingPaused ? 'vinculación pausada' : 'esperando vinculación');
     }
 
     if (connection === 'open') {

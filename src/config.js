@@ -16,6 +16,9 @@ export const config = {
   // Número que se vincula como bot/subbot: el código sale para este.
   // Env PAIRING_NUMBER; default el subbot pedido por Jonathan.
   pairingNumber: (process.env.PAIRING_NUMBER || '5493513157041').replace(/\D/g, ''),
+  // PAIRING_PAUSED=1: no pedir códigos (WhatsApp limita por número y
+  // cada intento alimenta el rate-overlimit). Se reactiva quitándola.
+  pairingPaused: process.env.PAIRING_PAUSED === '1',
 
   // Prefijo obligatorio antes de cada comando. Ej: ¢menu
   prefix: process.env.PREFIX || '¢', // mutable vía ¢setprefix, persiste en DATA_DIR/prefix.txt
