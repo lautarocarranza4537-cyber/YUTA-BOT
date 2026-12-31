@@ -1628,7 +1628,10 @@ export async function handleCommand(sock, message, getState) {
       case 'comandos': {
         const banner = getBanner();
         if (banner) {
-          await reply({ ...banner, caption: menuText(getState()) });
+          // El menú con resúmenes supera el caption de WhatsApp: banner
+          // con caption corto y el menú completo como texto seguido.
+          await reply({ ...banner, caption: `🌴 *${config.botName}* · menú de comandos abajo 👇` });
+          await reply({ text: menuText(getState()) });
         } else {
           await reply({ text: menuText(getState()) });
         }
