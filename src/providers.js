@@ -706,9 +706,33 @@ export async function openInvidiousStream(url, { type, signal, maxBytes } = {}) 
 
 // -------------------------------------------------------- scraper propio
 
-/** Scraper propio (microservicio en otro host, IP distinta). */
-export async function openScraperStream(url, { type, signal, maxBytes } = {}) {
-  const base = (process.env.SCRAPER_URL || '').replace(/\/$/, '');
+/**
+ * Scrapers propios conectados (microservicios en otros hosts, IPs distintas).
+ * SCRAPER_URLS admite varias URLs separadas por coma o espacio; SCRAPER_URL
+ * sigue valiendo como la primera. Los dos hosts ya desplegados van por
+ * defecto para que la cadena los use sin tocar variables del host principal.
+ */
+export function scraperUrls() {
+  const crudas = [
+    ...(process.env.SCRAPER_URLS || '').split(/[\s,]+/),
+    process.env.SCRAPER_URL || '',
+    'https://yuta-bot-9d1c546b.reverhost.com',
+    'https://cocardo-scraper.onrender.com',
+  ];
+  const vistas = new Set();
+  const urls = [];
+  for (const cruda of crudas) {
+    const base = cruda.trim().replace(/\/$/, '');
+    if (!base || vistas.has(base)) continue;
+    try { new URL(base); } catch { continue; }
+    vistas.add(base);
+    urls.push(base);
+  }
+  return urls;
+}
+
+export async function openScraperStream(url, { type, signal, maxBytes, base: basePedida } = {}) {
+  const base = (basePedida || scraperUrls()[0] || '').replace(/\/$/, '');
   if (!base) throw new Error('sin SCRAPER_URL');
   const headers = {
     'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)',
@@ -739,7 +763,7 @@ export async function openScraperStream(url, { type, signal, maxBytes } = {}) {
       return abrirMediaValidada(`${base}/file/${creado.id}`, {
         type,
         maxBytes,
-        provider: `scraper${est.source ? `:${est.source}` : ''}`,
+        provider: `scraper:${new URL(base).hostname}${est.source ? `:${est.source}` : ''}`,
         title: est.title || '',
         signal,
         headers,
@@ -829,8 +853,13 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
   if (process.env.ESDEATH_API_KEY) {
     fuentes.push({ name: 'es-death', run: (s) => openEsdeathStream(url, { ...opts, signal: s }) });
   }
-  if (process.env.SCRAPER_URL) {
-    fuentes.push({ name: 'scraper', run: (s) => openScraperStream(url, { ...opts, signal: s }) });
+  // Todos los scrapers propios conectados corren a la vez: el primero que
+  // entrega un archivo válido gana y los demás se cancelan.
+  for (const base of scraperUrls()) {
+    fuentes.push({
+      name: `scraper:${new URL(base).hostname}`,
+      run: (s) => openScraperStream(url, { ...opts, signal: s, base }),
+    });
   }
   if (esTikTok(url)) {
     fuentes.push({ name: 'tiktok-tikwm', run: (s) => openTiktokStream(url, { ...opts, signal: s }) });
