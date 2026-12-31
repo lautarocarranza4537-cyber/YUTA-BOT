@@ -14,7 +14,25 @@ const PORT = process.env.PORT || 8080;
 const KEY = process.env.SCRAPER_KEY || '';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 if (process.env.YT_COOKIES) { try { fs.writeFileSync('/tmp/cookies.txt', process.env.YT_COOKIES); process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt'; } catch {} }
+// Cookies en base64: sobreviven campos de una sola línea que truncan el
+// archivo multilínea (así se perdieron en Reverhost).
+if (process.env.YT_COOKIES_B64) { try { fs.writeFileSync('/tmp/cookies.txt', Buffer.from(process.env.YT_COOKIES_B64, 'base64')); process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt'; } catch {} }
+if (!process.env.YTDLP_COOKIES_FILE && fs.existsSync(new URL('./cookies.txt', import.meta.url))) {
+  process.env.YTDLP_COOKIES_FILE = new URL('./cookies.txt', import.meta.url).pathname;
+}
 const tieneYtDlp = spawnSync('yt-dlp', ['--version'], { timeout: 30000 }).status === 0;
+
+// PO Token provider local (bgutil) si la imagen lo trae: se levanta solo
+// y yt-dlp lo usa por defecto, sin cargar variables en el host.
+let tienePot = false;
+if (fs.existsSync('/opt/bgutil/server/build/main.js')) {
+  try {
+    const pot = spawn('node', ['--max-old-space-size=96', '/opt/bgutil/server/build/main.js', '--port', '4416'], { stdio: 'ignore' });
+    pot.on('error', () => {});
+    tienePot = true;
+    if (!process.env.POT_PROVIDER_URL) process.env.POT_PROVIDER_URL = 'http://127.0.0.1:4416';
+  } catch {}
+}
 
 // --- cache de instancias Invidious vivas (TTL 10 min) ---
 let invCache = { at: 0, lista: [] };
@@ -178,7 +196,7 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (u.pathname === '/health') {
-    return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, instancias: (await instanciasInvidious()).length, cookies: (() => { try { const c = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt'; return fs.existsSync(c) ? fs.readFileSync(c, 'utf8').split('\n').filter((l) => l.includes('\t')).length : 0; } catch { return -1; } })(), uptimeSec: Math.floor(process.uptime()) });
+    return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, pot: tienePot, instancias: (await instanciasInvidious()).length, cookies: (() => { try { const c = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt'; return fs.existsSync(c) ? fs.readFileSync(c, 'utf8').split('\n').filter((l) => l.includes('\t')).length : 0; } catch { return -1; } })(), uptimeSec: Math.floor(process.uptime()) });
   }
   if (KEY && req.headers['x-scraper-key'] !== KEY && u.searchParams.get('key') !== KEY) {
     return json(401, { ok: false, error: 'API key inválida' });
