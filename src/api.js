@@ -36,8 +36,8 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   app.get('/', (_req, res) => {
     res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
 <title>${config.botName}</title></head>
-<body style="font-family:system-ui;background:#1a0512;color:#ffe4f1;display:grid;place-items:center;min-height:100vh;margin:0">
-<main style="text-align:center;padding:24px"><h1 style="margin:0 0 4px">🌸⚔️ ${config.botName}</h1><p style="opacity:.8;margin:0 0 16px">Vinculación por número</p>
+<body style="font-family:system-ui;background:#0b141a;color:#e9edef;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="text-align:center;padding:24px"><h1 style="margin:0 0 4px">🌴 ${config.botName}</h1><p style="opacity:.8;margin:0 0 16px">Vinculación por número</p>
 <p>Bot de WhatsApp activo. Escribe <b>${config.prefix}menu</b> desde el número vinculado.</p>
 </main></body></html>`);
   });
@@ -46,8 +46,8 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
     const code = globalThis.__yutaCodigo?.();
     res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Código ${config.botName}</title></head>
-<body style="font-family:system-ui;background:#1a0512;color:#ffe4f1;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center">
-<main><h1>🌸⚔️ ${config.botName}</h1>
+<body style="font-family:system-ui;background:#0b141a;color:#e9edef;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center">
+<main><h1>🌴 ${config.botName}</h1>
 <p>Código para el número del bot terminado en <b>…${config.pairingNumber.slice(-4)}</b></p>
 ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weight:800;letter-spacing:3px">${code.slice(0,4)}-${code.slice(4)}</p><p>Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono.</p>`
 : `<p>Generando código… esta página se recarga sola.</p><script>setTimeout(()=>location.reload(),10000)</script>`}

@@ -205,7 +205,7 @@ const TEMAS = {
   amor: ['El amor es la energía más fuerte. ❤️', 'Contigo, hasta el lunes es viernes. 💘', 'Eres mi canción favorita. 🎵'],
   motivacion: ['Tú puedes, un paso a la vez. 💪', 'La disciplina vence al talento. 🔥', 'Hoy es un buen día para empezar. 🌅'],
   amistad: ['Un amigo es un tesoro. 🤝', 'La amistad duplica las alegrías. 🌸', 'Gracias por estar siempre. 💛'],
-  anime: ['¡Nunca te rindas, ese es mi camino ninja! 🍥', 'La energía maldita crece protegiendo a otros. ⚔️', '¡Plus Ultra! 💥'],
+  anime: ['¡Nunca te rindas, ese es mi camino ninja! 🍥', 'Cocardo descarga más rápido que nadie. 🌴', '¡Plus Ultra! 💥'],
   vida: ['La vida es corta, descarga buena música. 🎧', 'Respira, todo pasa. 🌙', 'Haz más de lo que te hace feliz. ✨'],
   exito: ['El éxito es constancia disfrazada. 🏆', 'Trabaja en silencio, que el resultado haga ruido. 🚀', 'Cree en ti primero. 🌟'],
   humor: ['No soy vago, estoy en modo ahorro de energía. 😴', 'Mi cama y yo nos amamos, pero la alarma nos separa. ⏰', 'Dieta: mañana empiezo. 🍕'],
@@ -236,7 +236,7 @@ const NOMBRES = {
   mascota: ['Cocardo', 'Pelusa', 'Rocky', 'Luna', 'Simba', 'Nala', 'Toby', 'Michi', 'Coco', 'Rex'],
   bebe: ['Mateo', 'Sofía', 'Lucas', 'Valentina', 'Benjamín', 'Isabella', 'Thiago', 'Emma'],
   usuario: ['dark', 'shadow', 'xX', 'pro', 'king', 'queen', 'ghost', 'neo', 'zero', 'luna'],
-  banda: ['Energía Maldita', 'Los Cocardo', 'Neón Rosa', 'Medianoche', 'Ecos del Sur'],
+  banda: ['Los Cocardo', 'Palmera Eléctrica', 'Neón del Sur', 'Medianoche', 'Ecos del Sur'],
   equipo: ['Los Invencibles', 'Cocardo FC', 'Tigres del Barrio', 'Real WhatsApp', 'Atlético Bot'],
 };
 for (const [tema, lista] of Object.entries(NOMBRES)) {

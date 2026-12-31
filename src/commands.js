@@ -545,7 +545,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
     }
     registrarDescarga(tituloAudio || target, target, type);
-    const caption = sinTarjeta ? '✅ ¡Listo! 🌸'
+    const caption = sinTarjeta ? '✅ ¡Listo! 🌴'
       : meta?.captionInfo ? `${meta.captionInfo}\n┊⚡ Desde caché`
       : `🎬 *${tituloAudio || 'Descarga'}*\n🤖 ${config.botName} · ⚡ caché`;
     if (type === 'audio') {
@@ -650,7 +650,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   const { stream, filename, title } = await descargaPromise;
   registrarDescarga(title || knownTitle || filename, target, type);
   const segundos = Math.max(1, Math.round((Date.now() - inicioDescarga) / 1000));
-  let caption = sinTarjeta ? '✅ ¡Listo! 🌸' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
+  let caption = sinTarjeta ? '✅ ¡Listo! 🌴' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
   if (!sinTarjeta && type === 'video') {
     // La info se esperó en paralelo; tope corto para no frenar el
     // envío si /api/info tarda (el stream ya viene descargando).
@@ -1048,7 +1048,7 @@ export async function handleCommand(sock, message, getState) {
     ? await turnoPesado() : null;
   try {
     if (!command) {
-      await reply({ text: `🌸 Soy *${config.botName}*. Escribe *${p}menu* para ver los comandos o dime: *cocardo descarga* <canción>` });
+      await reply({ text: `🌴 Soy *${config.botName}*. Escribí *${p}menu* para ver los comandos o dime: *cocardo descarga* <canción>` });
       return true;
     }
     // Reacción ⚔️ al mensaje que invocó al bot.
@@ -1402,7 +1402,7 @@ export async function handleCommand(sock, message, getState) {
     if (command === 'letra') {
       if (!input) throw new Error(`Ejemplo: *${p}letra* never gonna give you up`);
       const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(input)}`, {
-        headers: { 'user-agent': 'YUTA-BOT' }, signal: AbortSignal.timeout(20_000),
+        headers: { 'user-agent': 'CocardoBot' }, signal: AbortSignal.timeout(20_000),
       });
       const datos = await res.json().catch(() => []);
       const tema = (Array.isArray(datos) ? datos : []).find((d) => d.plainLyrics);
@@ -1507,7 +1507,7 @@ export async function handleCommand(sock, message, getState) {
     // Botones por categoría + ¢cat <categoría> con sus comandos.
     const CATEGORIAS = {
       descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}sp* <link|nombre> > Spotify · *${p}sc* <link|nombre> > SoundCloud rápido\nᰔᩚ *${p}ttsearch* <nombre> > Buscar TikTok y descargar\nᰔᩚ *${p}fb* <link|nombre> > Facebook (álbum si es nombre)\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
-      stickers: ['🌸 Stickers', `ᰔᩚ *${p}sticker* (cita imagen/video) o *${p}s*\nᰔᩚ *${p}saud* (cita video) > Sticker con audio\nᰔᩚ *${p}hd* (cita imagen) > Mejorar calidad\nᰔᩚ *${p}toaudio* / *${p}toimage* (cita media)\nᰔᩚ *${p}setbanner* (cita imagen/GIF) > Foto del menú`],
+      stickers: ['🍨 Stickers', `ᰔᩚ *${p}sticker* (cita imagen/video) o *${p}s*\nᰔᩚ *${p}saud* (cita video) > Sticker con audio\nᰔᩚ *${p}hd* (cita imagen) > Mejorar calidad\nᰔᩚ *${p}toaudio* / *${p}toimage* (cita media)\nᰔᩚ *${p}setbanner* (cita imagen/GIF) > Foto del menú`],
       juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*`],
       herramientas: ['🛠️ Herramientas', `ᰔᩚ *${p}clima* <ciudad> · *${p}dolar* · *${p}noticias*\nᰔᩚ *${p}wiki* <tema> · *${p}recordar* · *${p}notas*\nᰔᩚ *${p}ia* <pregunta> · *${p}ayuda* <comando>\nᰔᩚ *${p}backup* · *${p}botinfo* · *${p}ping*`],
       grupos: ['👥 Grupos', `ᰔᩚ *${p}tagall* · *${p}admins* · *${p}close* / *${p}open*\nᰔᩚ *${p}encuesta* · *${p}kick* · *${p}promote*`],
@@ -1530,7 +1530,7 @@ export async function handleCommand(sock, message, getState) {
       const categoria = CATEGORIAS[input.toLowerCase()];
       if (!categoria) throw new Error(`Categoría no válida. Escribe *${p}menu* y elige una categoría.`);
       await reply({ text: `「✦」 *${categoria[0]}*\n\n${categoria[1]}` });
-      await listaCategorias('🌸');
+      await listaCategorias('🌴');
       return true;
     }
 
@@ -1594,16 +1594,16 @@ export async function handleCommand(sock, message, getState) {
           menu: 'Menú principal con foto y lista tocable.',
           menu2: 'Todos los comandos extra por categoría.',
           ayuda: 'Ayuda de un comando. Ej: *' + p + 'ayuda* play',
-          ia: 'Habla con la IA (recuerda tus gustos y canciones). Ej: *' + p + 'ia* ¿qué es la energía maldita? También sin prefijo: *cocardo, hola*',
-          clima: 'Ej: *' + p + 'clima* Córdoba (o: yuta clima en Córdoba)',
+          ia: 'Habla con la IA de Cocardo (recuerda tus gustos y canciones). Ej: *' + p + 'ia* ¿quién sos? También sin prefijo: *cocardo, hola*',
+          clima: 'Ej: *' + p + 'clima* Córdoba (o: cocardo clima en Córdoba)',
           dolar: 'Cotización del dólar en Argentina.',
           noticias: 'Titulares del momento.',
           wiki: 'Resumen de Wikipedia. Ej: *' + p + 'wiki* Cocardo',
           recordar: 'Recordatorio que sobrevive reinicios. Ej: *' + p + 'recordar* 5m tomar agua (s/m/h/d, máx 7 días)',
           recordatorios: 'Lista tus recordatorios pendientes.',
           borrarrecordatorio: 'Borra uno por número. Ej: *' + p + 'borrarrecordatorio* 1',
-          nota: 'Guarda una nota. Ej: *' + p + 'nota* comprar katana · Verlas: *' + p + 'notas*',
-          tateti: 'Ta-te-ti contra YUTA. *' + p + 'tateti* nuevo y juega con *' + p + 'tateti* <1-9>.',
+          nota: 'Guarda una nota. Ej: *' + p + 'nota* comprar gafas · Verlas: *' + p + 'notas*',
+          tateti: 'Ta-te-ti contra Cocardo. *' + p + 'tateti* nuevo y juega con *' + p + 'tateti* <1-9>.',
           perfil: 'Tu perfil: notas, recordatorios y estado AFK.',
           roll: 'Colección de personajes anime (sin monedas). Guardar: *' + p + 'claim* · Ver: *' + p + 'harem*',
           backup: 'Te manda un documento con el respaldo del estado (historial, notas, recordatorios, IA, banner). Guárdalo en el chat.',
@@ -1992,7 +1992,7 @@ export async function handleCommand(sock, message, getState) {
         }
         config.botName = nombre;
         try { _mk(config.dataDir, { recursive: true }); _wf(`${config.dataDir}/botname.txt`, nombre); } catch {}
-        await reply({ text: `✅ Listo. 🌸 Hola, soy *${config.botName}*.` });
+        await reply({ text: `✅ Listo. 🌴 Hola, soy *${config.botName}*.` });
         break;
       }
 

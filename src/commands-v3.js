@@ -63,7 +63,7 @@ const cmd = (names, fn) => { for (const n of [].concat(names)) V3_COMMANDS[n] = 
 // -------------------------------------------------------------- perfil
 cmd('perfil', async ({ reply }) => {
   await reply({ text:
-`🌸⚔️ *Perfil de ${config.ownerName}*
+`🌴 *Perfil de ${config.ownerName}*
 📝 Notas: *${state.notas.length}*
 ⏰ Recordatorios pendientes: *${state.recordatorios.length}*
 ${state.afk ? `💤 AFK: ${state.afk}` : '🟢 Activo'}` });
@@ -135,7 +135,7 @@ cmd('borrarrecordatorio', async ({ input, reply }) => {
   await reply({ text: `🗑️ Recordatorio borrado: ${borrado.texto}` });
 });
 cmd('nota', async ({ input, reply }) => {
-  if (!input) throw new Error(`Ejemplo: *${p}nota* comprar katana`);
+  if (!input) throw new Error(`Ejemplo: *${p}nota* comprar gafas de sol`);
   if (state.notas.length >= 100) throw new Error('Tienes 100 notas, borra alguna con *' + p + 'borrarnota* <número>.');
   state.notas.push(input.slice(0, 500));
   save();
@@ -159,7 +159,7 @@ cmd('afk', async ({ input, reply }) => {
 cmd('volver', async ({ reply }) => {
   state.afk = '';
   save();
-  await reply({ text: '🌸 ¡De vuelta! AFK desactivado.' });
+  await reply({ text: '🌴 ¡De vuelta! AFK desactivado.' });
 });
 
 // ------------------------------------------------------- datos en vivo
@@ -187,7 +187,7 @@ cmd('cripto', async ({ input, reply }) => {
 cmd('noticias', async ({ reply }) => {
   const texto = await conCache('noticias', 10 * 60_000, async () => {
   const res = await fetch('https://news.google.com/rss?hl=es-419&gl=AR&ceid=AR:es-419', {
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
+    headers: { 'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)' },
     signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) throw new Error('No se pudieron obtener noticias.');
@@ -215,7 +215,7 @@ cmd('definicion', async ({ input, reply }) => {
 // ------------------------------------------------------------ juegos v3
 let ahorcado = null;
 cmd('ahorcado', async ({ input, reply }) => {
-  const palabras = ['yuta', 'katana', 'maldicion', 'hechicero', 'dominio', 'energia', 'sukuna', 'gojo'];
+  const palabras = ['cocardo', 'palmera', 'gafas', 'descarga', 'musica', 'juego', 'sticker', 'menu'];
   const letra = input.toLowerCase().trim();
   if (!ahorcado || letra === 'nuevo') {
     ahorcado = { palabra: pick(palabras), letras: new Set(), fallos: 0 };
@@ -260,7 +260,7 @@ cmd('tateti', async ({ input, reply }) => {
   const arg = input.toLowerCase().trim();
   if (!tateti || arg === 'nuevo') {
     tateti = { tablero: Array(9).fill('') };
-    await reply({ text: `🎮 *Ta-te-ti* — tú ❌, YUTA ⭕\n${vistaTateti(tateti.tablero)}\nJuega con *${p}tateti* <1-9>` });
+    await reply({ text: `🎮 *Ta-te-ti* — tú ❌, Cocardo ⭕\n${vistaTateti(tateti.tablero)}\nJuega con *${p}tateti* <1-9>` });
     return;
   }
   if (arg === 'rendirse') {
@@ -286,7 +286,7 @@ cmd('tateti', async ({ input, reply }) => {
     await reply({ text: `🎮 ${vista}\n🏆 ¡Ganaste! Nuevo: *${p}tateti* nuevo` });
   } else if (fin === 'O') {
     tateti = null;
-    await reply({ text: `🎮 ${vista}\n💀 Ganó YUTA. Revancha: *${p}tateti* nuevo` });
+    await reply({ text: `🎮 ${vista}\n🌴 Ganó Cocardo. Revancha: *${p}tateti* nuevo` });
   } else if (fin === 'empate') {
     tateti = null;
     await reply({ text: `🎮 ${vista}\n🤝 Empate. Nuevo: *${p}tateti* nuevo` });
@@ -295,7 +295,7 @@ cmd('tateti', async ({ input, reply }) => {
   }
 });
 cmd('memoriza', async ({ reply }) => {
-  const secuencia = Array.from({ length: 5 }, () => pick(['🌸', '⚔️', '👻', '🕶️', '🐺', '🔨']));
+  const secuencia = Array.from({ length: 5 }, () => pick(['🌴', '🍨', '🕶️', '🎧', '🎮', '🔥']));
   await reply({ text: `🧠 Memoriza: ${secuencia.join(' ')}\n(Te la pregunto en el próximo mensaje… mentira, era broma 😄)` });
 });
 cmd('velocidadbot', async ({ reply }) => {
@@ -306,17 +306,17 @@ cmd('velocidadbot', async ({ reply }) => {
 
 // ------------------------------------------------------------- menú v3
 cmd(['extras', 'comandos2'], async ({ reply }) => reply({ text:
-`🌸⚔️ *Comandos extra de ${config.botName}* ⚔️🌸
+`🌴 *Comandos extra de ${config.botName}* 🌴
 
 📥 *Descargas:* ${p}play ${p}mp4 ${p}dl ${p}tiktok ${p}instagram ${p}historial ${p}otravez ${p}ultimas ${p}cache ${p}limpiarcache
 🎭 *Stickers:* ${p}sticker ${p}saud ${p}ttsticker <link TikTok>
-🤖 *IA:* ${p}ia (o di "yuta ..." sin prefijo) · ${p}ayuda <comando> · ${p}botinfo
+🤖 *IA:* ${p}ia (o di "cocardo ..." sin prefijo) · ${p}ayuda <comando> · ${p}botinfo
 💬 *Diversión:* ${p}hola ${p}chiste ${p}dato ${p}abrazo ${p}dance ${p}amor ${p}suerte
 🔤 *Texto:* ${p}mayus ${p}reverso ${p}binario ${p}base64 ${p}morse ${p}contar
 🧮 *Matemática:* ${p}suma ${p}calcular ${p}raiz ${p}primo ${p}fibonacci ${p}d20 ${p}random
 🔄 *Conversiones:* ${p}celsius ${p}kmamillas ${p}kgalibras ${p}segundos
 🎮 *Juegos:* ${p}ppt ${p}adivina ${p}slot ${p}ruleta ${p}ahorcado ${p}tateti ${p}trivia
-🌸 *Anime:* ${p}yuta ${p}gojo ${p}sukuna ${p}rika ${p}dominio ${p}energia ${p}personaje
+🌴 *Cocardo y anime:* ${p}gojo ${p}sukuna ${p}personaje ${p}energia
 🛠️ *Utilidades:* ${p}clima ${p}wiki ${p}qr ${p}acortar ${p}traducir ${p}dolar ${p}cripto ${p}noticias ${p}definicion
 🎨 *Efectos:* ${p}gris ${p}sepia ${p}invertir ${p}espejo ${p}bass ${p}lento ${p}rapido ${p}reversa
 👤 *Perfil:* ${p}perfil ${p}profile ${p}marry ${p}setdesc

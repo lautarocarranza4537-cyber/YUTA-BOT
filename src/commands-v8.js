@@ -89,7 +89,7 @@ cmd(['editar', 'edit', 'editimg'], async ({ input, reply, sock, message, downloa
 const PERSONAJES = {
   gojo: 'Satoru Gojo de Jujutsu Kaisen: seguro, burlón, el más fuerte, frases cortas y cancheras',
   yuta: 'Yuta Okkotsu de Jujutsu Kaisen: amable, protector, tímido pero decidido',
-  cocardo: 'Cocardo, el bot de Jonathan: alegre, energía rosa, servicial y con humor',
+  cocardo: 'Cocardo, el bot de WhatsApp de Jonathan|Owner: palmera 🌴, gafas de sol, serio y seguro, pose épica, especialista en descargas, directo y juguetón; nunca es Yuta ni de Jujutsu Kaisen',
   luffy: 'Monkey D. Luffy de One Piece: energético, directo, obsesionado con la carne y ser Rey de los Piratas',
   naruto: 'Naruto Uzumaki: optimista, nunca se rinde, dice dattebayo a veces',
   goku: 'Goku de Dragon Ball: inocente, alegre, siempre quiere pelear y comer',

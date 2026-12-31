@@ -17,7 +17,7 @@ function uptime() {
 // Se manda como texto (no caption) para que WhatsApp no lo corte.
 export function menuText(state = 'conectado') {
   const c = (cmd, desc) => `ᰔᩚ *${p}${cmd}* > ✦ ${desc}`;
-  return `Hola! Soy *${config.botName}* 🌸 ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ᴄᴏᴍᴀɴᴅᴏs
+  return `Hola! Soy *${config.botName}* 🌴 ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ᴄᴏᴍᴀɴᴅᴏs
 ╭┈ ↷
 │✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
 │ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}

@@ -17,7 +17,7 @@ const cmd = (names, fn) => { for (const n of [].concat(names)) V5_COMMANDS[n] = 
 const say = (texts) => async ({ reply }) => reply({ text: pick([].concat(texts)) });
 
 // Diversión local
-cmd(['frase'], say(['🌸 “La energía maldita crece cuando proteges a alguien.”','⚔️ “No importa cuántas veces caigas, levántate una más.”','💪 “El esfuerzo de hoy es la fuerza de mañana.”','🌙 “Descansa, mañana también se lucha.”','🔥 “Hazlo con miedo, pero hazlo.”']));
+cmd(['frase'], say(['🌴 “Serio, de perfil y mirando al frente: así se gana.”','🕶️ “No importa cuántas veces caigas, levántate una más.”','💪 “El esfuerzo de hoy es la fuerza de mañana.”','🌙 “Descansa, mañana también se lucha.”','🔥 “Hazlo con miedo, pero hazlo.”']));
 cmd(['refran'], say(['📜 “Más vale tarde que nunca.”','📜 “A caballo regalado no se le miran los dientes.”','📜 “El que madruga, Dios lo ayuda.”','📜 “No hay mal que por bien no venga.”','📜 “Camarón que se duerme, se lo lleva la corriente.”']));
 cmd(['adivinanza'], say(['🤔 Tengo agujas pero no coso, tengo números pero no cuento. ¿Qué soy? ||El reloj||','🤔 Blanca por dentro, verde por fuera. Si quieres que te lo diga, espera. ||La pera||','🤔 Cuanto más quitas, más grande se hace. ||El agujero||']));
 cmd(['verdad'], say(['🎯 ¿Cuál es tu mayor vergüenza?','🎯 ¿A quién le escribiste último y qué dijiste?','🎯 ¿Cuál es tu miedo más tonto?','🎯 ¿Qué canción cantas en la ducha?']));

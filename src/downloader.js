@@ -537,7 +537,7 @@ async function tikwmDatos(url, signal) {
   const res = await fetch(
     `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`,
     {
-      headers: { 'user-agent': 'Mozilla/5.0 (compatible; YUTA-BOT/1.0)' },
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)' },
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
         : AbortSignal.timeout(10_000),

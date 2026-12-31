@@ -71,7 +71,7 @@ cmd(['tiktoksearch'], guide(`🎶 Busca en TikTok y pega el enlace con *${p}tikt
 cmd(['githubsearch'], async ({ input, reply }) => {
   const q = need(input, 'githubsearch torvalds');
   const res = await fetch(`https://api.github.com/users/${encodeURIComponent(q)}`, {
-    headers: { 'user-agent': 'YUTA-BOT' }, signal: AbortSignal.timeout(12_000),
+    headers: { 'user-agent': 'CocardoBot' }, signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) throw new Error('Usuario de GitHub no encontrado.');
   const u = await res.json().catch(() => null);
@@ -83,7 +83,7 @@ cmd(['githubsearch'], async ({ input, reply }) => {
 🔗 ${u.html_url}` });
 });
 cmd(['imagen'], async ({ input, reply }) => {
-  const q = need(input, 'imagen yuta okkotsu');
+  const q = need(input, 'imagen cocardo palmera');
   const res = await fetch(`https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrnamespace=6&prop=imageinfo&iiprop=url&format=json&gsrlimit=1`, {
     signal: AbortSignal.timeout(12_000),
   });
@@ -134,7 +134,7 @@ cmd(['npmjs'], async ({ input, reply }) => {
 cmd(['mfsearch'], guide(`🗂️ Pega el enlace de MediaFire con *${p}mediafire* <enlace> y lo descargo.`));
 
 // ---------------------------------------------------------------- gacha
-const PERSONAJES = ['Cocardo ⚔️', 'Rika Orimoto 👻', 'Satoru Gojo 🕶️', 'Megumi Fushiguro 🐺',
+const PERSONAJES = ['Cocardo 🌴', 'Satoru Gojo 🕶️', 'Megumi Fushiguro 🐺',
   'Nobara Kugisaki 🔨', 'Yuji Itadori 👊', 'Maki Zenin 🗡️', 'Toge Inumaki 🍙', 'Panda 🐼', 'Sukuna 👑'];
 let ultimoRoll = '';
 cmd(['roll'], async ({ reply }) => {
@@ -156,7 +156,7 @@ cmd(['harem'], async ({ reply }) => reply({ text: state.harem.length
   ? `💖 *Tu colección* (${state.harem.length})\n${state.harem.map((x) => `• ${x}`).join('\n')}`
   : `💖 Colección vacía. Tira con *${p}roll*` }));
 cmd(['charinfo'], async ({ input, reply }) => {
-  const nombre = need(input, 'charinfo yuta');
+  const nombre = need(input, 'charinfo gojo');
   await reply({ text: `🎭 *${nombre}*\n⭐ Rareza: ${pick(['SSR', 'SR', 'R'])}` });
 });
 cmd(['gachainfo'], async ({ reply }) => reply({ text: `🎰 Gacha: ${state.harem.length} personajes reclamados.` }));
@@ -181,7 +181,7 @@ cmd(['ss'], async ({ input, reply }) => {
 
 // ---------------------------------------------------------------- perfil
 cmd(['profile'], async ({ reply }) => reply({ text:
-`🌸 *Perfil*
+`🌴 *Perfil*
 👑 ${config.ownerName}
 💍 Pareja: ${state.pareja || 'sin pareja'}
 📝 ${state.descripcion || 'Sin descripción'}
@@ -193,7 +193,7 @@ cmd(['marry'], async ({ input, reply }) => {
 });
 cmd(['divorce'], async ({ reply }) => {
   state.pareja = ''; save();
-  await reply({ text: '💔 Divorcio registrado. A seguir, hechicero.' });
+  await reply({ text: '💔 Divorcio registrado. A seguir, campeón.' });
 });
 cmd(['setdesc'], async ({ input, reply }) => {
   state.descripcion = need(input, 'setdesc Amo el anime'); save();
@@ -272,10 +272,10 @@ cmd(['meme'], async ({ reply }) => {
   if (!data?.url) throw new Error('No se pudo obtener un meme.');
   await reply({ image: { url: data.url }, caption: `😂 ${data.title || 'Meme'}` });
 });
-cmd(['nombreninja'], async ({ reply }) => reply({ text: `🥷 Tu nombre ninja: *${pick(['Sombra Rosa', 'Katana Silenciosa', 'Luna Maldita', 'Viento de Rika', 'Ojo Carmesí'])}*` }));
+cmd(['nombreninja'], async ({ reply }) => reply({ text: `🥷 Tu nombre ninja: *${pick(['Sombra de Palmera', 'Gafas de Sol', 'Ola Épica', 'Viento del Sur', 'Ojo de Cocardo'])}*` }));
 cmd(['personalidad'], async ({ reply }) => reply({ text: `🎭 Personalidad: ${pick(['líder nato', 'soñador creativo', 'estratega tranquilo', 'energía pura', 'protector leal'])}.` }));
 cmd(['sorteo'], async ({ reply }) => reply({ text: `🎉 Sorteo iniciado. Número ganador: *${1 + Math.floor(Math.random() * 100)}*` }));
-cmd(['top'], async ({ reply }) => reply({ text: `🏆 *Top hechiceros*\n1. ${config.ownerName}\n2. Cocardo\n3. Satoru Gojo` }));
+cmd(['top'], async ({ reply }) => reply({ text: `🏆 *Top del chat*\n1. ${config.ownerName}\n2. Cocardo 🌴\n3. Vos, si te portás bien` }));
 let mates = null;
 cmd(['mates'], async ({ input, reply }) => {
   const respuesta = Number(input);
@@ -290,7 +290,7 @@ cmd(['mates'], async ({ input, reply }) => {
   mates = a * b;
   await reply({ text: `🧮 ¿Cuánto es *${a} × ${b}*? Responde con *${p}mates* <respuesta>` });
 });
-cmd(['sopa'], async ({ reply }) => reply({ text: '🔤 Sopa de letras: encuentra *YUTA* entre QWERTYUIOPASDFGHJKLZXCVBNM' }));
+cmd(['sopa'], async ({ reply }) => reply({ text: '🔤 Sopa de letras: encuentra *COCARDO* entre QWERTYCOCARDOUIOPASDFGHJKLZXCVBNM' }));
 
 // ------------------------------------------------------- reacciones anime
 const REACCIONES = {
@@ -422,7 +422,7 @@ for (const [nombre, texto] of Object.entries(REACCIONES)) {
   cmd([nombre], (ctx) => gifReaccion(nombre, texto, ctx));
 }
 for (const nombre of Object.keys(GIF_MAP)) {
-  if (!V4_COMMANDS[nombre]) cmd([nombre], (ctx) => gifReaccion(nombre, '🌸', ctx));
+  if (!V4_COMMANDS[nombre]) cmd([nombre], (ctx) => gifReaccion(nombre, '🌴', ctx));
 }
 
 // ------------------------------------------------------------------- IA
@@ -459,7 +459,7 @@ async function preguntarIA(pregunta) {
     iaMemoria.gustos = [gusto.trim(), ...iaMemoria.gustos].slice(0, 20);
     guardarIaMemoria();
   }
-  const sistema = `Eres Cocardo Bot, un asistente de WhatsApp con personalidad de Cocardo de Jujutsu Kaisen: amable, protector, energía maldita rosa. Responde en español, breve y claro, máximo 120 palabras. Tu dueño es Jonathan|Owner. Si te piden descargar música o videos, diles que escriban: cocardo descarga <nombre>. Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
+  const sistema = `Sos Cocardo, el bot de WhatsApp de Jonathan|Owner, creado por él. Tu identidad: palmera 🌴, gafas de sol, pose épica de perfil, serio y seguro, mirando al frente. Sos especialista en descargar música y videos rápido, juegos, stickers y comandos útiles. Tono directo, seguro, un poco épico y juguetón, español informal, breve, máximo 120 palabras. REGLAS: nunca digas que sos Yuta Okkotsu ni de Jujutsu Kaisen; nada de energía maldita, katana, Rika, hechicero ni dominio como identidad. Si te preguntan quién sos: sos Cocardo, el bot de Jonathan. Si te piden descargar música o videos, deciles que escriban: cocardo descarga <nombre>. Tu reacción es 🍨 y tu emoji es 🌴.` + ` Memoria larga: gustos del dueño: ${iaMemoria.gustos.join(', ') || 'aún no sé'}; canciones que pidió: ${iaMemoria.canciones.slice(0, 5).join(', ') || 'ninguna todavía'}. Úsala cuando venga al caso.`;
   const contexto = iaHistorial.slice(-4).join('\n');
   const prompt = `${sistema}\n${contexto}\nUsuario: ${pregunta}\nCocardo Bot:`;
   // Multi-IA en paralelo: varios modelos a la vez, gana el primero
@@ -490,16 +490,16 @@ async function preguntarIA(pregunta) {
   const texto = await Promise.any(tareas).catch(() => '');
   // Pollinations caído a veces devuelve HTML o un error en JSON.
   if (!texto || texto.startsWith('<') || /^\{.*"(error|message)"/s.test(texto)) {
-    return 'Mi energía maldita está recargando y la IA no responde ahora 🌸 Prueba de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o dime *cocardo descarga* <canción>.';
+    return '🌴 Mi IA está recargando y no responde ahora. Probá de nuevo en un minuto. Mientras tanto sigo con los comandos: *¢menu* o decime *cocardo descarga* <canción>.';
   }
   iaHistorial.push(`Usuario: ${pregunta}`, `Cocardo Bot: ${texto.slice(0, 300)}`);
   if (iaHistorial.length > 12) iaHistorial.splice(0, iaHistorial.length - 12);
   return texto;
 }
 cmd(['ia', 'ai'], async ({ input, reply }) => {
-  const pregunta = need(input, 'ia ¿qué es la energía maldita?');
+  const pregunta = need(input, 'ia ¿quién sos?');
   const respuesta = await preguntarIA(pregunta);
-  await reply({ text: `🌸⚔️ ${respuesta}` });
+  await reply({ text: respuesta.startsWith('🌴') ? respuesta : `🌴 ${respuesta}` });
 });
 export { preguntarIA };
 

@@ -44,9 +44,9 @@ const numCmd = (ejemplo, fn) => async ({ input, reply }) =>
 
 
 // ------------------------------------------------------------- saludos
-cmd('hola', say(['👋 ¡Hola! ¿Qué descargamos hoy?', '🌸 ¡Hola! Escribe *' + p + 'menu* para ver todo.', '⚔️ ¡Hola, hechicero!']));
-cmd('chau', say(['👋 ¡Chau! Vuelve pronto.', '🌸 Nos vemos, cuida tu energía maldita.']));
-cmd('gracias', say(['💖 ¡De nada!', '🌸 Para eso estoy.']));
+cmd('hola', say(['🌴 ¡Hola! Soy Cocardo. ¿Qué descargamos hoy?', '🕶️ ¡Hola! Escribí *' + p + 'menu* para ver todo lo que hago.', '🌴 ¡Hola! Decime *cocardo descarga* y una canción.']));
+cmd('chau', say(['👋 ¡Chau! Volvé pronto.', '🌴 Nos vemos. Cocardo queda en línea.']));
+cmd('gracias', say(['🌴 ¡De nada!', '🍨 Para eso estoy.']));
 cmd('amordeldia', async ({ reply }) => reply({ text: `💘 Nivel de amor de hoy: *${Math.floor(Math.random() * 101)}%*` }));
 cmd('suerte', async ({ reply }) => reply({ text: `🍀 Tu suerte hoy: *${Math.floor(Math.random() * 101)}%*` }));
 cmd('chiste', say(['😂 ¿Por qué el libro de matemáticas estaba triste? Porque tenía muchos problemas.', '😂 ¿Qué hace una abeja en el gimnasio? ¡Zum-ba!', '😂 ¿Cómo se despiden los químicos? Ácido un placer.']));
@@ -147,7 +147,7 @@ cmd('adivina', async ({ input, reply }) => {
   await reply({ text: n === secreto ? `🎉 ¡Acertaste! Era el *${secreto}*.` : `❌ Era el *${secreto}*. ¡Otra vez!` });
 });
 cmd('slot', async ({ reply }) => {
-  const simbolos = ['🌸', '⚔️', '🍒', '⭐', '💎', '🔔'];
+  const simbolos = ['🌴', '🍨', '🍒', '⭐', '💎', '🔔'];
   const tirada = [pick(simbolos), pick(simbolos), pick(simbolos)];
   const premio = tirada[0] === tirada[1] && tirada[1] === tirada[2] ? '🏆 ¡JACKPOT!' : new Set(tirada).size === 2 ? '🎉 ¡Dos iguales!' : '😢 Sin premio';
   await reply({ text: `🎰 ${tirada.join(' | ')}\n${premio}` });
@@ -160,16 +160,16 @@ cmd('triviaextra', say([
 cmd('energia', async ({ reply }) => {
   const pct = Math.floor(Math.random() * 101);
   const barra = '█'.repeat(Math.round(pct / 10)) + '░'.repeat(10 - Math.round(pct / 10));
-  await reply({ text: `🌸 Energía maldita actual: *${pct}%* ${barra}` });
+  await reply({ text: `🌴 Energía de Cocardo actual: *${pct}%* ${barra}` });
 });
-cmd('dominio', say(['🌸 *Expansión de dominio: Amor verdadero mutuo*', '⚔️ *Expansión de dominio activada* — la energía rosa lo cubre todo.']));
+cmd('dominio', say(['🌴 *Modo Cocardo activado* — gafas puestas, descargas listas.', '🕶️ *Cocardo en modo épico*: serio, de perfil, mirando al frente.']));
 
 // --------------------------------------------------------------- anime
-cmd('yuta', say(['⚔️ Cocardo: hechicero de grado especial, katana y Rika a su lado.', '🌸 «No voy a dejar que nadie más salga herido.» — Cocardo']));
+cmd('yuta', say(['🌴 Soy Cocardo, el bot de Jonathan|Owner. No soy Yuta: palmera, gafas de sol y descargas rápidas. Escribí *' + p + 'menu*.']));
 cmd('gojo', say(['🕶️ Satoru Gojo: el más fuerte, Seis Ojos e Infinito.', '♾️ «No te preocupes, soy el más fuerte.» — Gojo']));
 cmd('sukuna', say(['👑 Ryomen Sukuna: el Rey de las Maldiciones.', '🔥 «Conoce tu lugar, tonto.» — Sukuna']));
-cmd('rika', say(['👻 Rika Orimoto: la Reina de las Maldiciones, siempre con Cocardo.']));
-cmd('quienhoy', say(['🎭 Hoy eres: *Cocardo* ⚔️', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
+cmd('rika', say(['👻 Rika Orimoto es un personaje de anime. Yo soy Cocardo 🌴, el bot de Jonathan.']));
+cmd('quienhoy', say(['🎭 Hoy eres: *Cocardo* 🌴', '🎭 Hoy eres: *Satoru Gojo* 🕶️', '🎭 Hoy eres: *Megumi Fushiguro* 🐺', '🎭 Hoy eres: *Nobara Kugisaki* 🔨']));
 
 // ------------------------------------------------------------ utilidades
 cmd('hora', async ({ reply }) => reply({ text: `🕐 Hora: *${new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Buenos_Aires' })}* (Argentina)` }));
@@ -196,11 +196,11 @@ cmd('wiki', async ({ input, reply }) => {
   // Primero buscar el título exacto, después el resumen.
   const search = await fetch(
     `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(tema)}&format=json&srlimit=1`,
-    { headers: { 'user-agent': 'YUTA-BOT/1.0' }, signal: AbortSignal.timeout(15_000) },
+    { headers: { 'user-agent': 'CocardoBot/1.0' }, signal: AbortSignal.timeout(15_000) },
   ).then((r) => r.json()).catch(() => null);
   const titulo = search?.query?.search?.[0]?.title || tema;
   const res = await fetch(`https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titulo)}`, {
-    headers: { 'user-agent': 'YUTA-BOT/1.0' },
+    headers: { 'user-agent': 'CocardoBot/1.0' },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error('No encontré eso en Wikipedia.');
