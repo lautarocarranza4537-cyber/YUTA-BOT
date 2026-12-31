@@ -62,9 +62,12 @@ export const isUrl = (text) => /^https?:\/\/\S+$/i.test((text || '').trim());
 // Conjuntos de clientes de YouTube que se prueban en orden: cada uno
 // tiene distinta reputación frente al anti-bot desde IPs de datacenter.
 export const YOUTUBE_CLIENT_SETS = [
-  'android_vr,tv',
+  'tv_embedded',
+  'mediaconnect',
+  'tv_samsung,visionos',
   'mweb',
-  'tv_samsung,visionos,web',
+  'tv',
+  'android_vr,tv',
   'web_safari',
   'ios',
 ];

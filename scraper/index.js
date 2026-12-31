@@ -48,7 +48,7 @@ function ytDlpStream(url, type) {
   return new Promise((resolve) => {
     if (!tieneYtDlp) return resolve(null);
     const args = ['--no-playlist', '--no-warnings', '--no-progress',
-      '--impersonate', 'chrome', '--socket-timeout', '15', '--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=web_safari,mweb,tv',
+      '--impersonate', 'chrome', '--socket-timeout', '15', '--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=tv_embedded,mediaconnect,mweb,tv',
       '-f', type === 'audio' ? 'bestaudio[ext=m4a]/bestaudio' : 'best[height<=720][ext=mp4]/best[height<=720]',
       '-o', '-', url];
     const cookies = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt';
@@ -56,7 +56,7 @@ function ytDlpStream(url, type) {
     if (process.env.YT_PROXY) args.push('--proxy', process.env.YT_PROXY);
     if (process.env.POT_PROVIDER_URL) {
       args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${process.env.POT_PROVIDER_URL}`,
-        '--extractor-args', 'youtube:player_client=web_safari,mweb,tv;fetch_pot=always');
+        '--extractor-args', 'youtube:player_client=tv_embedded,mediaconnect,mweb,tv;fetch_pot=always');
     }
     const child = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     child.stderr.resume(); // sin consumir, >64KB de stderr bloquea al hijo
