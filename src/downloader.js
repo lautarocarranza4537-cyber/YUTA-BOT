@@ -16,11 +16,19 @@ import { PassThrough } from 'node:stream';
 import { Readable } from 'node:stream';
 import { config } from './config.js';
 
+// YouTube ya no entrega formatos progresivos (audio+video juntos) en
+// los clientes que pasan el anti-bot: solo pistas DASH separadas
+// (verificado 2027-01-01: formatStreams vacío en Invidious y
+// "Requested format is not available" con el selector progresivo,
+// mientras bestaudio sí funciona; por eso *play andaba y *mp4 no).
+// Se piden video avc1 ≤480p + audio m4a y se unen con ffmpeg en
+// streaming (remux copy a MP4 fragmentado, sin recodificar video).
 const VIDEO_FORMAT =
+  'bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]/' +
+  'bv*[height<=480][ext=mp4]+ba[ext=m4a]/' +
+  'bv*[height<=480]+ba/' +
   'best[ext=mp4][vcodec!=none][acodec!=none][height<=720]/' +
-  'best[vcodec!=none][acodec!=none][height<=720]/' +
-  'best[ext=mp4][vcodec!=none][acodec!=none]/' +
-  'best[vcodec!=none][acodec!=none]/best';
+  'best[vcodec!=none][acodec!=none][height<=720]/best';
 
 const AUDIO_FORMAT = 'bestaudio[ext=webm][abr<=160]/bestaudio[abr<=160]/bestaudio/best';
 
@@ -759,6 +767,29 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
       ytdlp.stdout.resume();
     });
     ytdlp.stdout.once('end', () => { decidir(null); passthrough.end(); });
+    ytdlp.stdout.once('error', () => passthrough.destroy());
+  } else if (type === 'video') {
+    // yt-dlp uniendo pistas DASH a stdout entrega MPEG-TS, no MP4:
+    // se remuxea en streaming a MP4 fragmentado (copy, sin recodificar
+    // el video; aac_adtstoasc arregla el AAC que viene de TS).
+    const passthrough = new PassThrough({ highWaterMark: 256 * 1024 });
+    stream = passthrough;
+    salida.ext = 'mp4';
+    salida.contentType = 'video/mp4';
+    ffmpeg = spawn(
+      config.ffmpegPath,
+      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+       '-map', '0:v:0', '-map', '0:a:0?',
+       '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+       '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+       '-f', 'mp4', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    ffmpeg.stdin.on('error', () => {});
+    ffmpeg.stderr.on('data', () => {});
+    ffmpeg.stdout.on('error', () => {});
+    ffmpeg.stdout.pipe(passthrough);
+    ytdlp.stdout.pipe(ffmpeg.stdin);
     ytdlp.stdout.once('error', () => passthrough.destroy());
   }
 

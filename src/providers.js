@@ -16,6 +16,7 @@
 // PrinceTech viene mal: de ese host nunca se usa el título.
 
 import { Readable } from 'node:stream';
+import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import {
   assertPublicUrl, fetchPublico, openStream, openTikTokFast,
@@ -535,7 +536,7 @@ export async function openCobaltStream(url, { type, signal, maxBytes } = {}) {
     body: JSON.stringify({
       url,
       downloadMode: type === 'audio' ? 'audio' : 'video',
-      ...(type === 'audio' ? { audioFormat: 'mp3' } : { videoQuality: '720' }),
+      ...(type === 'audio' ? { audioFormat: 'mp3' } : { videoQuality: '480' }),
     }),
     signal: combinar(signal, COBALT_API_MS),
   });
@@ -720,6 +721,7 @@ async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes }
   if (!res.ok) throw new Error(`metadata HTTP ${res.status}`);
   const datos = await res.json().catch(() => null);
   let elegido = null;
+  let pistaAudio = null;
   if (type === 'audio') {
     const candidatos = (datos?.adaptiveFormats || [])
       .filter((f) => f.url && /^audio\//.test(f.type || ''));
@@ -729,33 +731,57 @@ async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes }
       || candidatos.find((f) => /mp4/.test(f.type || ''))
       || candidatos[0];
   } else {
-    // Video: formatStreams trae audio+video juntos; adaptiveFormats es
-    // solo video (sin audio) y queda como último recurso.
+    // Video: formatStreams (audio+video juntos) viene vacío en la era
+    // SABR (verificado 2027-01-01); quedan las pistas adaptativas
+    // separadas. Antes se tomaba la primera pista de video sola
+    // (144p, sin audio) y encima el proxy devolvía 403: *mp4 nunca
+    // entregaba. Ahora: video avc1/mp4 ≤480p + audio m4a unidos con
+    // ffmpeg (remux copy a MP4 fragmentado).
     const progresivos = (datos?.formatStreams || [])
       .filter((f) => f.url && /mp4/.test(f.type || ''))
       .sort((a, b) => (parseInt(b.resolution) || 0) - (parseInt(a.resolution) || 0));
     elegido = progresivos.find((f) => (parseInt(f.resolution) || 0) <= 720)
       || progresivos[0]
-      || (datos?.adaptiveFormats || []).find((f) => f.url && /^video\/mp4/.test(f.type || ''));
+      || null;
+    if (!elegido) {
+      const videos = (datos?.adaptiveFormats || [])
+        .filter((f) => f.url && /^video\/mp4/.test(f.type || '')
+          && /avc1/.test(f.type || '')
+          && (parseInt(f.resolution) || 0) <= 480)
+        .sort((a, b) => (parseInt(b.resolution) || 0) - (parseInt(a.resolution) || 0));
+      elegido = videos[0] || null;
+      const audios = (datos?.adaptiveFormats || [])
+        .filter((f) => f.url && /^audio\/mp4/.test(f.type || ''));
+      pistaAudio = audios.find((f) => String(f.itag) === '140') || audios[0] || null;
+      if (!pistaAudio) elegido = null;
+    }
   }
   if (!elegido?.url) throw new Error('sin formato usable');
   const host = new URL(base).hostname;
   // Directo a googlevideo suele dar 403 desde IPs de datacenter; el
-  // proxy de la instancia (latest_version?local=true, verificado
-  // 2026-12-30: 206 ftyp) pasa por su companion. Se prueban los dos.
-  const variantes = [
-    { name: `invidious:${host}`, url: elegido.url },
-    ...(elegido.itag ? [{
-      name: `invidious-proxy:${host}`,
-      url: `${base}/latest_version?id=${videoId}&itag=${elegido.itag}&local=true`,
-    }] : []),
-  ];
+  // proxy de la instancia (latest_version?local=true) pasa por su
+  // companion. Se prueban los dos.
+  const urlProxy = (itag) => `${base}/latest_version?id=${videoId}&itag=${itag}&local=true`;
+  const variantes = pistaAudio
+    ? [
+      { name: `invidious:${host}`, video: elegido.url, audio: pistaAudio.url },
+      ...(elegido.itag && pistaAudio.itag ? [{
+        name: `invidious-proxy:${host}`,
+        video: urlProxy(elegido.itag), audio: urlProxy(pistaAudio.itag),
+      }] : []),
+    ]
+    : [
+      { name: `invidious:${host}`, url: elegido.url },
+      ...(elegido.itag ? [{ name: `invidious-proxy:${host}`, url: urlProxy(elegido.itag) }] : []),
+    ];
   const { winner, failures } = await raceMediaSources(
     variantes.map((v) => ({
       name: v.name,
-      run: (s) => abrirMediaValidada(v.url, {
-        type, maxBytes, provider: v.name, title: datos.title || '', signal: s,
-      }),
+      run: (s) => (v.video
+        ? abrirMergeInvidious(v, { maxBytes, title: datos.title || '', signal: s })
+        : abrirMediaValidada(v.url, {
+          type, maxBytes, provider: v.name, title: datos.title || '', signal: s,
+        })),
     })),
     { signal, etiqueta: `${type} invidious`, silencioso: true },
   );
@@ -763,6 +789,42 @@ async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes }
     throw new Error(failures.map((f) => `${f.name}: ${f.error}`).join(' · ') || 'sin media');
   }
   return winner;
+}
+
+// Une pista de video + pista de audio de Invidious con ffmpeg en
+// streaming: remux copy a MP4 fragmentado (sin recodificar, CPU mínima
+// para Cloady 0.5 vCPU). Validado igual que el resto de fuentes.
+async function abrirMergeInvidious({ name, video, audio }, { maxBytes, title, signal }) {
+  assertPublicUrl(video);
+  assertPublicUrl(audio);
+  const ffmpeg = spawn(config.ffmpegPath, [
+    '-hide_banner', '-loglevel', 'error',
+    '-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    '-i', video,
+    '-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    '-i', audio,
+    '-map', '0:v:0', '-map', '1:a:0',
+    '-c:v', 'copy', '-c:a', 'copy', '-bsf:a', 'aac_adtstoasc',
+    '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+    '-f', 'mp4', 'pipe:1',
+  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  ffmpeg.stderr.on('data', () => {});
+  ffmpeg.stdout.on('error', () => {});
+  const opened = {
+    stream: ffmpeg.stdout,
+    ext: 'mp4',
+    contentType: 'video/mp4',
+    kill: () => { try { ffmpeg.kill('SIGKILL'); } catch {} },
+  };
+  try {
+    return await validarStreamNode(opened, {
+      type: 'video', maxBytes, provider: name, title, signal,
+      primerByteMs: 20_000,
+    });
+  } catch (error) {
+    opened.kill();
+    throw error;
+  }
 }
 
 /** Invidious: instancias configuradas + descubiertas, todas en paralelo. */

@@ -21,6 +21,7 @@ import {
 } from './downloader.js';
 import { Transform } from 'node:stream';
 import { openParallelStream, descargarBufferConReintento } from './providers.js';
+import { registrarControladorDescarga } from './descargas.js';
 import { paginaProbar, probarComando, listaComandos, comandosBloqueados } from './probar.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
@@ -187,6 +188,14 @@ document.getElementById('guardar').addEventListener('click', async () => {
     const maxMb = type === 'audio' && !asDocument ? 20
       : asDocument ? config.maxDocumentMb : config.maxDownloadMb;
     const cancelacion = new AbortController();
+    // Registrada para que *reload corte también esta descarga.
+    const liberarDescarga = registrarControladorDescarga(cancelacion);
+    res.on('close', liberarDescarga);
+    cancelacion.signal.addEventListener('abort', () => {
+      // Si ya se estaba streameando, cortar la respuesta: el cliente
+      // (commands) descarta el archivo incompleto, sin caché envenenada.
+      if (res.headersSent && !res.writableEnded) res.destroy();
+    }, { once: true });
     req.on('close', () => cancelacion.abort());
 
     try {

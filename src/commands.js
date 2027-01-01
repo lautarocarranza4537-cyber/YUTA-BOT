@@ -38,6 +38,10 @@ import {
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
 import { descargarMega } from './mega.js';
 import { isBotOn, setBotOn } from './chat-state.js';
+import {
+  registrarDescarga as registrarDescargaActiva, cancelarTodasDescargas, generacionDescargas,
+  descargasActivas, esCancelacionReload,
+} from './descargas.js';
 import { esComandoUnoActivo } from './uno-chat.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
@@ -372,13 +376,15 @@ async function convertirVideoPin(r) {
 
 // Pide el archivo a la API propia (localhost) y devuelve el stream listo
 // para que Baileys lo suba a WhatsApp sin guardarlo en disco.
-async function fetchStreamFromApi({ url, type, document = false, fast = false }) {
+async function fetchStreamFromApi({ url, type, document = false, fast = false, signal }) {
   const params = new URLSearchParams({ url, type });
   if (fast) params.set('fast', '1');
   if (document) params.set('document', '1');
   const response = await fetch(`http://127.0.0.1:${config.port}/api/stream?${params}`, {
     headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
-    signal: AbortSignal.timeout(config.streamTimeoutMs),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(config.streamTimeoutMs)])
+      : AbortSignal.timeout(config.streamTimeoutMs),
   });
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => ({}));
@@ -579,7 +585,12 @@ function encolarDescarga(sock, jid, message, fn) {
       text: `⏳ En cola (posición ${posicion - 1}). Te lo mando apenas termine la anterior.`,
     }, { quoted: message }).catch(() => {});
   }
-  const tarea = colaDescargas.then(fn, fn);
+  const generacionAlEncolar = generacionDescargas();
+  const tarea = colaDescargas.then(
+    // Si hubo *reload mientras esperaba en cola, se descarta en silencio.
+    () => (generacionAlEncolar === generacionDescargas() ? fn() : undefined),
+    () => (generacionAlEncolar === generacionDescargas() ? fn() : undefined),
+  );
   colaDescargas = tarea.catch(() => {});
   return tarea.finally(() => { enCola -= 1; });
 }
@@ -600,7 +611,23 @@ function textoInfoDescarga(info, target, type, tituloFallback = '') {
   return `「✦」 *${titulo}*\n\n┊✦ Canal: *${info?.uploader || '—'}*\n┊✰ Vistas: *${vistas}*\n┊⏳ Duración: *${formatDuration(info?.duration || 0)}*\n┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*\n┊⚖️ Peso: *${peso}*\n┊🔗 Link: ${target}`;
 }
 
-async function downloadCommand(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false }) {
+async function downloadCommand(sock, jid, message, opts) {
+  const { signal, liberar } = registrarDescargaActiva();
+  try {
+    return await downloadCommandInterno(sock, jid, message, { ...opts, signal });
+  } catch (error) {
+    if (signal.aborted) {
+      const cancelada = new Error('Descarga cancelada por reload.');
+      cancelada.canceladaPorReload = true;
+      throw cancelada;
+    }
+    throw error;
+  } finally {
+    liberar();
+  }
+}
+
+async function downloadCommandInterno(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false, signal }) {
   if (!input) {
     return sock.sendMessage(jid, {
       text: `✿ Escribe un enlace o una búsqueda.\nEjemplo: *${p}${label}* lofi hip hop`,
@@ -739,12 +766,13 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   // entregó, no se repite entera (serían otros ~90 s): se cae al
   // fallback de SoundCloud o al error claro, según el caso.
   const descargaPromise = fetchStreamFromApi({
-    url: target, type, document: asDocument, fast: Boolean(knownTitle),
+    url: target, type, document: asDocument, fast: Boolean(knownTitle), signal,
   }).catch(async (error) => {
+    if (signal?.aborted) throw error;
     if (/privado|no está disponible|no es válido|red privada|Dura más|Pesa más|Ninguna fuente|supera los 20 MB|demasiado larga/i.test(error.message)) throw error;
     await new Promise((r) => setTimeout(r, 2000));
     return fetchStreamFromApi({
-      url: target, type, document: asDocument, fast: Boolean(knownTitle),
+      url: target, type, document: asDocument, fast: Boolean(knownTitle), signal,
     });
   });
   descargaPromise.catch(() => {});
@@ -1579,9 +1607,14 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
-    // ¢reload: reinicia la conexión sin perder la sesión.
+    // *reload: cancela descargas en curso/en cola y reinicia la
+    // conexión sin perder la sesión.
     if (command === 'reload' || command === 'reiniciar') {
-      await reply({ text: '↻ Reiniciando la conexión… la sesión vinculada se mantiene. En unos segundos vuelvo.' });
+      const activasAntes = descargasActivas();
+      const canceladas = cancelarTodasDescargas();
+      await reply({
+        text: `↻ Reiniciando la conexión… la sesión vinculada se mantiene. En unos segundos vuelvo.${canceladas || activasAntes ? `\n🛑 Cancelé ${canceladas} descarga(s) en curso y descarté las en cola.` : ''}`,
+      });
       setTimeout(() => { globalThis.__yutaReload?.().catch((e) => console.error('[reload]', e)); }, 500).unref?.();
       return true;
     }
@@ -2308,6 +2341,8 @@ export async function handleCommand(sock, message, getState) {
         });
     }
   } catch (error) {
+    // Cancelada por *reload: silencio, sin spam de error en el chat.
+    if (esCancelacionReload(error)) return true;
     console.error(`[${command}]`, error);
     let mensaje = /DRM protected/i.test(error.message || '') ? 'Esa pista de SoundCloud está protegida (DRM) y no se puede descargar. Prueba con otro nombre.' : (error.message || 'Algo salió mal, prueba de nuevo.');
     // Errores internos no se muestran crudos al usuario.
