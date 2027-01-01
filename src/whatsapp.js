@@ -17,14 +17,33 @@ import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
 import { iniciarRecordatorios } from './commands-v3.js';
-import { rmSync } from 'node:fs';
+import { rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 let state = 'iniciando';
 let currentSock = null;
 let lastPairingCode = null;
 let lastPairingCodeAt = 0;
 let pairingBackoffUntil = 0;
+let lastPairingError = null;
+let pairingAttempts = 0;
+// Backoff persistido en disco: un reinicio/deploy NO lo borra, así no
+// se vuelve a pedir código en cadena tras un rate-overlimit.
+const pairingStatePath = () => join(config.dataDir, 'pairing-state.json');
+try { pairingBackoffUntil = JSON.parse(readFileSync(pairingStatePath(), 'utf8')).backoffUntil || 0; } catch {}
+function setPairingBackoff(hours) {
+  pairingBackoffUntil = Date.now() + hours * 60 * 60 * 1000;
+  try { mkdirSync(config.dataDir, { recursive: true }); writeFileSync(pairingStatePath(), JSON.stringify({ backoffUntil: pairingBackoffUntil })); } catch {}
+}
 export const getWhatsAppState = () => state;
+export const getPairingDiagnostics = () => ({
+  attempts: pairingAttempts,
+  lastError: lastPairingError,
+  backoffUntil: pairingBackoffUntil > Date.now() ? new Date(pairingBackoffUntil).toISOString() : null,
+  sessionRegistered: Boolean(currentSock?.authState?.creds?.registered),
+  sessionSuffix: (currentSock?.authState?.creds?.me?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '').slice(-4) || null,
+});
+globalThis.__yutaPairingDiag = getPairingDiagnostics;
 globalThis.__yutaPairing = (phone) => requestPairingCodeFor(phone);
 globalThis.__yutaCodigo = () => (lastPairingCode && Date.now() - lastPairingCodeAt < 2*60*1000) ? lastPairingCode : null;
 
@@ -40,10 +59,13 @@ export async function requestPairingCodeFor(phoneRaw) {
   }
   if (state === 'conectado') throw new Error('El bot ya está vinculado a WhatsApp.');
   if (!currentSock) throw new Error('El bot todavía está arrancando, espera unos segundos.');
+  if (config.pairingPaused) throw new Error('reintentando');
+  if (Date.now() < pairingBackoffUntil) throw new Error('reintentando');
   // Código fresco ya generado: se devuelve el mismo.
   if (lastPairingCode && Date.now() - lastPairingCodeAt < 2 * 60 * 1000) {
     return { code: lastPairingCode, reused: true };
   }
+  pairingAttempts += 1;
   try {
     const code = await Promise.race([
       currentSock.requestPairingCode(phone, config.pairingCode || undefined),
@@ -59,7 +81,9 @@ export async function requestPairingCodeFor(phoneRaw) {
     printPairingCode(code);
     return { code, reused: false };
   } catch (error) {
+    lastPairingError = { message: error.message, status: error?.output?.statusCode || null, at: new Date().toISOString() };
     if (/rate-overlimit/i.test(error.message || '')) {
+      setPairingBackoff(6);
       throw new Error('reintentando');
     }
     throw new Error(`WhatsApp rechazó el código: ${error.message}`);
@@ -95,18 +119,18 @@ export async function reiniciarConexion() {
 }
 globalThis.__yutaReload = reiniciarConexion;
 
-// Vigilante: si la conexión muere sin vincular (QR refs ended,
-// rate-overlimit), reinicia el socket solo tras la pausa.
+// Vigilante SOLO para una sesión ya vinculada que quedó muerta.
+// Sin vincular NUNCA reinicia solo: cada reinicio pedía un código nuevo
+// y eso mantenía vivo el rate-overlimit de WhatsApp sobre el número.
+// La vinculación se intenta una vez por conexión, con Jonathan listo.
 let ultimoReinicioWatchdog = 0;
 setInterval(() => {
-  if (config.pairingPaused) return;
   const registrado = currentSock?.authState?.creds?.registered;
-  if (registrado || state === 'conectado' || reiniciando) return;
-  if (Date.now() < pairingBackoffUntil) return;
+  if (!registrado || state === 'conectado' || reiniciando) return;
   if (Date.now() - ultimoReinicioWatchdog < 3 * 60_000) return;
-  if (state === 'desconectado, reintentando' || state === 'esperando vinculación') {
+  if (state === 'desconectado, reintentando') {
     ultimoReinicioWatchdog = Date.now();
-    console.log('↻ Vigilante: reiniciando conexión para pedir código…');
+    console.log('↻ Vigilante: reiniciando conexión vinculada muerta…');
     reiniciarConexion().catch((e) => console.error('[watchdog]', e));
   }
 }, 60_000).unref?.();
@@ -138,13 +162,13 @@ export async function startWhatsApp() {
     if (config.pairingPaused) { state = 'vinculación pausada'; return; }
     if (pairingRequested || sock.authState.creds.registered) return;
     if (Date.now() < pairingBackoffUntil) {
-      // Sin esto, si el qr llega durante la pausa nadie vuelve a pedir
-      // el código y el bot queda esperando para siempre.
-      setTimeout(() => { requestPairingCode().catch(() => {}); },
-        pairingBackoffUntil - Date.now() + 1000).unref?.();
+      // Backoff tras rate-overlimit: no se programa ningún reintento.
+      // Se vuelve a intentar solo despausando con Jonathan listo.
+      state = 'vinculación pausada';
       return;
     }
     pairingRequested = true;
+    pairingAttempts += 1;
     try {
       console.log(`🔑 Pidiendo código de vinculación para el subbot …${config.pairingNumber.slice(-4)}…`);
       const code = await sock.requestPairingCode(
@@ -156,17 +180,17 @@ export async function startWhatsApp() {
       lastPairingCodeAt = Date.now();
       printPairingCode(code);
     } catch (error) {
-      pairingRequested = false;
-      // Si WhatsApp limita, insistir cada 20s perpetúa el bloqueo:
-      // pausa interna de 5 minutos solo tras un rechazo.
+      // Un solo intento por conexión: pairingRequested queda en true.
+      lastPairingError = { message: error.message, status: error?.output?.statusCode || null, at: new Date().toISOString() };
       if (/rate-overlimit/i.test(error.message || '')) {
-        pairingBackoffUntil = Date.now() + 5 * 60 * 1000;
+        setPairingBackoff(6);
+        state = 'vinculación pausada';
       }
       const status = error?.output?.statusCode;
       console.error(
         `⚠️ WhatsApp rechazó el código de vinculación${status ? ` (${status})` : ''}: ${error.message}`,
       );
-      console.error('   Se reintenta cuando WhatsApp vuelva a ofrecer vinculación.');
+      console.error('   Pausa larga: no se reintenta en cadena (rate-overlimit por número).');
     }
   };
 
@@ -195,8 +219,9 @@ export async function startWhatsApp() {
       if (reiniciando) return;
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
-      // Permite pedir un código nuevo si la conexión se reinicia.
-      pairingRequested = false;
+      // Nueva conexión = nuevo intento permitido, salvo que el último
+      // rechazo haya sido rate-overlimit (ahí manda el backoff de 6 h).
+      if (Date.now() >= pairingBackoffUntil) pairingRequested = false;
       state = loggedOut ? 'sesión cerrada' : (config.pairingPaused && !sock.authState.creds.registered ? 'vinculación pausada' : 'desconectado, reintentando');
       console.log(`🔌 Conexión cerrada (código ${statusCode ?? '—'}).`);
       if (loggedOut) {
@@ -237,6 +262,10 @@ export async function startWhatsApp() {
     }
   });
 
+  // Respaldo: si el evento qr no llega en 12 s, un único intento.
+  if (!sock.authState.creds.registered && !config.pairingPaused) {
+    setTimeout(() => { requestPairingCode().catch(() => {}); }, 12_000).unref?.();
+  }
   await sock.connect();
   return sock;
 }
