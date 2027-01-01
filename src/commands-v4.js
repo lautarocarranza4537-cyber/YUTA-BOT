@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { config } from './config.js';
 import { reactionPool } from './reaction-pool.js';
+import { resolverJidTelefono, textoMencion } from './jid.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -377,7 +378,7 @@ async function descargarMp4(url) {
     mp4Cache.set(url, cacheado);
     return cacheado;
   }
-  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
   if (!res.ok) throw new Error(`descarga HTTP ${res.status}`);
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length > 8 * 1024 * 1024) throw new Error('gif muy pesado');
@@ -395,7 +396,7 @@ async function descargarMp4(url) {
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-f', 'mp4', 'pipe:1',
       ], { stdio: ['pipe', 'pipe', 'pipe'] });
       const chunks = [];
-      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('ffmpeg gif timeout')); }, 30_000);
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('ffmpeg gif timeout')); }, 15_000);
       timer.unref?.();
       child.stdout.on('data', (d) => chunks.push(d));
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
@@ -412,41 +413,72 @@ async function descargarMp4(url) {
   return mp4;
 }
 
-async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, message }) {
-  if (!mentions?.length && quotedParticipant) mentions = [quotedParticipant];
-  const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
-  const remitente = message?.key?.participant || message?.key?.remoteJid || '';
+// Diagnóstico de la última reacción, visible en /health sin logs
+// pagos: qué se intentó, qué falló y qué salió.
+let ultimoDiagReaccion = null;
+globalThis.__cocardoReactionDiag = () => ultimoDiagReaccion;
+
+async function gifReaccion(nombre, texto, ctx) {
+  const { sock, reply, message } = ctx;
+  let mentions = ctx.mentions || [];
+  let mentionsAlt = ctx.mentionedJidAlt || [];
+  if (!mentions.length && ctx.quotedParticipant) {
+    mentions = [ctx.quotedParticipant];
+    mentionsAlt = [ctx.quotedParticipantAlt || ''];
+  }
+  // Menciones: con LID el JID crudo se ve "@." en WhatsApp. Se
+  // resuelve remitente y destino a JID telefónico; si no se puede,
+  // nombre visible en texto plano, nunca "@.".
+  const remitenteCrudo = message?.key?.participant || message?.key?.remoteJid || '';
+  const remitente = await resolverJidTelefono(remitenteCrudo, {
+    alt: message?.key?.participantAlt || message?.key?.remoteJidAlt,
+    sock, message, esRemitente: true,
+  });
+  const destinoCrudo = mentions[0] || '';
+  const destino = destinoCrudo
+    ? await resolverJidTelefono(destinoCrudo, { alt: mentionsAlt[0], sock, message })
+    : null;
+  const yoTxt = textoMencion(remitente, message?.pushName);
+  const destinoTxt = destinoCrudo ? ` ${textoMencion(destino, '')}` : '';
   const frase = FRASES[nombre];
   if (frase) {
-    const yo = remitente ? `@${remitente.split('@')[0]}` : 'Alguien';
-    texto = destino ? `${yo} ${frase}${destino} (づ｡•́‿•̀｡)づ` : `${yo} ${frase} (✿◠‿◠)`;
-    mentions = [...new Set([remitente, ...(mentions || [])].filter(Boolean))];
+    texto = destinoCrudo
+      ? `${yoTxt} ${frase}${destinoTxt} (づ｡•́‿•̀｡)づ`
+      : `${yoTxt} ${frase} (✿◠‿◠)`;
   }
-  // Con frase, el destino ya va dentro del texto (antes se duplicaba
-  // la mención en el caption).
-  const caption = frase ? texto : `${texto}${destino}`;
+  const caption = frase ? texto : `${texto}${destinoTxt}`;
+  const mentionsFinales = [...new Set([remitente, destino].filter(Boolean))];
   const claveGif = GIF_MAP[nombre] || nombre;
   const chatKey = message?.key?.remoteJid || 'global';
+  const intentos = [];
   try {
-    // Exactos primero (pool Esdeath: 4 APIs públicas + clips locales);
-    // el parecido solo entra si no hay ningún GIF exacto.
+    // Exactos primero; el pool ordena los MP4 locales al frente y
+    // acá se prueban hasta 6 candidatos con presupuesto total, para
+    // que una API caída desde la IP del host no deje la reacción en
+    // solo texto (bug 2027-01-01: hug/punch sin GIF en producción).
     const candidatos = await reactionPool.orderedCandidates(claveGif, chatKey);
     if (!candidatos.length) throw new Error('sin gif');
+    const inicio = Date.now();
     let ultimoError = null;
-    for (const url of candidatos.slice(0, 3)) {
+    for (const url of candidatos.slice(0, 6)) {
+      if (intentos.length && Date.now() - inicio > 25_000) break;
       try {
         const mp4 = await descargarMp4(url);
-        await reply({ video: mp4, gifPlayback: true, caption, mentions: mentions || [] });
+        await reply({ video: mp4, gifPlayback: true, caption, mentions: mentionsFinales });
         reactionPool.remember(chatKey, claveGif, url);
+        intentos.push({ host: new URL(url).hostname, ok: true });
+        ultimoDiagReaccion = { comando: nombre, ok: true, intentos, at: new Date().toISOString() };
         return;
       } catch (e) {
         ultimoError = e;
+        intentos.push({ host: (() => { try { return new URL(url).hostname; } catch { return '?'; } })(), ok: false, error: e.message });
       }
     }
     throw ultimoError || new Error('sin gif descargable');
   } catch (error) {
-    console.log(`🎌 GIF ${nombre} falló: ${error.message}`);
-    await reply({ text: caption, mentions: mentions || [] });
+    ultimoDiagReaccion = { comando: nombre, ok: false, error: error.message, intentos, at: new Date().toISOString() };
+    console.log(`🎌 GIF ${nombre} falló: ${error.message} | intentos: ${intentos.map((i) => `${i.host}:${i.ok ? 'ok' : i.error}`).join(', ')}`);
+    await reply({ text: caption, mentions: mentionsFinales });
   }
 }
 for (const [nombre, texto] of Object.entries(REACCIONES)) {

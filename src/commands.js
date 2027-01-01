@@ -14,6 +14,7 @@ import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner }
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
 import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
+import { resolverJidTelefono, textoMencion } from './jid.js';
 import { V5_COMMANDS } from './commands-v5.js';
 import { V6_COMMANDS } from './commands-v6.js';
 import { V7_COMMANDS } from './commands-v7.js';
@@ -1134,7 +1135,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1143,7 +1146,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1152,7 +1157,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1161,7 +1168,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1170,7 +1179,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1179,7 +1190,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1188,7 +1201,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1197,7 +1212,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1206,7 +1223,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1215,7 +1234,9 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
         quotedParticipant: getContext(message).participant || '',
+        quotedParticipantAlt: getContext(message).participantAlt || '',
       });
       return true;
     }
@@ -1224,6 +1245,7 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
       });
       return true;
     }
@@ -1233,6 +1255,7 @@ export async function handleCommand(sock, message, getState) {
         sock, jid, message, input, reply, isGroup,
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
+        mentionedJidAlt: getContext(message).mentionedJidAlt || [],
       });
       return true;
     }
@@ -1517,13 +1540,16 @@ export async function handleCommand(sock, message, getState) {
         || message.key.participant
         || jid;
       if (objetivo.endsWith('@lid')) {
-        objetivo = contexto.participantAlt || objetivo;
+        const alt = contexto.mentionedJid?.[0] === objetivo
+          ? contexto.mentionedJidAlt?.[0]
+          : contexto.participantAlt;
+        objetivo = await resolverJidTelefono(objetivo, { alt, sock, message }) || objetivo;
       }
       const foto = await sock.profilePictureUrl(objetivo, 'image').catch(() => null);
       if (!foto) throw new Error('Ese usuario no tiene foto de perfil visible.');
       await sock.sendMessage(jid, {
         image: { url: foto },
-        caption: `📸 Foto de perfil de @${objetivo.split('@')[0]}`,
+        caption: `📸 Foto de perfil de ${textoMencion(objetivo)}`,
         mentions: [objetivo],
       }, { quoted: message });
       return true;
@@ -2176,7 +2202,11 @@ export async function handleCommand(sock, message, getState) {
         if (!target) throw new Error(`Menciona o cita al usuario. Ejemplo: *${p}${command}* @usuario`);
         const action = { kick: 'remove', promote: 'promote', demote: 'demote' }[command];
         await sock.groupParticipantsUpdate(jid, [target], action);
-        await reply({ text: `✅ Listo: *${command}* aplicado a @${target.split('@')[0]}`, mentions: [target] });
+        const targetPn = await resolverJidTelefono(target, {
+          alt: context.mentionedJid?.[0] === target ? context.mentionedJidAlt?.[0] : context.participantAlt,
+          sock, message,
+        });
+        await reply({ text: `✅ Listo: *${command}* aplicado a ${textoMencion(targetPn)}`, mentions: targetPn ? [targetPn] : [] });
         break;
       }
 

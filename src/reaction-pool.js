@@ -296,9 +296,19 @@ export function createReactionPool(opts = {}) {
   function order(chatKey, action, urls) {
     const rec = recent.get(`${chatKey}|${action}`) || [];
     const recSet = new Set(rec);
-    const fresh = shuffle(urls.filter((u) => !recSet.has(u)));
+    const fresh = urls.filter((u) => !recSet.has(u));
     const used = rec.filter((u) => urls.includes(u));
-    return [...fresh, ...used];
+    // Los MP4 (clips locales Ellen) van PRIMERO: no necesitan ffmpeg
+    // y raw.githubusercontent no bloquea IPs de datacenter como sí
+    // hacen varias APIs de GIF. Antes todo se mezclaba al azar y los
+    // 4 clips locales quedaban perdidos entre ~60 URLs de APIs: si
+    // esas fallaban desde Cloady, la reacción salía solo texto.
+    const esMp4 = (u) => /\.mp4(\?|$)/i.test(u);
+    const ordenar = (lista) => [
+      ...shuffle(lista.filter(esMp4)),
+      ...shuffle(lista.filter((u) => !esMp4(u))),
+    ];
+    return [...ordenar(fresh), ...ordenar(used)];
   }
 
   function remember(chatKey, action, url) {
