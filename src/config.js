@@ -26,6 +26,11 @@ function contarCookies(texto) {
 }
 
 function cargarCookiesDeEntorno(dataDir) {
+  // Si Jonathan ya cargó cookies desde la página privada, esas mandan:
+  // la variable de entorno no debe pisarlas en cada redespliegue.
+  try {
+    if (existsSync(join(dataDir, '.cookies-pagina'))) return { estado: 'ok' };
+  } catch {}
   // Una sola variable, o en partes YT_COOKIES_B64_1, _2, ... si el panel
   // rechaza el valor largo ("invalid body").
   let b64 = (process.env.YT_COOKIES_B64 || '').trim();
@@ -205,6 +210,7 @@ export function guardarCookies(textoCrudo) {
   mkdirSync(dataDir, { recursive: true });
   const destino = join(dataDir, 'cookies.txt');
   writeFileSync(destino, normalizado.endsWith('\n') ? normalizado : `${normalizado}\n`, { mode: 0o600 });
+  try { writeFileSync(join(dataDir, '.cookies-pagina'), new Date().toISOString(), { mode: 0o600 }); } catch {}
   config.ytdlpCookiesFile = destino;
   config.cookiesCount = total;
   config.cookiesEstado = 'ok';
