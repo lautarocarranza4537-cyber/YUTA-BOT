@@ -1,5 +1,52 @@
 // Configuración de Cocardo Bot.
 // Todo se puede cambiar con variables de entorno en Render, sin tocar el código.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Cookies de YouTube vía variable de entorno (Cloady no tiene secret
+// files): Jonathan pega YT_COOKIES_B64 (cookies.txt Netscape en base64,
+// una sola línea) en el panel del host; acá se decodifica, se valida el
+// formato y se escribe en DATA_DIR/cookies.txt con permisos 0600.
+// NUNCA se loguean valores, solo la cantidad. Si el contenido es
+// inválido se avisa y el bot sigue sin cookies, sin explotar.
+function contarCookies(texto) {
+  let total = 0;
+  let youtube = 0;
+  for (const linea of String(texto).split(/\r?\n/)) {
+    const limpia = linea.replace(/^#HttpOnly_/, '');
+    if (!limpia || limpia.startsWith('#')) continue;
+    const campos = limpia.split('\t');
+    if (campos.length < 7) continue;
+    total += 1;
+    if (/(^|\.)(youtube\.com|google\.com|googlevideo\.com|youtube-nocookie\.com)$/i.test(campos[0].trim())) youtube += 1;
+  }
+  return { total, youtube };
+}
+
+function cargarCookiesDeEntorno(dataDir) {
+  const b64 = (process.env.YT_COOKIES_B64 || '').replace(/\s+/g, '');
+  const crudo = process.env.YT_COOKIES || '';
+  if (!b64 && !crudo) return null;
+  try {
+    const texto = b64 ? Buffer.from(b64, 'base64').toString('utf8') : crudo;
+    const { total, youtube } = contarCookies(texto);
+    if (!total || !youtube) {
+      console.log(`[cookies] YT_COOKIES${b64 ? '_B64' : ''} inválida: no parece un cookies.txt Netscape de YouTube (líneas de cookie: ${total}, de YouTube/Google: ${youtube}). Sigo sin cookies.`);
+      return null;
+    }
+    mkdirSync(dataDir, { recursive: true });
+    const destino = join(dataDir, 'cookies.txt');
+    writeFileSync(destino, texto.endsWith('\n') ? texto : `${texto}\n`, { mode: 0o600 });
+    console.log(`[cookies] ${total} cookies cargadas desde variable de entorno (${youtube} de YouTube/Google).`);
+    return { file: destino, count: total };
+  } catch (error) {
+    console.log(`[cookies] No pude cargar las cookies de la variable de entorno: ${error.message}. Sigo sin cookies.`);
+    return null;
+  }
+}
+
+const dataDir = process.env.DATA_DIR || './data';
+const cookiesEntorno = process.env.YTDLP_COOKIES_FILE ? null : cargarCookiesDeEntorno(dataDir);
 
 function intEnv(name, fallback) {
   const value = Number.parseInt(process.env[name] ?? '', 10);
@@ -40,7 +87,7 @@ export const config = {
 
   // Carpeta de datos propios (banner personalizado del menú).
   // Con disco persistente en Render: DATA_DIR=/data/data
-  dataDir: process.env.DATA_DIR || './data',
+  dataDir,
 
   // Clave para usar la API de descargas desde fuera (header x-api-key).
   // Si queda vacía, la API queda abierta: en Render conviene poner una.
@@ -65,7 +112,10 @@ export const config = {
   // Cookies opcionales (formato Netscape) para plataformas que piden
   // sesión. En Render se sube como Secret File llamado cookies.txt y
   // queda en /etc/secrets/cookies.txt. Nunca subirlas al repo.
-  ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || (process.env.RENDER ? '/etc/secrets/cookies.txt' : './cookies.txt'),
+  ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || cookiesEntorno?.file || (process.env.RENDER ? '/etc/secrets/cookies.txt' : './cookies.txt'),
+  // Cantidad de cookies cargadas (nunca valores): se expone en /health
+  // para verificar la carga sin logs del host.
+  cookiesCount: cookiesEntorno?.count || 0,
   // PO Token provider (bgutil) corriendo en el mismo contenedor.
   potProviderUrl: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
 
@@ -87,3 +137,13 @@ export const config = {
 
 config.phoneNumber = config.ownerNumber; // compat: owner
 export const ownerJid = `${config.ownerNumber}@s.whatsapp.net`;
+
+// Si las cookies vienen de archivo (secret file de Render o ./cookies.txt),
+// contarlas igual para /health. Solo cantidad, jamás valores.
+if (!config.cookiesCount) {
+  try {
+    if (existsSync(config.ytdlpCookiesFile)) {
+      config.cookiesCount = contarCookies(readFileSync(config.ytdlpCookiesFile, 'utf8')).total;
+    }
+  } catch {}
+}

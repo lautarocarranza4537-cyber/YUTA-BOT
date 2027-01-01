@@ -55,7 +55,7 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
   });
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState(), pairing: globalThis.__yutaPairingDiag?.() || null, reacciones: globalThis.__cocardoReactionDiag?.() || null });
+    res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState(), pairing: globalThis.__yutaPairingDiag?.() || null, reacciones: globalThis.__cocardoReactionDiag?.() || null, cookies: config.cookiesCount || 0 });
   });
 
   // API_KEY opcional por env: si no está, la API queda abierta (como hoy).
