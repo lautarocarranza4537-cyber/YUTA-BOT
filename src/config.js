@@ -26,7 +26,18 @@ function contarCookies(texto) {
 }
 
 function cargarCookiesDeEntorno(dataDir) {
-  const b64 = (process.env.YT_COOKIES_B64 || '').trim();
+  // Una sola variable, o en partes YT_COOKIES_B64_1, _2, ... si el panel
+  // rechaza el valor largo ("invalid body").
+  let b64 = (process.env.YT_COOKIES_B64 || '').trim();
+  if (!b64 || b64.startsWith('#')) {
+    const partes = [];
+    for (let i = 1; i <= 20; i += 1) {
+      const parte = (process.env[`YT_COOKIES_B64_${i}`] || '').trim();
+      if (!parte) break;
+      partes.push(parte);
+    }
+    if (partes.length) b64 = partes.join('');
+  }
   const crudo = process.env.YT_COOKIES || '';
   if (!b64 && !crudo) return { estado: 'sin-variable' };
   try {
@@ -36,7 +47,7 @@ function cargarCookiesDeEntorno(dataDir) {
       // tal cual en la misma variable, por si el panel lo dejó pasar.
       texto = /\t|# Netscape|#HttpOnly_/.test(b64)
         ? b64.replace(/\\n/g, '\n').replace(/\\t/g, '\t')
-        : Buffer.from(b64.replace(/\s+/g, ''), 'base64').toString('utf8');
+        : Buffer.from(b64.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
     }
     const { total, youtube } = contarCookies(texto);
     if (!total || !youtube) {
