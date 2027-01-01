@@ -893,7 +893,6 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       while (!(paso = await iterador.next()).done) yield paso.value;
     })());
     fuente.pipe(tee).pipe(salida);
-    origen.pipe(tee).pipe(salida);
     tee.on('error', (e) => salida.destroy(e));
     if (type === 'video' && !sinTarjeta) {
       guardarMetaCache(target, type, {
