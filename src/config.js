@@ -24,24 +24,31 @@ function contarCookies(texto) {
 }
 
 function cargarCookiesDeEntorno(dataDir) {
-  const b64 = (process.env.YT_COOKIES_B64 || '').replace(/\s+/g, '');
+  const b64 = (process.env.YT_COOKIES_B64 || '').trim();
   const crudo = process.env.YT_COOKIES || '';
-  if (!b64 && !crudo) return null;
+  if (!b64 && !crudo) return { estado: 'sin-variable' };
   try {
-    const texto = b64 ? Buffer.from(b64, 'base64').toString('utf8') : crudo;
+    let texto = crudo;
+    if (b64) {
+      // Acepta base64 (lo pedido) y también el cookies.txt crudo pegado
+      // tal cual en la misma variable, por si el panel lo dejó pasar.
+      texto = /\t|# Netscape|#HttpOnly_/.test(b64)
+        ? b64
+        : Buffer.from(b64.replace(/\s+/g, ''), 'base64').toString('utf8');
+    }
     const { total, youtube } = contarCookies(texto);
     if (!total || !youtube) {
       console.log(`[cookies] YT_COOKIES${b64 ? '_B64' : ''} inválida: no parece un cookies.txt Netscape de YouTube (líneas de cookie: ${total}, de YouTube/Google: ${youtube}). Sigo sin cookies.`);
-      return null;
+      return { estado: 'formato-invalido', total, youtube };
     }
     mkdirSync(dataDir, { recursive: true });
     const destino = join(dataDir, 'cookies.txt');
     writeFileSync(destino, texto.endsWith('\n') ? texto : `${texto}\n`, { mode: 0o600 });
     console.log(`[cookies] ${total} cookies cargadas desde variable de entorno (${youtube} de YouTube/Google).`);
-    return { file: destino, count: total };
+    return { file: destino, count: total, estado: 'ok' };
   } catch (error) {
     console.log(`[cookies] No pude cargar las cookies de la variable de entorno: ${error.message}. Sigo sin cookies.`);
-    return null;
+    return { estado: 'error' };
   }
 }
 
@@ -116,6 +123,7 @@ export const config = {
   // Cantidad de cookies cargadas (nunca valores): se expone en /health
   // para verificar la carga sin logs del host.
   cookiesCount: cookiesEntorno?.count || 0,
+  cookiesEstado: cookiesEntorno?.estado || 'archivo',
   // PO Token provider (bgutil) corriendo en el mismo contenedor.
   potProviderUrl: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
 
