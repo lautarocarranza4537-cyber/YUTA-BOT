@@ -108,3 +108,23 @@ export function getBannerAudio() {
     return cachedAudio;
   } catch { return null; }
 }
+
+let cachedThumb = null;
+// Miniatura JPG del banner para la vista previa grande del menú en un
+// solo mensaje (externalAdReply). Si el banner personalizado es imagen,
+// se usa esa; si es GIF/video, la foto de fábrica de Cocardo.
+export function getBannerThumbnail() {
+  try {
+    const custom = customBannerPath();
+    if (custom?.kind === 'image') {
+      const buffer = readFileSync(custom.path);
+      if (buffer.length >= 100) return buffer;
+    }
+    if (!cachedThumb) {
+      const f = join(assetsDir, 'banner-cocardo.jpg.b64');
+      if (!existsSync(f)) return null;
+      cachedThumb = Buffer.from(readFileSync(f, 'utf8'), 'base64');
+    }
+    return cachedThumb;
+  } catch { return null; }
+}

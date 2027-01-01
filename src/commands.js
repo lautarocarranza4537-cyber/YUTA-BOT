@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
-import { getBanner, getBannerAudio, setBanner, clearBanner } from './banner.js';
+import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
 import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
@@ -1626,15 +1626,27 @@ export async function handleCommand(sock, message, getState) {
       case 'menu':
       case 'help':
       case 'comandos': {
-        const banner = getBanner();
-        if (banner) {
-          // El menú con resúmenes supera el caption de WhatsApp: banner
-          // con caption corto y el menú completo como texto seguido.
-          await reply({ ...banner, caption: `🌴 *${config.botName}* · menú de comandos abajo 👇` });
-          await reply({ text: menuText(getState()) });
-        } else {
-          await reply({ text: menuText(getState()) });
-        }
+        // Banner + menú completo en UN solo mensaje: el menú (5514
+        // caracteres) no cabe en el caption de un GIF (máx. 1024), así
+        // que va como texto con el banner en vista previa grande.
+        // El MP3 sigue aparte, como pidió Jonathan.
+        const thumb = getBannerThumbnail();
+        await reply({
+          text: menuText(getState()),
+          ...(thumb ? {
+            contextInfo: {
+              externalAdReply: {
+                title: `🌴 ${config.botName}`,
+                body: 'Menú de comandos',
+                mediaType: 1,
+                renderLargerThumbnail: true,
+                showAdAttribution: false,
+                thumbnail: thumb,
+                sourceUrl: 'https://yuta-bot-kndgcj7k-bold-otter-16.cloady.io',
+              },
+            },
+          } : {}),
+        });
         const audioBanner = getBannerAudio();
         if (audioBanner) {
           await sock.sendMessage(jid, {
