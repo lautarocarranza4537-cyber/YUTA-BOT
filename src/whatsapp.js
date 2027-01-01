@@ -17,7 +17,7 @@ import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
 import { iniciarRecordatorios } from './commands-v3.js';
-import { rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 
 let state = 'iniciando';
@@ -35,6 +35,31 @@ function setPairingBackoff(hours) {
   pairingBackoffUntil = Date.now() + hours * 60 * 60 * 1000;
   try { mkdirSync(config.dataDir, { recursive: true }); writeFileSync(pairingStatePath(), JSON.stringify({ backoffUntil: pairingBackoffUntil })); } catch {}
 }
+let sessionResetInfo = null;
+// Reseteo único de sesión: si RESET_SESSION_TOKEN trae un token nuevo,
+// la sesión guardada se respalda en DATA_DIR y se borra UNA sola vez
+// (queda un marcador con ese token). Sirve cuando la sesión local dice
+// "registrado" pero WhatsApp ya la dio de baja y nunca se pide código.
+function maybeResetSession() {
+  const token = (process.env.RESET_SESSION_TOKEN || '').trim();
+  if (!token) return;
+  const marker = join(config.dataDir, `session-reset-${token}.done`);
+  if (existsSync(marker)) return;
+  try {
+    mkdirSync(config.dataDir, { recursive: true });
+    let backup = null;
+    if (existsSync(config.authDir)) {
+      backup = join(config.dataDir, `session-backup-${token}`);
+      try { renameSync(config.authDir, backup); }
+      catch { cpSync(config.authDir, backup, { recursive: true }); rmSync(config.authDir, { recursive: true, force: true }); }
+    }
+    writeFileSync(marker, new Date().toISOString());
+    sessionResetInfo = { token, backup: Boolean(backup), at: new Date().toISOString() };
+    console.log('🧹 Sesión vieja respaldada y borrada; arranque limpio para vincular.');
+  } catch (e) {
+    console.error('⚠️ No se pudo resetear la sesión:', e.message);
+  }
+}
 export const getWhatsAppState = () => state;
 export const getPairingDiagnostics = () => ({
   attempts: pairingAttempts,
@@ -42,6 +67,7 @@ export const getPairingDiagnostics = () => ({
   backoffUntil: pairingBackoffUntil > Date.now() ? new Date(pairingBackoffUntil).toISOString() : null,
   sessionRegistered: Boolean(currentSock?.authState?.creds?.registered),
   sessionSuffix: (currentSock?.authState?.creds?.me?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '').slice(-4) || null,
+  sessionReset: sessionResetInfo,
 });
 globalThis.__yutaPairingDiag = getPairingDiagnostics;
 globalThis.__yutaPairing = (phone) => requestPairingCodeFor(phone);
@@ -136,6 +162,7 @@ setInterval(() => {
 }, 60_000).unref?.();
 
 export async function startWhatsApp() {
+  maybeResetSession();
   const { state: authState, saveCreds } = await useMultiFileAuthState(config.authDir);
   const { version } = await fetchLatestWaWebVersion().catch(() => ({ version: undefined }));
 
