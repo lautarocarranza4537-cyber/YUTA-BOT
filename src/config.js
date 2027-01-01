@@ -15,7 +15,9 @@ function contarCookies(texto) {
   for (const linea of String(texto).split(/\r?\n/)) {
     const limpia = linea.replace(/^#HttpOnly_/, '');
     if (!limpia || limpia.startsWith('#')) continue;
-    const campos = limpia.split('\t');
+    // Tabs normales, o espacios si el panel del host los convirtió.
+    let campos = limpia.split('\t');
+    if (campos.length < 7) campos = limpia.split(/\s+/);
     if (campos.length < 7) continue;
     total += 1;
     if (/(^|\.)(youtube\.com|google\.com|googlevideo\.com|youtube-nocookie\.com)$/i.test(campos[0].trim())) youtube += 1;
@@ -33,7 +35,7 @@ function cargarCookiesDeEntorno(dataDir) {
       // Acepta base64 (lo pedido) y también el cookies.txt crudo pegado
       // tal cual en la misma variable, por si el panel lo dejó pasar.
       texto = /\t|# Netscape|#HttpOnly_/.test(b64)
-        ? b64
+        ? b64.replace(/\\n/g, '\n').replace(/\\t/g, '\t')
         : Buffer.from(b64.replace(/\s+/g, ''), 'base64').toString('utf8');
     }
     const { total, youtube } = contarCookies(texto);
@@ -43,7 +45,13 @@ function cargarCookiesDeEntorno(dataDir) {
     }
     mkdirSync(dataDir, { recursive: true });
     const destino = join(dataDir, 'cookies.txt');
-    writeFileSync(destino, texto.endsWith('\n') ? texto : `${texto}\n`, { mode: 0o600 });
+    const normalizado = texto.split(/\r?\n/).map((linea) => {
+      const limpia = linea.replace(/^#HttpOnly_/, '');
+      if (!limpia || limpia.startsWith('#') || limpia.includes('\t')) return linea;
+      const campos = limpia.split(/\s+/);
+      return campos.length >= 7 ? campos.slice(0, 6).concat(campos.slice(6).join(' ')).join('\t') : linea;
+    }).join('\n');
+    writeFileSync(destino, normalizado.endsWith('\n') ? normalizado : `${normalizado}\n`, { mode: 0o600 });
     console.log(`[cookies] ${total} cookies cargadas desde variable de entorno (${youtube} de YouTube/Google).`);
     return { file: destino, count: total, estado: 'ok' };
   } catch (error) {
