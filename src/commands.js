@@ -32,7 +32,7 @@ import {
   isUrl, searchYouTube, formatDuration, formatBytes, safeFilename,
 } from './downloader.js';
 import {
-  tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestPin, descargarArchivo,
+  tiktokPublicacion, tiktokBuscar, pinterestBuscar, pinterestBuscarVideos, pinterestPin, descargarArchivo,
   spotifyTrack, soundcloudBuscar, soundcloudInfo, facebookBuscar, imagenesBuscar, aptoideBuscar, mcpedlBuscar, mcpedlArchivos,
 } from './social.js';
 import { enviarCarousel, enviarBotones, enviarLista, enviarAlbum } from './carousel.js';
@@ -312,6 +312,62 @@ async function ffmpegFromBuffer(buffer, ext, buildArgs, opts = {}) {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// Video de Pinterest listo para WhatsApp: MP4 nativo/derivado se baja y
+// se re-codifica como antes; si solo hay HLS (.m3u8, lo común en la
+// búsqueda), ffmpeg lo lee directo de la URL eligiendo la variante de
+// hasta 540 de ancho + su audio (alcanza para WhatsApp y pesa menos), y lo pasa a MP4 (copy si se puede,
+// re-codificando si no). Devuelve Buffer MP4 o null.
+async function convertirVideoPin(r) {
+  const reencode = (input) => [
+    '-hide_banner', '-loglevel', 'error', '-i', input,
+    '-vf', "scale='min(720,iw)':-2",
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ];
+  if (r.mp4Url) {
+    try {
+      const archivo = await descargarArchivo(r.mp4Url);
+      const mp4 = await ffmpegFromBuffer(archivo.buffer, 'mp4', reencode).catch(() => null);
+      if (mp4?.length) return mp4;
+    } catch {}
+  }
+  if (!r.hlsUrl) return null;
+  // Elegir variante <=720w del playlist maestro para no bajar el 1440p.
+  let videoUrl = r.hlsUrl;
+  let audioUrl = null;
+  try {
+    const res = await fetch(r.hlsUrl, { signal: AbortSignal.timeout(15_000) });
+    if (res.ok) {
+      const texto = await res.text();
+      const base = new URL(r.hlsUrl);
+      const audio = texto.match(/TYPE=AUDIO[^\n]*URI="([^"]+)"/)?.[1];
+      if (audio) audioUrl = new URL(audio, base).toString();
+      const variantes = [...texto.matchAll(/RESOLUTION=(\d+)x(\d+)[^\n]*\n([^\n]+)/g)]
+        .map((m) => ({ ancho: Number(m[1]), url: new URL(m[3].trim(), base).toString() }))
+        .sort((a, b) => a.ancho - b.ancho);
+      const elegida = variantes.filter((v) => v.ancho <= 540).pop() || variantes[0];
+      if (elegida) videoUrl = elegida.url;
+    }
+  } catch {}
+  const entradas = audioUrl && videoUrl !== r.hlsUrl
+    ? ['-i', videoUrl, '-i', audioUrl, '-map', '0:v', '-map', '1:a?']
+    : ['-i', videoUrl];
+  const copy = await ffmpegPipe(null, [
+    '-hide_banner', '-loglevel', 'error', ...entradas,
+    '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ], 120_000, 32 * 1024 * 1024).catch(() => null);
+  if (copy?.length > 10_000) return copy;
+  const recodificado = await ffmpegPipe(null, [
+    '-hide_banner', '-loglevel', 'error', ...entradas,
+    '-vf', "scale='min(720,iw)':-2",
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ], 180_000, 32 * 1024 * 1024).catch(() => null);
+  return recodificado?.length > 10_000 ? recodificado : null;
 }
 
 // Pide el archivo a la API propia (localhost) y devuelve el stream listo
@@ -933,7 +989,7 @@ export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(V13_COMMANDS),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
-  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
+  's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pinvideo', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
   'ver', 'bot', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
@@ -1305,18 +1361,25 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
-    // ¢pin <búsqueda|link>: Pinterest en álbum deslizable / descarga.
-    if (command === 'pin' || command === 'pinterest') {
-      if (!input) throw new Error(`Escribe qué buscar o pega un link. Ejemplo: *${p}pin* 67 hd`);
+    // ¢pin <búsqueda|link>: 4 imágenes de Pinterest en álbum.
+    // ¢pinvideo <búsqueda|link>: 4 videos de Pinterest en álbum.
+    if (command === 'pin' || command === 'pinterest' || command === 'pinvideo') {
+      const soloVideo = command === 'pinvideo';
+      if (!input) throw new Error(`Escribe qué buscar o pega un link. Ejemplo: *${p}${command}* 67 hd`);
       if (isUrl(input)) {
         const pin = await pinterestPin(input);
-        const archivo = await descargarArchivo(pin.mediaUrl);
+        if (soloVideo && pin.tipo !== 'video') {
+          throw new Error(`Ese pin es una imagen, no un video. Prueba con *${p}pin* y el mismo link.`);
+        }
         if (pin.tipo === 'video') {
+          const mp4 = await convertirVideoPin(pin);
+          if (!mp4) throw new Error('No pude descargar ese video de Pinterest. Prueba de nuevo.');
           await sock.sendMessage(jid, {
-            video: archivo.buffer, mimetype: 'video/mp4',
+            video: mp4, mimetype: 'video/mp4',
             caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
           }, { quoted: message });
         } else {
+          const archivo = await descargarArchivo(pin.mediaUrl);
           await sock.sendMessage(jid, {
             image: archivo.buffer,
             caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
@@ -1324,31 +1387,34 @@ export async function handleCommand(sock, message, getState) {
         }
         return true;
       }
-      await reply({ text: `📌 Descargando imágenes de Pinterest: *${input}*…` });
-      const resultados = await pinterestBuscar(input, 24);
-      const imagenes = resultados.filter((r) => r.tipo === 'imagen').slice(0, 20);
-      const videosPin = resultados.filter((r) => r.tipo === 'video').slice(0, 3);
-      await reply({
-        text: `📌 Resultado de: *${input}*\n🖼️ ${imagenes.length} imágenes en álbum${videosPin.length ? ` + ${videosPin.length} video(s)` : ''}. Toca una para verla en grande.`,
-      });
-      // Álbum: imágenes seguidas, WhatsApp las agrupa solo.
-      const mediasPin = imagenes.map((r) => ({ tipo: 'image', url: r.mediaUrl }));
-      for (const r of videosPin) {
-        try {
-          const archivo = await descargarArchivo(r.mediaUrl);
-          // Pinterest entrega videos en formatos que WhatsApp rechaza
-          // ("algo falló con el archivo"): se pasan a mp4 h264/aac.
-          const mp4 = await ffmpegFromBuffer(archivo.buffer, 'mp4', (input) => [
-            '-hide_banner', '-loglevel', 'error', '-i', input,
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
-            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
-            '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
-          ]).catch(() => null);
-          if (mp4?.length) {
-            mediasPin.push({ tipo: 'video', buffer: mp4, caption: `📌 *${r.titulo.slice(0, 80)}*` });
-          }
-        } catch {}
+      await reply({ text: `📌 Descargando ${soloVideo ? 'videos' : 'imágenes'} de Pinterest: *${input}*…` });
+      // pin: 4 imágenes. pinvideo: se piden 12 candidatos y se prueban
+      // hasta juntar 4 videos que sí bajen (algunos MP4 derivados dan
+      // 403 y se cae al HLS; otros pueden fallar igual).
+      const candidatos = soloVideo
+        ? await pinterestBuscarVideos(input, 12)
+        : (await pinterestBuscar(input, 8)).filter((r) => r.tipo === 'imagen');
+      if (!candidatos.length) {
+        throw new Error(`Pinterest no devolvió ${soloVideo ? 'videos' : 'imágenes'} para eso. Prueba con otra búsqueda.`);
       }
+      const mediasPin = [];
+      for (const r of candidatos) {
+        if (mediasPin.length >= 4) break;
+        if (!soloVideo) {
+          mediasPin.push({ tipo: 'image', url: r.mediaUrl });
+          continue;
+        }
+        const mp4 = await convertirVideoPin(r).catch(() => null);
+        if (mp4) {
+          mediasPin.push({ tipo: 'video', buffer: mp4, caption: `📌 *${r.titulo.slice(0, 80)}*` });
+        }
+      }
+      if (mediasPin.length) {
+        await reply({
+          text: `📌 Resultado de: *${input}*\n${soloVideo ? '🎬' : '🖼️'} ${mediasPin.length} ${soloVideo ? 'videos' : 'imágenes'} en álbum. Toca uno para verlo en grande.`,
+        });
+      }
+      if (!mediasPin.length) throw new Error('No pude descargar esos videos de Pinterest. Prueba de nuevo.');
       await enviarAlbum(sock, jid, mediasPin, `📌 *${input}* · ${mediasPin.length} archivos`);
       return true;
     }

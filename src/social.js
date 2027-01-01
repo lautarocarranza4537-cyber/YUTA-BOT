@@ -146,9 +146,9 @@ export async function tiktokBuscar(query, limite = 10) {
   return [...relevantes, ...resto].slice(0, limite);
 }
 
-async function pinterestResource(query, scope) {
+async function pinterestResource(query, scope, bookmarks = ['']) {
   const data = JSON.stringify({
-    options: { query, scope, bookmarks: [''], page_size: 25 },
+    options: { query, scope, bookmarks, page_size: 25 },
     context: {},
   });
   const url = 'https://www.pinterest.com/resource/BaseSearchResource/get/?source_url='
@@ -163,7 +163,38 @@ async function pinterestResource(query, scope) {
   });
   if (!res.ok) throw new Error(`Pinterest respondió ${res.status}`);
   const json = await res.json().catch(() => null);
-  return json?.resource_response?.data?.results || [];
+  return {
+    results: json?.resource_response?.data?.results || [],
+    bookmark: json?.resource_response?.bookmark || null,
+  };
+}
+
+// Extrae el video de un pin. Pinterest casi nunca lista MP4 directo en
+// búsqueda: la mayoría trae solo HLS (V_HLSV4/V_HLSV3_MOBILE, .m3u8) y
+// unos pocos V_EXP*/720p en MP4. Por eso antes *pinvideo juntaba 0-2
+// videos. Ahora se devuelve también el HLS (commands.js lo pasa a MP4
+// con ffmpeg) y, si existe, la URL MP4 derivada del HLS
+// (.../hls/.../hash.m3u8 -> .../720p/.../hash.mp4), que a veces existe
+// y ahorra la conversión; si da 403 se cae al HLS.
+function videoDePin(pin, query) {
+  const lista = pin.videos?.video_list || {};
+  const entradas = Object.entries(lista);
+  const mp4Nativo = entradas.find(([k, v]) => k === 'V_EXP7' && /\.mp4($|\?)/.test(v.url || ''))?.[1]
+    || entradas.map(([, v]) => v).find((v) => /\.mp4($|\?)/.test(v.url || ''));
+  const hls = entradas.map(([, v]) => v).find((v) => /\.m3u8($|\?)/.test(v.url || ''));
+  if (!mp4Nativo && !hls) return null;
+  const mp4Derivado = !mp4Nativo && hls
+    ? hls.url.replace('/hls/', '/720p/').replace(/\.m3u8($|\?)/, '.mp4$1')
+    : null;
+  return {
+    tipo: 'video',
+    mediaUrl: mp4Nativo?.url || hls.url,
+    mp4Url: mp4Nativo?.url || mp4Derivado,
+    hlsUrl: hls?.url || null,
+    duracionSeg: Math.round(((mp4Nativo || hls)?.duration || 0) / 1000),
+    cover: pin.images?.['474x']?.url || pin.images?.orig?.url || '',
+    titulo: pin.grid_title || pin.title || query,
+  };
 }
 
 /**
@@ -171,10 +202,12 @@ async function pinterestResource(query, scope) {
  * Devuelve [{ tipo:'imagen'|'video', mediaUrl, cover, titulo }]
  */
 export async function pinterestBuscar(query, limite = 10) {
-  const [pins, videos] = await Promise.all([
-    pinterestResource(query, 'pins').catch(() => []),
-    pinterestResource(query, 'videos').catch(() => []),
+  const [pinsRes, videosRes] = await Promise.all([
+    pinterestResource(query, 'pins').catch(() => ({ results: [] })),
+    pinterestResource(query, 'videos').catch(() => ({ results: [] })),
   ]);
+  const pins = pinsRes.results;
+  const videos = videosRes.results;
   const resultados = [];
   for (const pin of pins) {
     const orig = pin.images?.orig?.url || pin.images?.['736x']?.url;
@@ -188,19 +221,43 @@ export async function pinterestBuscar(query, limite = 10) {
     if (resultados.length >= limite) break;
   }
   for (const pin of videos) {
-    const lista = pin.videos?.video_list || {};
-    const mp4 = Object.values(lista).find((v) => /\.mp4($|\?)/.test(v.url || ''));
-    if (!mp4) continue;
-    resultados.push({
-      tipo: 'video',
-      mediaUrl: mp4.url,
-      cover: pin.images?.['474x']?.url || pin.images?.orig?.url || '',
-      titulo: pin.grid_title || pin.title || query,
-    });
+    const video = videoDePin(pin, query);
+    if (!video) continue;
+    resultados.push(video);
     if (resultados.length >= limite + 5) break;
   }
   if (!resultados.length) throw new Error('Pinterest no devolvió resultados para eso.');
   return resultados;
+}
+
+/**
+ * Solo videos de Pinterest, con paginación por bookmark (hasta 3
+ * páginas): devuelve hasta `limite` candidatos descargables (MP4
+ * nativo/derivado o HLS para convertir). Pensado para *pinvideo, que
+ * prueba candidatos hasta juntar 4 que sí bajen. Se prefieren los de
+ * hasta 90 s (los largos tardan y pesan); dentro de cada grupo se
+ * mantiene el orden de relevancia de Pinterest.
+ */
+export async function pinterestBuscarVideos(query, limite = 12) {
+  const vistos = new Set();
+  const candidatos = [];
+  let bookmarks = [''];
+  for (let pagina = 0; pagina < 3 && candidatos.length < limite; pagina++) {
+    const { results, bookmark } = await pinterestResource(query, 'videos', bookmarks)
+      .catch(() => ({ results: [], bookmark: null }));
+    for (const pin of results) {
+      if (pin.id && vistos.has(pin.id)) continue;
+      if (pin.id) vistos.add(pin.id);
+      const video = videoDePin(pin, query);
+      if (video) candidatos.push(video);
+    }
+    if (!bookmark) break;
+    bookmarks = [bookmark];
+  }
+  if (!candidatos.length) throw new Error('Pinterest no devolvió videos para eso.');
+  const cortos = candidatos.filter((v) => !v.duracionSeg || v.duracionSeg <= 90);
+  const largos = candidatos.filter((v) => v.duracionSeg > 90);
+  return [...cortos, ...largos].slice(0, limite);
 }
 
 /** Un pin por enlace: PinResource (imagen orig/video), no og:image. */
@@ -220,9 +277,8 @@ export async function pinterestPin(urlOriginal) {
         const json = await res.json().catch(() => null);
         const pin = json?.resource_response?.data;
         const titulo = pin?.grid_title || pin?.title || 'Pinterest';
-        const lista = pin?.videos?.video_list || {};
-        const mp4 = Object.values(lista).find((v) => /\.mp4($|\?)/.test(v.url || ''));
-        if (mp4) return { tipo: 'video', mediaUrl: mp4.url, cover: pin.images?.orig?.url || '', titulo, url };
+        const video = pin ? videoDePin(pin, titulo) : null;
+        if (video) return { ...video, cover: pin.images?.orig?.url || video.cover, titulo, url };
         const orig = pin?.images?.orig?.url || pin?.images?.['736x']?.url;
         if (orig) return { tipo: 'imagen', mediaUrl: orig, cover: orig, titulo, url };
       }

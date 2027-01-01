@@ -52,7 +52,8 @@ ${c('ultimas', 'últimas canciones que pediste')}
 ${c('sticker', 'sticker de la imagen/video citado (atajo ¢s)')}
 ${c('saud', 'sticker con audio del video citado')}
 ${c('ttsticker <link>', 'stickers de comentarios de un TikTok')}
-${c('pin <nombre|link>', '20 imágenes de Pinterest en álbum')}
+${c('pin <nombre|link>', '4 imágenes de Pinterest en álbum')}
+${c('pinvideo <nombre|link>', '4 videos de Pinterest en álbum')}
 ${c('hd', 'mejora la imagen citada o el video a 60 fps')}
 ${c('hug · kiss · punch · angry · sad', '+100 reacciones GIF citando o con @')}
 ${c('imagina <texto>', 'genera una imagen con IA')}
