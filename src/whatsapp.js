@@ -36,6 +36,17 @@ function setPairingBackoff(hours) {
   try { mkdirSync(config.dataDir, { recursive: true }); writeFileSync(pairingStatePath(), JSON.stringify({ backoffUntil: pairingBackoffUntil })); } catch {}
 }
 let sessionResetInfo = null;
+let lastDisconnectInfo = null;
+function backupAndWipeSession(label) {
+  mkdirSync(config.dataDir, { recursive: true });
+  let backup = null;
+  if (existsSync(config.authDir)) {
+    backup = join(config.dataDir, `session-backup-${label}`);
+    try { renameSync(config.authDir, backup); }
+    catch { cpSync(config.authDir, backup, { recursive: true }); rmSync(config.authDir, { recursive: true, force: true }); }
+  }
+  return Boolean(backup);
+}
 // Reseteo único de sesión: si RESET_SESSION_TOKEN trae un token nuevo,
 // la sesión guardada se respalda en DATA_DIR y se borra UNA sola vez
 // (queda un marcador con ese token). Sirve cuando la sesión local dice
@@ -46,15 +57,9 @@ function maybeResetSession() {
   const marker = join(config.dataDir, `session-reset-${token}.done`);
   if (existsSync(marker)) return;
   try {
-    mkdirSync(config.dataDir, { recursive: true });
-    let backup = null;
-    if (existsSync(config.authDir)) {
-      backup = join(config.dataDir, `session-backup-${token}`);
-      try { renameSync(config.authDir, backup); }
-      catch { cpSync(config.authDir, backup, { recursive: true }); rmSync(config.authDir, { recursive: true, force: true }); }
-    }
+    const backup = backupAndWipeSession(token);
     writeFileSync(marker, new Date().toISOString());
-    sessionResetInfo = { token, backup: Boolean(backup), at: new Date().toISOString() };
+    sessionResetInfo = { token, backup, at: new Date().toISOString() };
     console.log('🧹 Sesión vieja respaldada y borrada; arranque limpio para vincular.');
   } catch (e) {
     console.error('⚠️ No se pudo resetear la sesión:', e.message);
@@ -68,6 +73,7 @@ export const getPairingDiagnostics = () => ({
   sessionRegistered: Boolean(currentSock?.authState?.creds?.registered),
   sessionSuffix: (currentSock?.authState?.creds?.me?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '').slice(-4) || null,
   sessionReset: sessionResetInfo,
+  lastDisconnect: lastDisconnectInfo,
 });
 globalThis.__yutaPairingDiag = getPairingDiagnostics;
 globalThis.__yutaPairing = (phone) => requestPairingCodeFor(phone);
@@ -185,6 +191,8 @@ export async function startWhatsApp() {
 
   currentSock = sock;
   let pairingRequested = false;
+  let openedOnce = false;
+  let registeredCloses = 0;
   const requestPairingCode = async () => {
     if (config.pairingPaused) { state = 'vinculación pausada'; return; }
     if (pairingRequested || sock.authState.creds.registered) return;
@@ -236,6 +244,8 @@ export async function startWhatsApp() {
     }
 
     if (connection === 'open') {
+      openedOnce = true;
+      registeredCloses = 0;
       state = 'conectado';
       iniciarRecordatorios(sock);
       console.log(`✅ ${config.botName} conectado como +${digitsOf(sock.user?.id || config.pairingNumber)}`);
@@ -251,12 +261,30 @@ export async function startWhatsApp() {
       if (Date.now() >= pairingBackoffUntil) pairingRequested = false;
       state = loggedOut ? 'sesión cerrada' : (config.pairingPaused && !sock.authState.creds.registered ? 'vinculación pausada' : 'desconectado, reintentando');
       console.log(`🔌 Conexión cerrada (código ${statusCode ?? '—'}).`);
+      lastDisconnectInfo = { status: statusCode ?? null, at: new Date().toISOString() };
       if (loggedOut) {
-        console.log('⚠️ La sesión fue cerrada desde WhatsApp. Limpio la sesión');
-        console.log('   y genero un código de vinculación nuevo en 5 s…');
-        try { rmSync(config.authDir, { recursive: true, force: true }); } catch {}
+        // Desvinculado desde WhatsApp: respaldo + borrado automático y
+        // arranque limpio para pedir un código nuevo.
+        console.log('⚠️ La sesión fue cerrada desde WhatsApp. Respaldo y limpio');
+        console.log('   la sesión para generar un código nuevo en 5 s…');
+        try { backupAndWipeSession(`logout-${Date.now()}`); } catch {}
         setTimeout(() => { startWhatsApp().catch((e) => console.error(e)); }, 5000).unref?.();
         return;
+      }
+      // Sesión "registrada" que nunca abre y se cierra en cadena = sesión
+      // muerta (WhatsApp la dio de baja sin avisar loggedOut). Tras 3
+      // cierres sin abrir (sin contar el 515 normal), respaldo + borrado
+      // automático para poder vincular de nuevo. Sin esto, el bot cree
+      // que ya está vinculado y jamás pide código.
+      if (sock.authState.creds.registered && !openedOnce && statusCode !== 515) {
+        registeredCloses += 1;
+        if (registeredCloses >= 3) {
+          console.log('🧹 Sesión registrada muerta: respaldo y borrado automático.');
+          try { backupAndWipeSession(`stale-${Date.now()}`); } catch {}
+          try { sock.end(undefined); } catch {}
+          setTimeout(() => { startWhatsApp().catch((e) => console.error(e)); }, 3000).unref?.();
+          return;
+        }
       }
       // Con autoConnect:false Baileys reconecta solo; el 515 es el cierre
       // normal justo después de vincular con el código.
