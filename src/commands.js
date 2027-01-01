@@ -1749,13 +1749,7 @@ export async function handleCommand(sock, message, getState) {
             },
           } : {}),
         });
-        const audioBanner = getBannerAudio();
-        if (audioBanner) {
-          await sock.sendMessage(jid, {
-            audio: audioBanner, mimetype: 'audio/mpeg',
-            fileName: `${config.botName}.mp3`,
-          }, { quoted: message }).catch(() => {});
-        }
+        // Sin MP3 del banner: Jonathan pidió quitarlo (2027-01-01).
         break;
       }
 
