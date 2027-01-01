@@ -404,16 +404,24 @@ async function resolveYouTubeInput(input) {
 
 // --------------------------------------------------------------- comandos
 
-// Caché de descargas: repetir una canción sale al instante.
+// Caché de descargas: solo audio (play/sp) por 10 minutos. Los videos
+// (mp4/tt/ig/fb/x) no se guardan, a pedido de Jonathan (2027-01-01).
+const CACHE_AUDIO_MS = 10 * 60 * 1000;
 const cacheDir = join(config.dataDir, 'cache');
 function cachePath(url, type) {
   const hash = createHash('sha1').update(`${type}:${url}`).digest('hex');
   return join(cacheDir, `${hash}.${type === 'audio' ? 'ogg' : 'mp4'}`);
 }
 function leerCache(url, type) {
+  if (type !== 'audio') return null;
   try {
     const file = cachePath(url, type);
-    if (!existsSync(file) || statSync(file).size <= 10_000) return null;
+    if (!existsSync(file)) return null;
+    const st = statSync(file);
+    if (st.size <= 10_000 || Date.now() - st.mtimeMs > CACHE_AUDIO_MS) {
+      try { unlinkSync(file); unlinkSync(`${file}.json`); } catch {}
+      return null;
+    }
     const buffer = readFileSync(file);
     if (type === 'audio') {
       // Solo MP3/Ogg validados entran a la caché nueva. Una entrada
@@ -466,11 +474,19 @@ function guardarMetaCache(url, type, meta) {
 function podarCache() {
   try {
     // Limpieza: máximo 30 archivos y ~200 MB en total (disco de Render).
+    const ahora = Date.now();
     const files = readdirSync(cacheDir)
       .filter((f) => /\.(ogg|mp4)$/.test(f))
       .map((f) => {
         const st = statSync(join(cacheDir, f));
         return { f, t: st.mtimeMs, size: st.size };
+      })
+      .filter((x) => {
+        const vencido = x.f.endsWith('.mp4') || ahora - x.t > CACHE_AUDIO_MS;
+        if (vencido) {
+          try { unlinkSync(join(cacheDir, x.f)); unlinkSync(join(cacheDir, `${x.f}.json`)); } catch {}
+        }
+        return !vencido;
       })
       .sort((a, b) => a.t - b.t);
     let total = files.reduce((acc, x) => acc + x.size, 0);
@@ -483,6 +499,7 @@ function podarCache() {
   } catch {}
 }
 function guardarCache(url, type, buffer) {
+  if (type !== 'audio') return;
   try {
     if (buffer.length > 25 * 1024 * 1024 || buffer.length <= 10_000) return;
     if (type === 'audio' && !['mp3', 'ogg'].includes(formatoAudio(buffer))) return;
@@ -673,7 +690,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   let thumbUrl = found?.thumbnail || '';
   let portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
 
-  const cacheado = (type === 'audio' || type === 'video') && !asDocument
+  const cacheado = type === 'audio' && !asDocument
     ? leerCache(target, type) : null;
   if (cacheado) {
     const meta = leerMetaCache(target, type);
@@ -854,14 +871,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     }
     const limiteBytes = 50 * 1024 * 1024;
     let total = 0;
-    let cacheStream = null;
-    let cacheTmp = null;
-    try {
-      mkdirSync(cacheDir, { recursive: true });
-      cacheTmp = `${cachePath(target, type)}.tmp-${Date.now()}`;
-      cacheStream = createWriteStream(cacheTmp);
-      cacheStream.on('error', () => { cacheStream = null; });
-    } catch {}
+    // Sin caché de video: solo el tope de tamaño en streaming.
     const tee = new Transform({
       transform(chunk, _enc, cb) {
         total += chunk.length;
@@ -869,21 +879,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
           cb(new Error('Ese archivo es demasiado pesado.'));
           return;
         }
-        cacheStream?.write(chunk);
         cb(null, chunk);
-      },
-      flush(cb) {
-        if (cacheStream && cacheTmp) {
-          cacheStream.end(() => {
-            try {
-              if (total > 10_000 && (!bytesEsperados || total === bytesEsperados)) {
-                renameSync(cacheTmp, cachePath(target, type));
-                podarCache();
-              } else unlinkSync(cacheTmp);
-            } catch {}
-          });
-        }
-        cb();
       },
     });
     const salida = new PassThrough({ highWaterMark: 256 * 1024 });
@@ -894,12 +890,6 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     })());
     fuente.pipe(tee).pipe(salida);
     tee.on('error', (e) => salida.destroy(e));
-    if (type === 'video' && !sinTarjeta) {
-      guardarMetaCache(target, type, {
-        titulo: tituloAudio || title || '',
-        captionInfo: textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename),
-      });
-    }
     return sock.sendMessage(jid, {
       video: { stream: salida }, mimetype: 'video/mp4', caption,
     }, { quoted: message });
