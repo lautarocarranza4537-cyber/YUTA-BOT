@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
+import { reactionPool } from './reaction-pool.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -326,6 +327,14 @@ const GIF_MAP = {
   poke:'poke', dance:'dance', bailar:'dance', cry:'cry', llorar:'cry', laugh:'laugh',
   wink:'wink', blush:'blush', angry:'angry', sleep:'sleep', dormir:'sleep', eat:'eat',
   comer:'eat', run:'run', correr:'run', sing:'sing', cantar:'sing', love:'love', amor:'love',
+  // Reacciones sumadas desde Esdeath (Jinn): solo las que tienen GIF
+  // exacto en alguna fuente pública o en los clips locales.
+  scream:'scream', gritar:'scream', smoke:'smoke', fumar:'smoke',
+  thinkhard:'thinkhard', pensarduro:'thinkhard', muak:'blowkiss', nom:'nom',
+  picar:'pinch', pinch:'pinch', espiar:'peek', olfatear:'sniff',
+  gamer:'gaming', pasear:'walk', 'puñetazo':'punch', punetazo:'punch',
+  borracho:'drunk', besomejilla:'kisscheek', 'bañar':'bath', banar:'bath',
+  'frío':'cold', aburrida:'bored', curiosa:'curious', enamorada:'love',
 };
 
 const FRASES = {
@@ -343,52 +352,43 @@ const FRASES = {
   blush:'está sonrojado', wink:'guiñó el ojo', smile:'está sonriendo', sonreir:'está sonriendo',
   love:'está enamorado', amor:'está enamorado', shy:'está tímido', timido:'está tímido',
   scared:'está asustado', asustado:'está asustado', bored:'está aburrido', aburrido:'está aburrido',
+  scream:'está gritando', gritar:'está gritando', smoke:'está fumando', fumar:'está fumando',
+  thinkhard:'está pensando duro', pensarduro:'está pensando duro',
+  muak:'le mandó un muak a', nom:'está comiendo', picar:'picó a', pinch:'picó a',
+  espiar:'está espiando a', olfatear:'olfateó a', gamer:'está jugando',
+  pasear:'salió a pasear', 'puñetazo':'le dio un puñetazo a', punetazo:'le dio un puñetazo a',
+  borracho:'está borracho', besomejilla:'le dio un beso en la mejilla a',
+  'bañar':'se está bañando', banar:'se está bañando', 'frío':'tiene frío',
+  aburrida:'está aburrida', curiosa:'está curiosa', enamorada:'está enamorada',
 };
 
-const gifCache = new Map();
-async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, message }) {
-  if (!mentions?.length && quotedParticipant) mentions = [quotedParticipant];
-  const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
-  const remitente = message?.key?.participant || message?.key?.remoteJid || '';
-  const frase = FRASES[nombre];
-  if (frase) {
-    const yo = remitente ? `@${remitente.split('@')[0]}` : 'Alguien';
-    texto = destino ? `${yo} ${frase}${destino} (づ｡•́‿•̀｡)づ` : `${yo} ${frase} (✿◠‿◠)`;
-    mentions = [...new Set([remitente, ...(mentions || [])].filter(Boolean))];
-  }
-  const claveGif = GIF_MAP[nombre] || nombre;
-  const cacheado = gifCache.get(claveGif);
+// Caché chica de MP4 ya convertidos, por URL (no por categoría):
+// antes se guardaba UN solo GIF por reacción para siempre y se
+// repetía eternamente. Ahora el pool elige URLs distintas con
+// anti-repetición por chat (ver reaction-pool.js, adaptado de
+// Esdeath/Jinn) y esto solo evita reconvertir el mismo clip.
+const mp4Cache = new Map(); // url -> Buffer mp4
+const MP4_CACHE_MAX = 8;
+
+async function descargarMp4(url) {
+  const cacheado = mp4Cache.get(url);
   if (cacheado) {
-    await reply({ video: cacheado, gifPlayback: true, caption: `${texto}${destino}`, mentions: mentions || [] });
-    return;
+    mp4Cache.delete(url);
+    mp4Cache.set(url, cacheado);
+    return cacheado;
   }
-  try {
-    const clave = GIF_MAP[nombre] || nombre;
-    // Claves que otakugifs/nekos no tienen: equivalente cercano.
-    const ALT = { push: 'yeet', kill: 'shoot', call: 'wave', coffee: 'sip', cold: 'shiver', comfort: 'hug', cringe: 'facepalm', dramatic: 'shocked', draw: 'think', gaming: 'happy', heat: 'blush', jump: 'happy', peek: 'lurk', sad: 'cry', scared: 'shocked', shy: 'blush', sniff: 'nom', snuggle: 'cuddle', trip: 'fall', walk: 'run', bath: 'blush', drunk: 'blush', eat: 'nom', sing: 'dance', love: 'kiss', curious: 'think' };
-    const claves = [clave, ALT[clave]].filter(Boolean);
-    const fuentes = claves.flatMap((c) => [
-      `https://api.otakugifs.xyz/gif?reaction=${c}`,
-      `https://nekos.best/api/v2/${c}`,
-      `https://api.waifu.pics/sfw/${c}`,
-    ]);
-    // En paralelo: la primera fuente válida gana (antes era en serie
-    // y una reacción sin GIF tardaba hasta 30 s en rendirse).
-    const url = await Promise.any(fuentes.map(async (fuente) => {
-      const r = await fetch(fuente, { signal: AbortSignal.timeout(8_000), headers: { 'user-agent': 'Mozilla/5.0' } });
-      const d = await r.json().catch(() => null);
-      const u = d?.url || d?.results?.[0]?.url || null;
-      if (!u) throw new Error('sin url');
-      return u;
-    })).catch(() => null);
-    if (!url) throw new Error('sin gif');
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`descarga HTTP ${res.status}`);
+  const buffer = Buffer.from(await res.arrayBuffer());
+  if (buffer.length > 8 * 1024 * 1024) throw new Error('gif muy pesado');
+  // Los clips locales ya son MP4: van directo, sin ffmpeg.
+  const esMp4 = /\.mp4(\?|$)/i.test(url)
+    || (res.headers.get('content-type') || '').includes('video/mp4');
+  let mp4 = buffer;
+  if (!esMp4) {
     // WhatsApp no reproduce GIF crudo: se convierte a MP4 (gifPlayback).
-    const gifRes = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!gifRes.ok) throw new Error('gif no descargable');
-    const gif = Buffer.from(await gifRes.arrayBuffer());
-    if (gif.length > 8 * 1024 * 1024) throw new Error('gif muy pesado');
     const { spawn } = await import('node:child_process');
-    const mp4 = await new Promise((resolve, reject) => {
+    mp4 = await new Promise((resolve, reject) => {
       const child = spawn(config.ffmpegPath, [
         '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
         '-movflags', 'frag_keyframe+empty_moov', '-pix_fmt', 'yuv420p',
@@ -404,18 +404,49 @@ async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, 
         return code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error('ffmpeg gif'));
       });
       child.stdin.on('error', () => {});
-      child.stdin.end(gif);
+      child.stdin.end(buffer);
     });
-    while (gifCache.size > 12) gifCache.delete(gifCache.keys().next().value);
-    gifCache.set(claveGif, mp4);
-    await reply({
-      video: mp4, gifPlayback: true,
-      caption: `${texto}${destino}`,
-      mentions: mentions || [],
-    });
+  }
+  mp4Cache.set(url, mp4);
+  while (mp4Cache.size > MP4_CACHE_MAX) mp4Cache.delete(mp4Cache.keys().next().value);
+  return mp4;
+}
+
+async function gifReaccion(nombre, texto, { reply, mentions, quotedParticipant, message }) {
+  if (!mentions?.length && quotedParticipant) mentions = [quotedParticipant];
+  const destino = mentions?.length ? ` @${mentions[0].split('@')[0]}` : '';
+  const remitente = message?.key?.participant || message?.key?.remoteJid || '';
+  const frase = FRASES[nombre];
+  if (frase) {
+    const yo = remitente ? `@${remitente.split('@')[0]}` : 'Alguien';
+    texto = destino ? `${yo} ${frase}${destino} (づ｡•́‿•̀｡)づ` : `${yo} ${frase} (✿◠‿◠)`;
+    mentions = [...new Set([remitente, ...(mentions || [])].filter(Boolean))];
+  }
+  // Con frase, el destino ya va dentro del texto (antes se duplicaba
+  // la mención en el caption).
+  const caption = frase ? texto : `${texto}${destino}`;
+  const claveGif = GIF_MAP[nombre] || nombre;
+  const chatKey = message?.key?.remoteJid || 'global';
+  try {
+    // Exactos primero (pool Esdeath: 4 APIs públicas + clips locales);
+    // el parecido solo entra si no hay ningún GIF exacto.
+    const candidatos = await reactionPool.orderedCandidates(claveGif, chatKey);
+    if (!candidatos.length) throw new Error('sin gif');
+    let ultimoError = null;
+    for (const url of candidatos.slice(0, 3)) {
+      try {
+        const mp4 = await descargarMp4(url);
+        await reply({ video: mp4, gifPlayback: true, caption, mentions: mentions || [] });
+        reactionPool.remember(chatKey, claveGif, url);
+        return;
+      } catch (e) {
+        ultimoError = e;
+      }
+    }
+    throw ultimoError || new Error('sin gif descargable');
   } catch (error) {
     console.log(`🎌 GIF ${nombre} falló: ${error.message}`);
-    await reply({ text: `${texto}${destino}`, mentions: mentions || [] });
+    await reply({ text: caption, mentions: mentions || [] });
   }
 }
 for (const [nombre, texto] of Object.entries(REACCIONES)) {
