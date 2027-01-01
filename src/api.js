@@ -14,7 +14,7 @@
 
 import express from 'express';
 import { timingSafeEqual } from 'node:crypto';
-import { config } from './config.js';
+import { config, guardarCookies } from './config.js';
 import {
   getInfo, searchYouTube, openMediaFireStream,
   getActiveStreams, safeFilename, MAX_AUDIO_BYTES,
@@ -26,6 +26,7 @@ import { paginaProbar, probarComando, listaComandos, comandosBloqueados } from '
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.use('/api/cookies', express.json({ limit: '256kb' }));
   app.use(express.json({ limit: '16kb' }));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -83,6 +84,49 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
 
   app.get('/probar', (_req, res) => {
     res.type('html').send(paginaProbar());
+  });
+
+  // Página privada de cookies: solo con la API_KEY de Cloady.
+  // Jonathan pega su cookies.txt y queda guardado en el volumen
+  // persistente, sin variables de entorno ni redespliegues.
+  app.get('/cookies', (_req, res) => {
+    res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookies · ${config.botName}</title>
+<style>body{font-family:system-ui;background:#0b141a;color:#e9edef;margin:0;padding:18px}
+input,textarea{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #2a3942;background:#1f2c34;color:#e9edef;padding:12px;margin:8px 0;font-size:15px}
+textarea{min-height:180px;font-family:monospace;font-size:12px}
+button{width:100%;padding:15px;border:0;border-radius:10px;background:#00a884;color:#fff;font-size:17px;font-weight:700}
+#estado{font-weight:700;min-height:24px}</style></head><body>
+<h1>🍪 Cookies de Cocardo</h1>
+<p>Página privada. Pegá tu <b>cookies.txt</b> completo y tocá guardar: queda actualizado al instante, sin tocar Cloady.</p>
+<input id="clave" type="password" placeholder="Tu API key de Cloady" autocomplete="off">
+<textarea id="cookies" placeholder="Pegá acá el contenido completo del cookies.txt"></textarea>
+<button id="guardar" type="button">Guardar cookies</button>
+<p id="estado"></p>
+<script>
+document.getElementById('guardar').addEventListener('click', async () => {
+  const estado = document.getElementById('estado');
+  estado.textContent = 'Guardando…';
+  try {
+    const r = await fetch('/api/cookies', { method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': document.getElementById('clave').value.trim() },
+      body: JSON.stringify({ cookies: document.getElementById('cookies').value }) });
+    const d = await r.json().catch(() => ({}));
+    estado.textContent = r.ok ? ('✅ Listo: ' + d.total + ' cookies guardadas (' + d.youtube + ' de YouTube/Google). Ya están activas.')
+      : ('⚠️ ' + (d.error || 'No se pudo guardar. Revisá la API key.'));
+    if (r.ok) document.getElementById('cookies').value = '';
+  } catch { estado.textContent = '⚠️ Error de red, probá de nuevo.'; }
+});
+</script></body></html>`);
+  });
+
+  app.post('/api/cookies', (req, res) => {
+    try {
+      const resultado = guardarCookies(req.body?.cookies);
+      res.json({ ok: true, ...resultado });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error.message });
+    }
   });
 
   app.get('/api/comandos', (_req, res) => {

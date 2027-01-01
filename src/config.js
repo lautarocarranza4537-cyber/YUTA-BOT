@@ -138,7 +138,7 @@ export const config = {
   // Cookies opcionales (formato Netscape) para plataformas que piden
   // sesión. En Render se sube como Secret File llamado cookies.txt y
   // queda en /etc/secrets/cookies.txt. Nunca subirlas al repo.
-  ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || cookiesEntorno?.file || (process.env.RENDER ? '/etc/secrets/cookies.txt' : './cookies.txt'),
+  ytdlpCookiesFile: process.env.YTDLP_COOKIES_FILE || cookiesEntorno?.file || (process.env.RENDER ? '/etc/secrets/cookies.txt' : join(dataDir, 'cookies.txt')),
   // Cantidad de cookies cargadas (nunca valores): se expone en /health
   // para verificar la carga sin logs del host.
   cookiesCount: cookiesEntorno?.count || 0,
@@ -173,4 +173,41 @@ if (!config.cookiesCount) {
       config.cookiesCount = contarCookies(readFileSync(config.ytdlpCookiesFile, 'utf8')).total;
     }
   } catch {}
+}
+
+/**
+ * Guarda cookies pegadas por Jonathan en la página privada /cookies.
+ * Valida formato Netscape de YouTube, escribe en DATA_DIR/cookies.txt
+ * (0600, volumen persistente) y actualiza el estado sin reiniciar.
+ * Nunca loguea valores, solo cantidades.
+ */
+export function guardarCookies(textoCrudo) {
+  let texto = String(textoCrudo || '').trim();
+  if (!texto) throw new Error('Pegá el contenido completo del cookies.txt.');
+  if (!/\t|# Netscape|#HttpOnly_/.test(texto)) {
+    // Quizás pegó el base64: decodificar.
+    try {
+      const decodificado = Buffer.from(texto.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+      if (/\t|# Netscape|#HttpOnly_/.test(decodificado)) texto = decodificado;
+    } catch {}
+  }
+  texto = texto.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+  const { total, youtube } = contarCookies(texto);
+  if (!total || !youtube) {
+    throw new Error(`Eso no parece un cookies.txt de YouTube (líneas de cookie: ${total}, de YouTube/Google: ${youtube}). Copialo completo, con tabulaciones.`);
+  }
+  const normalizado = texto.split(/\r?\n/).map((linea) => {
+    const limpia = linea.replace(/^#HttpOnly_/, '');
+    if (!limpia || limpia.startsWith('#') || limpia.includes('\t')) return linea;
+    const campos = limpia.split(/\s+/);
+    return campos.length >= 7 ? campos.slice(0, 6).concat(campos.slice(6).join(' ')).join('\t') : linea;
+  }).join('\n');
+  mkdirSync(dataDir, { recursive: true });
+  const destino = join(dataDir, 'cookies.txt');
+  writeFileSync(destino, normalizado.endsWith('\n') ? normalizado : `${normalizado}\n`, { mode: 0o600 });
+  config.ytdlpCookiesFile = destino;
+  config.cookiesCount = total;
+  config.cookiesEstado = 'ok';
+  console.log(`[cookies] ${total} cookies actualizadas desde la página privada (${youtube} de YouTube/Google).`);
+  return { total, youtube };
 }
