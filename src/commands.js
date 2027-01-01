@@ -203,21 +203,87 @@ function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000, maxOutputBytes = 64 
 
 // Detecta el formato real del audio (los proveedores de respaldo
 // entregan MP3 aunque la ruta principal entrega Ogg/Opus).
-function mimetypeAudio(buffer) {
-  if (buffer?.subarray(4, 8).toString() === 'ftyp') return 'audio/mp4';
-  if (buffer?.subarray(0, 4).toString() === 'OggS') return 'audio/ogg; codecs=opus';
-  if (buffer?.subarray(0, 3).toString() === 'ID3'
-    || (buffer?.[0] === 0xff && (buffer?.[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
+// Formato real por magic bytes; null = no es audio conocido (HTML/JSON
+// de un proveedor caído, etc.). WhatsApp acepta MP3 y Ogg/Opus; el
+// M4A (audio/mp4) y el WebM que entregan Invidious/scrapers a veces
+// llegan como "este archivo no está disponible", así que ¢play los
+// normaliza a Ogg/Opus antes de enviar (ver normalizarAudio).
+function formatoAudio(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer.subarray(4, 8).toString() === 'ftyp') return 'm4a';
+  if (buffer.subarray(0, 4).toString() === 'OggS') return 'ogg';
+  if (buffer.subarray(0, 3).toString() === 'ID3'
+    || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) return 'mp3';
   // EBML = WebM/Opus (algún proveedor/Invidious puede entregarlo).
-  if (buffer?.[0] === 0x1a && buffer?.[1] === 0x45 && buffer?.[2] === 0xdf && buffer?.[3] === 0xa3) return 'audio/webm';
+  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) return 'webm';
+  return null;
+}
+
+function mimetypeAudio(buffer) {
+  const formato = formatoAudio(buffer);
+  if (formato === 'm4a') return 'audio/mp4';
+  if (formato === 'mp3') return 'audio/mpeg';
+  if (formato === 'webm') return 'audio/webm';
   return 'audio/ogg; codecs=opus';
 }
 
-function extAudio(mimetype) {
-  return mimetype === 'audio/mpeg' ? 'mp3'
-    : mimetype === 'audio/mp4' ? 'm4a'
-      : mimetype === 'audio/webm' ? 'webm' : 'ogg';
+// Deja el audio en un formato que WhatsApp seguro acepta, completo y
+// validado, o lanza error claro (nunca se manda un archivo roto):
+// - MP3/Ogg ya completos: pasan tal cual (vía rápida, sin recodificar),
+//   salvo nota de voz, que exige Ogg/Opus mono real.
+// - M4A/WebM/voz: se convierte a Ogg/Opus con metadatos título/artista.
+// Ojo: ffmpeg NO rechaza un MP3 truncado (sale con código 0), así que
+// la completitud se verifica ANTES contra Content-Length (ver
+// bufferizarStream); acá se valida formato y que la salida sea Ogg real.
+async function normalizarAudio(buffer, { voz = false, titulo = '', artista = '' } = {}) {
+  const formato = formatoAudio(buffer);
+  if (!formato) {
+    throw new Error('La fuente entregó algo que no es audio válido. Prueba de nuevo o con otra canción.');
+  }
+  if (!voz && (formato === 'mp3' || formato === 'ogg')) {
+    return { buffer, mimetype: mimetypeAudio(buffer), ext: formato === 'mp3' ? 'mp3' : 'ogg' };
+  }
+  // Archivo temporal, no pipe: el M4A trae el índice (moov) al final
+  // y por pipe ffmpeg no puede buscarlo ("partial file"), lo que
+  // dejaba la conversión en nada. Con archivo real lee todo.
+  const ogg = await ffmpegFromBuffer(buffer, formato, (input) => [
+    '-hide_banner', '-loglevel', 'error', '-xerror', '-i', input, '-vn',
+    ...(voz ? ['-ac', '1', '-ar', '48000'] : []),
+    '-codec:a', 'libopus', '-b:a', voz ? '64k' : '96k', '-compression_level', '0',
+    ...(titulo ? ['-metadata', `title=${titulo.slice(0, 200)}`] : []),
+    ...(artista ? ['-metadata', `artist=${artista.slice(0, 200)}`] : []),
+    '-f', 'ogg', 'pipe:1',
+  ], { timeoutMs: 90_000 }).catch(() => null);
+  if (!ogg || ogg.length < 10_000 || formatoAudio(ogg) !== 'ogg') {
+    throw new Error('No pude convertir esa canción a un formato que WhatsApp acepte. Prueba de nuevo.');
+  }
+  return { buffer: ogg, mimetype: 'audio/ogg; codecs=opus', ext: 'ogg' };
 }
+
+// Bufferiza el stream completo con tope y verifica que llegaron TODOS
+// los bytes que anunció /api/stream. Si la descarga se corta a mitad
+// de camino, se falla con error claro en vez de subir a WhatsApp un
+// archivo que después figura "no disponible".
+async function bufferizarStream(stream, limiteBytes, bytesEsperados = 0) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    total += chunk.length;
+    if (total > limiteBytes) {
+      stream.destroy?.();
+      throw new Error('Esa canción supera los 20 MB de límite de play.');
+    }
+    chunks.push(chunk);
+  }
+  if (bytesEsperados > 0 && total !== bytesEsperados) {
+    throw new Error('La descarga se cortó a mitad de camino. Prueba de nuevo.');
+  }
+  if (total < 10_000) {
+    throw new Error('La fuente entregó un archivo demasiado chico o vacío. Prueba de nuevo.');
+  }
+  return Buffer.concat(chunks, total);
+}
+
 
 // ffmpeg sobre archivo temporal: los MP4 de WhatsApp traen el índice
 // (moov) al final y por pipe no se puede buscar, lo que producía
@@ -265,6 +331,8 @@ async function fetchStreamFromApi({ url, type, document = false, fast = false })
   const nameMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
   return {
     stream: Readable.fromWeb(response.body),
+    // Para verificar que el archivo llegó completo antes de enviarlo.
+    bytesEsperados: Number(response.headers.get('content-length')) || 0,
     filename: nameMatch ? decodeURIComponent(nameMatch[1]) : 'descarga',
     title: (() => { try { return decodeURIComponent(response.headers.get('x-title') || ''); } catch { return ''; } })(),
   };
@@ -288,7 +356,20 @@ function cachePath(url, type) {
 function leerCache(url, type) {
   try {
     const file = cachePath(url, type);
-    if (existsSync(file) && statSync(file).size > 10_000) return readFileSync(file);
+    if (!existsSync(file) || statSync(file).size <= 10_000) return null;
+    const buffer = readFileSync(file);
+    if (type === 'audio') {
+      // Solo MP3/Ogg validados entran a la caché nueva. Una entrada
+      // M4A/WebM/desconocida es legada o envenenada (descarga cortada
+      // que el tee viejo guardaba igual): se borra y se descarga de
+      // nuevo normalizada, en vez de repetir el archivo roto siempre.
+      const formato = formatoAudio(buffer);
+      if (formato !== 'mp3' && formato !== 'ogg') {
+        try { unlinkSync(file); unlinkSync(`${file}.json`); } catch {}
+        return null;
+      }
+    }
+    return buffer;
   } catch {}
   return null;
 }
@@ -346,7 +427,8 @@ function podarCache() {
 }
 function guardarCache(url, type, buffer) {
   try {
-    if (buffer.length > 25 * 1024 * 1024) return;
+    if (buffer.length > 25 * 1024 * 1024 || buffer.length <= 10_000) return;
+    if (type === 'audio' && !['mp3', 'ogg'].includes(formatoAudio(buffer))) return;
     mkdirSync(cacheDir, { recursive: true });
     writeFileSync(cachePath(url, type), buffer);
     podarCache();
@@ -563,10 +645,11 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
         if (!enviada) await sock.sendMessage(jid, { text: caption }, { quoted: message });
       }
       const portada = await portadaPromise?.catch(() => null);
+      const listo = await normalizarAudio(cacheado, { voz, titulo: tituloAudio, artista: artistaAudio });
       return sock.sendMessage(jid, {
-        audio: cacheado, mimetype: mimetypeAudio(cacheado),
-        ...(voz && mimetypeAudio(cacheado).startsWith('audio/ogg') ? { ptt: true } : {}),
-        fileName: safeFilename(tituloAudio || 'audio', extAudio(mimetypeAudio(cacheado))),
+        audio: listo.buffer, mimetype: listo.mimetype,
+        ...(voz ? { ptt: true } : {}),
+        fileName: safeFilename(tituloAudio || 'audio', listo.ext),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
     }
@@ -647,7 +730,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
   // Video sin tarjeta: no se manda nada antes; el video llega con
   // la información en su caption.
 
-  const { stream, filename, title } = await descargaPromise;
+  const { stream, filename, title, bytesEsperados } = await descargaPromise;
   registrarDescarga(title || knownTitle || filename, target, type);
   const segundos = Math.max(1, Math.round((Date.now() - inicioDescarga) / 1000));
   let caption = sinTarjeta ? '✅ ¡Listo! 🌴' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
@@ -662,9 +745,47 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
     caption = `${textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename)}\n┊🤖 ${config.botName} · ⏱️ ${segundos}s`;
   }
 
-  if ((type === 'audio' || type === 'video') && !asDocument) {
-    // Streaming con tee a caché: WhatsApp sube mientras se descarga
-    // (antes se bufferizaba todo en RAM y recién ahí se enviaba).
+  if (type === 'audio' && !asDocument) {
+    // Audio: se bufferiza completo (tope 20 MB), se verifica contra
+    // Content-Length y se normaliza a MP3/Ogg-Opus ANTES de enviar.
+    // Antes se subía en streaming tal cual venía: un M4A/WebM de
+    // Invidious o una descarga cortada llegaban a WhatsApp como
+    // "este archivo no está disponible". El costo es esperar a que
+    // termine la descarga antes de subir (antes se solapaban) más
+    // ~1-4 s de conversión solo cuando hace falta; a cambio nunca
+    // sale un archivo roto y la caché guarda solo audio validado.
+    const tituloFinal = tituloAudio || title || '';
+    let intento = { stream, bytesEsperados };
+    let listo = null;
+    for (let vez = 0; vez < 2 && !listo; vez += 1) {
+      try {
+        const crudo = await bufferizarStream(intento.stream, 20 * 1024 * 1024, intento.bytesEsperados);
+        listo = await normalizarAudio(crudo, { voz, titulo: tituloFinal, artista: artistaAudio });
+      } catch (error) {
+        // Un reintento si la descarga se cortó; si la fuente entrega
+        // basura o supera el tope, repetir la carrera no ayuda.
+        if (vez === 0 && /se cortó/.test(error.message)) {
+          intento = await fetchStreamFromApi({ url: target, type, document: false, fast: Boolean(knownTitle) });
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!voz) guardarCache(target, type, listo.buffer);
+    guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
+    const portada = await portadaPromise?.catch(() => null);
+    return sock.sendMessage(jid, {
+      audio: listo.buffer, mimetype: listo.mimetype,
+      ...(voz ? { ptt: true } : {}),
+      fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), listo.ext),
+      ...(portada ? { jpegThumbnail: portada } : {}),
+    }, { quoted: message });
+  }
+
+  if (type === 'video' && !asDocument) {
+    // Video: streaming con tee a caché (sin cambios de fondo). La
+    // caché solo se guarda si llegaron todos los bytes anunciados,
+    // para no envenenarla con un video cortado.
     const iterador = stream[Symbol.asyncIterator]();
     const primero = await iterador.next();
     const primerChunk = primero.value || Buffer.alloc(0);
@@ -674,7 +795,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       stream.destroy?.();
       throw new Error('La plataforma devolvió una página en vez del archivo. Prueba de nuevo o con otro enlace.');
     }
-    const limiteBytes = type === 'audio' ? 20 * 1024 * 1024 : 50 * 1024 * 1024;
+    const limiteBytes = 50 * 1024 * 1024;
     let total = 0;
     let cacheStream = null;
     let cacheTmp = null;
@@ -688,9 +809,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       transform(chunk, _enc, cb) {
         total += chunk.length;
         if (total > limiteBytes) {
-          cb(new Error(type === 'audio'
-            ? 'Esa canción supera los 20 MB de límite de play.'
-            : 'Ese archivo es demasiado pesado.'));
+          cb(new Error('Ese archivo es demasiado pesado.'));
           return;
         }
         cacheStream?.write(chunk);
@@ -700,7 +819,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
         if (cacheStream && cacheTmp) {
           cacheStream.end(() => {
             try {
-              if (total > 10_000) {
+              if (total > 10_000 && (!bytesEsperados || total === bytesEsperados)) {
                 renameSync(cacheTmp, cachePath(target, type));
                 podarCache();
               } else unlinkSync(cacheTmp);
@@ -716,40 +835,7 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
       let paso;
       while (!(paso = await iterador.next()).done) yield paso.value;
     })());
-    // Metadatos título/artista sin recodificar (ffmpeg -c copy en
-    // streaming) para Ogg/Opus y MP3. En m4a se omite: el muxer MP4
-    // por pipe exige fragmentar y WhatsApp a veces lo rechaza; ahí
-    // van portada + nombre de archivo con el título.
-    const mimeAudio = type === 'audio' ? mimetypeAudio(primerChunk) : '';
-    const tituloFinal = tituloAudio || title || '';
-    let origen = fuente;
-    if (type === 'audio' && voz && !mimeAudio.startsWith('audio/ogg')) {
-      // Nota de voz: WhatsApp exige Ogg/Opus real; SoundCloud entrega
-      // MP3 y etiquetarlo como opus hace que el archivo falle.
-      const ff = spawn(config.ffmpegPath, [
-        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
-        '-ac', '1', '-ar', '48000', '-codec:a', 'libopus',
-        '-b:a', '64k', '-compression_level', '0', '-f', 'ogg', 'pipe:1',
-      ], { stdio: ['pipe', 'pipe', 'pipe'] });
-      ff.stderr.on('data', () => {});
-      ff.stdin.on('error', () => {});
-      ff.on('error', (e) => salida.destroy(e));
-      fuente.pipe(ff.stdin);
-      origen = ff.stdout;
-    } else if (type === 'audio' && tituloFinal && (mimeAudio.startsWith('audio/ogg') || mimeAudio === 'audio/mpeg')) {
-      const ff = spawn(config.ffmpegPath, [
-        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
-        '-codec:a', 'copy',
-        '-metadata', `title=${tituloFinal.slice(0, 200)}`,
-        ...(artistaAudio ? ['-metadata', `artist=${artistaAudio.slice(0, 200)}`] : []),
-        '-f', mimeAudio === 'audio/mpeg' ? 'mp3' : 'ogg', 'pipe:1',
-      ], { stdio: ['pipe', 'pipe', 'pipe'] });
-      ff.stderr.on('data', () => {});
-      ff.stdin.on('error', () => {});
-      ff.on('error', (e) => salida.destroy(e));
-      fuente.pipe(ff.stdin);
-      origen = ff.stdout;
-    }
+    fuente.pipe(tee).pipe(salida);
     origen.pipe(tee).pipe(salida);
     tee.on('error', (e) => salida.destroy(e));
     if (type === 'video' && !sinTarjeta) {
@@ -757,16 +843,6 @@ async function downloadCommand(sock, jid, message, { input, type, asDocument = f
         titulo: tituloAudio || title || '',
         captionInfo: textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename),
       });
-    }
-    if (type === 'audio') {
-      guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
-      const portada = await portadaPromise?.catch(() => null);
-      return sock.sendMessage(jid, {
-        audio: { stream: salida }, mimetype: voz ? 'audio/ogg; codecs=opus' : mimeAudio,
-        ...(voz ? { ptt: true } : {}),
-        fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), extAudio(mimeAudio)),
-        ...(portada ? { jpegThumbnail: portada } : {}),
-      }, { quoted: message });
     }
     return sock.sendMessage(jid, {
       video: { stream: salida }, mimetype: 'video/mp4', caption,
