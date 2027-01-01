@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 
 const PORT = process.env.PORT || 8080;
 const KEY = process.env.SCRAPER_KEY || '';
+const COOKIES_KEY = process.env.COOKIES_KEY || KEY;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 if (process.env.YT_COOKIES) { try { fs.writeFileSync('/tmp/cookies.txt', process.env.YT_COOKIES); process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt'; } catch {} }
 // Cookies en base64: sobreviven campos de una sola línea que truncan el
@@ -195,6 +196,71 @@ async function crearTrabajo(url, type) {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  // Página privada de cookies (Render): pegar cookies.txt y actualizar.
+  // Protegida por COOKIES_KEY (o SCRAPER_KEY); sin clave configurada no
+  // acepta nada. Nunca loguea valores, solo cantidades.
+  if (u.pathname === '/cookies' && req.method === 'GET') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    return res.end(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookies Render · Cocardo</title>
+<style>body{font-family:system-ui;background:#0b141a;color:#e9edef;margin:0;padding:18px}
+input,textarea{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #2a3942;background:#1f2c34;color:#e9edef;padding:12px;margin:8px 0;font-size:15px}
+textarea{min-height:180px;font-family:monospace;font-size:12px}
+button{width:100%;padding:15px;border:0;border-radius:10px;background:#00a884;color:#fff;font-size:17px;font-weight:700}
+#estado{font-weight:700;min-height:24px}</style></head><body>
+<h1>🍪 Cookies de Render</h1>
+<p>Página privada del scraper. Pegá tu <b>cookies.txt</b> completo y tocá actualizar.</p>
+<input id="clave" type="password" placeholder="Tu clave de cookies" autocomplete="off">
+<textarea id="cookies" placeholder="Pegá acá el contenido completo del cookies.txt"></textarea>
+<button id="guardar" type="button">Actualizar cookies</button>
+<p id="estado"></p>
+<script>
+document.getElementById('guardar').addEventListener('click', async () => {
+  const estado = document.getElementById('estado');
+  estado.textContent = 'Guardando…';
+  try {
+    const r = await fetch('/api/cookies', { method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-cookies-key': document.getElementById('clave').value.trim() },
+      body: JSON.stringify({ cookies: document.getElementById('cookies').value }) });
+    const d = await r.json().catch(() => ({}));
+    estado.textContent = r.ok ? ('✅ Listo: ' + d.total + ' cookies actualizadas en Render (' + d.youtube + ' de YouTube/Google).')
+      : ('⚠️ ' + (d.error || 'No se pudo guardar. Revisá la clave.'));
+    if (r.ok) document.getElementById('cookies').value = '';
+  } catch { estado.textContent = '⚠️ Error de red, probá de nuevo.'; }
+});
+</script></body></html>`);
+  }
+  if (u.pathname === '/api/cookies' && req.method === 'POST') {
+    if (!COOKIES_KEY) return json(503, { ok: false, error: 'Falta configurar COOKIES_KEY en Render.' });
+    if (req.headers['x-cookies-key'] !== COOKIES_KEY) return json(401, { ok: false, error: 'Clave inválida.' });
+    let cuerpo = '';
+    for await (const chunk of req) { cuerpo += chunk; if (cuerpo.length > 262144) return json(413, { ok: false, error: 'Demasiado grande.' }); }
+    let texto = '';
+    try { texto = String(JSON.parse(cuerpo)?.cookies || '').trim(); } catch {}
+    if (texto && !/\t|# Netscape|#HttpOnly_/.test(texto)) {
+      try {
+        const decodificado = Buffer.from(texto.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+        if (/\t|# Netscape|#HttpOnly_/.test(decodificado)) texto = decodificado;
+      } catch {}
+    }
+    texto = texto.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+    let total = 0; let youtube = 0;
+    const normalizado = texto.split(/\r?\n/).map((linea) => {
+      const limpia = linea.replace(/^#HttpOnly_/, '');
+      if (!limpia || limpia.startsWith('#')) return linea;
+      let campos = limpia.split('\t');
+      if (campos.length < 7) campos = limpia.split(/\s+/);
+      if (campos.length < 7) return linea;
+      total += 1;
+      if (/(^|\.)(youtube\.com|google\.com|googlevideo\.com|youtube-nocookie\.com)$/i.test(campos[0].trim())) youtube += 1;
+      return campos.slice(0, 6).concat(campos.slice(6).join(' ')).join('\t');
+    }).join('\n');
+    if (!total || !youtube) return json(400, { ok: false, error: `Eso no parece un cookies.txt de YouTube (líneas: ${total}, YouTube/Google: ${youtube}).` });
+    fs.writeFileSync('/tmp/cookies.txt', normalizado.endsWith('\n') ? normalizado : `${normalizado}\n`, { mode: 0o600 });
+    process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt';
+    console.log(`[cookies] ${total} cookies actualizadas desde la página privada (${youtube} de YouTube/Google).`);
+    return json(200, { ok: true, total, youtube });
+  }
   if (u.pathname === '/health') {
     return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, pot: tienePot, instancias: (await instanciasInvidious()).length, cookies: (() => { try { const c = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt'; return fs.existsSync(c) ? fs.readFileSync(c, 'utf8').split('\n').filter((l) => l.includes('\t')).length : 0; } catch { return -1; } })(), uptimeSec: Math.floor(process.uptime()) });
   }
