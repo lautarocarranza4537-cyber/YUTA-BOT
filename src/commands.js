@@ -2096,9 +2096,18 @@ export async function handleCommand(sock, message, getState) {
 
       case 'ping':
       case 'p': {
+        // Misma medición de siempre: cuánto tarda en salir la respuesta.
+        // Se manda el Pong, se mide, y se edita ese mismo mensaje para
+        // que quede en un solo mensaje con el tiempo real.
         const start = Date.now();
-        await reply({ text: '🏓 Pong…' });
-        await sock.sendMessage(jid, { text: `⚡ ${Date.now() - start} ms` });
+        const enviado = await reply({ text: '*✰ ¡Pong!*' });
+        const ms = Date.now() - start;
+        const texto = `*✰ ¡Pong!*\n> Tiempo ⴵ ${ms}ms`;
+        try {
+          await sock.sendMessage(jid, { text: texto, edit: enviado.key });
+        } catch {
+          await sock.sendMessage(jid, { text: texto });
+        }
         break;
       }
 
