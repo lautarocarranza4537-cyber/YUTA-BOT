@@ -220,9 +220,10 @@ export const esAccionSegura = (c) => ACCIONES_SEGURAS.has(c);
 // fallback en serie (no carrera: quemaría varias cuotas gratis).
 const salud = new Map();
 const cache = new Map();
-const diagIA = { ganador: null, ms: null, fallos: [], at: null };
+const diagIA = { ganador: null, ms: null, fallos: [], intentos: [], at: null };
+let huellaConfigIA = '';
 function estadoProv(nombre) {
-  if (!salud.has(nombre)) salud.set(nombre, { ok: 0, fallos: 0, seguidos: 0, msProm: null, hasta: 0, ultimoError: null });
+  if (!salud.has(nombre)) salud.set(nombre, { ok: 0, fallos: 0, seguidos: 0, msProm: null, hasta: 0, ultimoError: null, ultimaSonda: 0 });
   return salud.get(nombre);
 }
 function circuitoAbierto(f) { return estadoProv(f).hasta > Date.now(); }
@@ -230,7 +231,7 @@ function fallo(f, error) {
   const c = estadoProv(f);
   c.fallos += 1; c.seguidos += 1;
   c.ultimoError = String(error?.message || error || 'error').slice(0, 80);
-  if (c.seguidos >= 3) { c.hasta = Date.now() + 10 * 60_000; c.seguidos = 0; }
+  if (c.seguidos >= 3) { c.hasta = Date.now() + 2 * 60_000; c.seguidos = 0; }
 }
 function exito(f, ms) {
   const c = estadoProv(f);
@@ -251,8 +252,13 @@ function puntajeProv(p) {
 // Diagnóstico seguro para /health: solo booleanos y nombres.
 export function diagProveedoresIA() {
   return {
-    proveedores: PROVEEDORES_IA.map((p) => ({ nombre: p.nombre, configurado: p.configurado(), modelo: p.modelo() })),
-    ganador: diagIA.ganador, ms: diagIA.ms, fallos: diagIA.fallos, at: diagIA.at,
+    proveedores: PROVEEDORES_IA.map((p) => {
+      const c = estadoProv(p.nombre);
+      return { nombre: p.nombre, configurado: p.configurado(), modelo: p.modelo(),
+        ok: c.ok, fallos: c.fallos, ultimoError: c.ultimoError,
+        circuitoSeg: Math.max(0, Math.ceil((c.hasta - Date.now()) / 1000)) };
+    }),
+    ganador: diagIA.ganador, ms: diagIA.ms, fallos: diagIA.fallos, intentos: diagIA.intentos, at: diagIA.at,
   };
 }
 globalThis.__cocardoIaDiag = diagProveedoresIA;
@@ -360,7 +366,7 @@ async function analizarMediaCitada({ citado, pregunta, downloadQuotedMedia, sock
 
 // Tabla de proveedores gratis (clave por env, modelo configurable
 // por env *_MODEL). Sin clave, el proveedor se salta solo.
-const env = (n) => process.env[n] || '';
+const env = (n) => String(process.env[n] || '').trim().replace(/^["']|["']$/g, '').trim();
 const openaiCompat = (url, clave, modelo, extra = {}) => async ({ sistema, usuario, pedir }) => {
   const t = await pedir(url, {
     method: 'POST',
@@ -374,6 +380,19 @@ const openaiCompat = (url, clave, modelo, extra = {}) => async ({ sistema, usuar
   const c = d.choices?.[0]?.message?.content;
   return Array.isArray(c) ? c.map((x) => x.text || '').join('') : c || '';
 };
+async function pollinationsChat({ sistema, usuario, pedir }, clave) {
+  const t = await pedir('https://text.pollinations.ai/openai', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(clave ? { authorization: `Bearer ${clave}` } : {}) },
+    body: JSON.stringify({ model: 'openai-fast', max_tokens: 350,
+      messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }] }),
+  });
+  try {
+    const d = JSON.parse(t);
+    const c = d.choices?.[0]?.message?.content;
+    return Array.isArray(c) ? c.map((x) => x.text || '').join('') : c || '';
+  } catch { return t; }
+}
 export const PROVEEDORES_IA = [
   { nombre: 'groq', prioridad: 10, envClave: 'GROQ_API_KEY', configurado: () => Boolean(env('GROQ_API_KEY')),
     modelo: () => env('GROQ_MODEL') || 'llama-3.3-70b-versatile',
@@ -431,13 +450,10 @@ export const PROVEEDORES_IA = [
     llamar: (ctx) => openaiCompat('https://router.huggingface.co/v1/chat/completions', env('HF_TOKEN'), env('HF_MODEL') || 'meta-llama/Llama-3.3-70B-Instruct')(ctx) },
   { nombre: 'pollinations-key', prioridad: 70, envClave: 'POLLINATIONS_API_KEY', configurado: () => Boolean(env('POLLINATIONS_API_KEY')),
     modelo: () => 'openai-fast',
-    llamar: ({ prompt, pedir }) => pedir(
-      `https://text.pollinations.ai/${encodeURIComponent(prompt.slice(0, 3500))}?model=openai-fast&referrer=cocardo-bot`,
-      { headers: { authorization: `Bearer ${env('POLLINATIONS_API_KEY')}` } }) },
+    llamar: (ctx) => pollinationsChat(ctx, env('POLLINATIONS_API_KEY')) },
   { nombre: 'pollinations', prioridad: 80, envClave: null, configurado: () => true,
     modelo: () => 'openai-fast',
-    llamar: ({ prompt, pedir }) => pedir(
-      `https://text.pollinations.ai/${encodeURIComponent(prompt.slice(0, 3500))}?model=openai-fast&referrer=cocardo-bot`, {}) },
+    llamar: (ctx) => pollinationsChat(ctx, '') },
 ];
 
 export async function preguntarIAv2({
@@ -473,32 +489,86 @@ export async function preguntarIAv2({
   const pedir = async (url, opciones = {}, ms = 20_000) => {
     const r = await fetch(url, { signal: AbortSignal.timeout(ms), ...opciones });
     const t = (await r.text()).trim();
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) {
+      let detalle = '';
+      try {
+        const d = JSON.parse(t);
+        detalle = String(d.error?.code || d.error?.status || d.code || '') + ' '
+          + String(d.error?.message || d.message || '');
+      } catch { detalle = t.slice(0, 120); }
+      detalle = detalle.replace(/[A-Za-z0-9_-]{24,}/g, '…').replace(/\s+/g, ' ').trim().slice(0, 140);
+      const e = new Error(`HTTP ${r.status}${detalle ? ` ${detalle}` : ''}`);
+      e.status = r.status;
+      throw e;
+    }
     return t;
   };
   const usuario = `${contexto}\n\n${limpia || '¿Qué es esto?'}`;
+  // Con clave primero SIEMPRE: el puntaje/breaker ordena dentro
+  // de cada nivel, nunca deja Pollinations gratis delante de
+  // Gemini/Mistral configurados.
+  const huella = PROVEEDORES_IA.map((p) => `${p.nombre}:${p.configurado() ? 1 : 0}:${p.modelo()}`).join('|');
+  if (huella !== huellaConfigIA) { huellaConfigIA = huella; salud.clear(); }
+  const nivel = (p) => (p.envClave && p.configurado() ? 0 : 1);
   const fuentes = PROVEEDORES_IA.filter((p) => p.configurado())
-    .sort((a, b) => puntajeProv(a) - puntajeProv(b));
+    .sort((a, b) => nivel(a) - nivel(b) || puntajeProv(a) - puntajeProv(b));
   const deadline = Date.now() + 40_000;
   let texto = '';
   diagIA.fallos = [];
+  diagIA.intentos = [];
   for (const prov of fuentes) {
-    if (circuitoAbierto(prov.nombre) || Date.now() > deadline) continue;
-    for (let intento = 0; intento < 2 && !texto; intento += 1) {
+    const c = estadoProv(prov.nombre);
+    const abierto = circuitoAbierto(prov.nombre);
+    // Half-open: con el circuito abierto se sonda 1 vez por minuto
+    // en vez de saltear en silencio (eso dejaba solo Pollinations).
+    const sonda = abierto && Date.now() - c.ultimaSonda > 60_000;
+    if (abierto && !sonda) {
+      const seg = Math.ceil((c.hasta - Date.now()) / 1000);
+      diagIA.intentos.push({ nombre: prov.nombre, estado: 'saltado', detalle: `circuito abierto ${seg}s, último: ${c.ultimoError || '?'}` });
+      diagIA.fallos.push(`${prov.nombre}: saltado circuito ${seg}s`);
+      continue;
+    }
+    if (Date.now() > deadline) {
+      diagIA.intentos.push({ nombre: prov.nombre, estado: 'saltado', detalle: 'deadline 40s' });
+      diagIA.fallos.push(`${prov.nombre}: saltado deadline`);
+      continue;
+    }
+    if (sonda) c.ultimaSonda = Date.now();
+    const maxIntentos = sonda ? 1 : 2;
+    for (let intento = 0; intento < maxIntentos && !texto; intento += 1) {
       const t0 = Date.now();
       try {
         texto = limpiarRespuestaIA(await prov.llamar({ sistema, usuario, prompt, pedir }), limpia);
         if (texto) {
           exito(prov.nombre, Date.now() - t0);
           diagIA.ganador = prov.nombre; diagIA.ms = Date.now() - t0; diagIA.at = new Date().toISOString();
-        } else { fallo(prov.nombre, 'respuesta vacía'); diagIA.fallos.push(`${prov.nombre}: vacía`); }
+          diagIA.intentos.push({ nombre: prov.nombre, estado: 'ok', ms: diagIA.ms });
+        } else {
+          fallo(prov.nombre, 'respuesta vacía');
+          diagIA.fallos.push(`${prov.nombre}: vacía`);
+          diagIA.intentos.push({ nombre: prov.nombre, estado: 'fallo', detalle: 'respuesta vacía' });
+        }
       } catch (e) {
         fallo(prov.nombre, e);
-        diagIA.fallos.push(`${prov.nombre}: ${String(e?.message || e).slice(0, 60)}`);
+        const detalle = String(e?.message || e).slice(0, 160);
+        diagIA.fallos.push(`${prov.nombre}: ${detalle}`);
+        diagIA.intentos.push({ nombre: prov.nombre, estado: 'fallo', detalle });
+        // 4xx de clave/modelo no se arregla reintentando: siguiente.
+        if (e?.status >= 400 && e?.status < 500 && e?.status !== 429) break;
         if (intento === 0 && Date.now() < deadline - 6000) await new Promise((r) => setTimeout(r, 700));
       }
     }
     if (texto) break;
+  }
+  // Ningún configurado queda fuera del diagnóstico sin motivo.
+  for (const prov of fuentes) {
+    if (!diagIA.intentos.some((i) => i.nombre === prov.nombre)) {
+      const c = estadoProv(prov.nombre);
+      diagIA.intentos.push({ nombre: prov.nombre, estado: 'saltado',
+        detalle: circuitoAbierto(prov.nombre)
+          ? `circuito abierto ${Math.ceil((c.hasta - Date.now()) / 1000)}s, último: ${c.ultimoError || '?'}`
+          : `no hizo falta, ganó ${diagIA.ganador || 'otro'}` });
+    }
   }
   if (!texto) { diagIA.ganador = 'fallback-local'; diagIA.ms = null; diagIA.at = new Date().toISOString(); }
   if (!texto) texto = fallbackIAv2(limpia, { citado, comandos, prefijo });
