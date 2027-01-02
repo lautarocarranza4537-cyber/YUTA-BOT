@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
-import { menuInteractivoHtml } from './menu-interactivo.js';
+import { menuInteractivoHtml, menuInteractivoThumbnail } from './menu-interactivo.js';
 import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
@@ -2235,35 +2235,52 @@ export async function handleCommand(sock, message, getState) {
       case 'menu':
       case 'help':
       case 'comandos': {
-        // Menú interactivo: documento HTML que WhatsApp abre en su
-        // visor interno (como los juegos). El menú clásico de texto
-        // sigue con "menu texto".
+        // Menú interactivo alojado por el propio bot. La variante
+        // documento BIN quedó descartada: WhatsApp la mostraba como
+        // "168 kB · BIN" y Android pedía elegir app. Un interactivo
+        // nativo se acerca más a la burbuja chica del otro bot: texto
+        // corto + botón CTA que abre la página épica en el navegador
+        // interno. Sin buscador (pedido de Jonathan); cada comando se
+        // despliega con <details>. El menú clásico sigue con
+        // "menu texto".
         if (!/^(texto|clasico|clásico)$/i.test(input.trim())) {
-          const html = menuInteractivoHtml({
-            total: ALL_COMMANDS().length,
-            comandos: ALL_COMMANDS(),
-            prefijo: usado || config.prefix,
-          });
-          const documento = Buffer.from(html);
-          // Forma exacta del otro bot (video de Jonathan): burbuja
-          // compacta "Click aquí para abrir el menú", Reenviado, y
-          // al tocarla WhatsApp avisa que el archivo puede no ser
-          // compatible, con botón verde Descargar; tras descargar,
-          // abre la hoja HTML. Ese aviso solo sale cuando el tipo
-          // declarado NO es un tipo que WhatsApp previsualiza: con
-          // text/html + .html (lo anterior) su teléfono lo abría
-          // directo como "Contenido web" y se veía como archivo
-          // común. Por eso va como binario genérico sin extensión,
-          // igual que el otro bot; el contenido sigue siendo el
-          // HTML épico y WhatsApp lo abre en su visor web.
-          await sock.sendMessage(jid, {
-            document: documento,
-            mimetype: 'application/octet-stream',
-            title: 'Click aquí para abrir el menú',
-            fileName: 'Click aquí para abrir el menú',
-            fileLength: documento.length,
-            contextInfo: { forwardingScore: 1, isForwarded: true },
-          });
+          const prefijoMenu = usado || config.prefix;
+          const urlMenu = 'https://yuta-bot-kndgcj7k-bold-otter-16.cloady.io/menu-cocardo'
+            + `?p=${encodeURIComponent(prefijoMenu)}`;
+          try {
+            await sock.sendMessage(jid, {
+              interactive: {
+                body: '🎲 Click aquí para abrir el menú',
+                nativeFlow: {
+                  buttons: [{
+                    type: 'cta_url',
+                    text: 'Abrir menú',
+                    url: urlMenu,
+                  }],
+                  messageVersion: 1,
+                },
+              },
+            });
+          } catch (error) {
+            // Solo si el interactivo es rechazado: documento HTML
+            // común (nunca BIN/octet-stream). No hay doble envío si
+            // el interactivo salió bien.
+            console.log(`[menu] interactivo falló (${error.message}), envío documento HTML`);
+            const documento = Buffer.from(menuInteractivoHtml({
+              total: ALL_COMMANDS().length,
+              comandos: ALL_COMMANDS(),
+              prefijo: prefijoMenu,
+            }));
+            const thumbnail = menuInteractivoThumbnail();
+            await sock.sendMessage(jid, {
+              document: documento,
+              mimetype: 'text/html',
+              title: 'Click aquí para abrir el menú',
+              fileName: 'Click aquí para abrir el menú.html',
+              fileLength: documento.length,
+              ...(thumbnail ? { jpegThumbnail: thumbnail } : {}),
+            });
+          }
           break;
         }
         // Banner + menú completo en UN solo mensaje: el menú (5514

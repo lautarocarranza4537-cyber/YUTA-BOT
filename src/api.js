@@ -23,6 +23,8 @@ import { Transform } from 'node:stream';
 import { openParallelStream, descargarBufferConReintento } from './providers.js';
 import { registrarControladorDescarga } from './descargas.js';
 import { paginaProbar, probarComando, listaComandos, comandosBloqueados } from './probar.js';
+import { ALL_COMMANDS } from './commands.js';
+import { menuInteractivoHtml } from './menu-interactivo.js';
 
 export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
   const app = express();
@@ -54,6 +56,21 @@ export function createApi({ getWhatsAppState = () => 'desconocido' } = {}) {
 ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weight:800;letter-spacing:3px">${code.slice(0,4)}-${code.slice(4)}</p><p>Mételo en WhatsApp → Dispositivos vinculados → Vincular con número de teléfono.</p>`
 : `<p>Generando código… esta página se recarga sola.</p><script>setTimeout(()=>location.reload(),10000)</script>`}
 </main></body></html>`);
+  });
+
+  // Menú épico alojado: lo abre el botón CTA del mensaje interactivo
+  // de WhatsApp en su navegador interno. Sin buscador; los comandos se
+  // despliegan con <details>, sin depender de JavaScript.
+  app.get('/menu-cocardo', (req, res) => {
+    const pedido = String(req.query.p || '').slice(0, 16);
+    const prefijo = pedido && !/\s/.test(pedido) ? pedido : config.prefix;
+    const comandos = ALL_COMMANDS();
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.type('html').send(menuInteractivoHtml({
+      total: comandos.length,
+      comandos,
+      prefijo,
+    }));
   });
 
   app.get('/health', (_req, res) => {
