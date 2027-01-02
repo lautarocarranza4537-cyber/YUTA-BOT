@@ -40,7 +40,8 @@ import { descargarMega } from './mega.js';
 import { isBotOn, setBotOn } from './chat-state.js';
 import {
   registrarDescarga as registrarDescargaActiva, cancelarTodasDescargas, generacionDescargas,
-  descargasActivas, esCancelacionReload,
+  descargasActivas, esCancelacionReload, conCancelacionReload, esperarConCancelacion,
+  registrarProcesoDescarga, errorCancelacionReload,
 } from './descargas.js';
 import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
@@ -49,7 +50,7 @@ const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.pr
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
 try {
   const _pf = `${config.dataDir}/prefix.txt`;
-  if (_ex(_pf)) { const v = _rf2(_pf, 'utf8').trim(); if (v) { config.prefixes = v.split(',').filter((x) => /^[!#*+.\/\-_~$%&?¢]$/.test(x)); if (config.prefixes.length) config.prefix = config.prefixes[0]; } }
+  if (_ex(_pf)) { const v = _rf2(_pf, 'utf8').trim(); if (v) { config.prefixes = v.split(',').map((x) => x.trim()).filter((x) => x && !/\s/.test(x) && x.length <= 16); if (config.prefixes.length) config.prefix = config.prefixes[0]; } }
   const _nf = `${config.dataDir}/botname.txt`;
   if (_ex(_nf)) { const n = _rf2(_nf, 'utf8').trim(); if (n) config.botName = n.slice(0, 40); }
 } catch {}
@@ -88,9 +89,13 @@ function getText(message) {
   ).trim();
 }
 
+const _contextoCache = new WeakMap();
 function getContext(message) {
+  // Se pedía decenas de veces por comando; mismo mensaje, mismo contexto.
+  const cacheado = _contextoCache.get(message);
+  if (cacheado) return cacheado;
   const m = desenvolver(message.message);
-  return (
+  const contexto = (
     m.extendedTextMessage?.contextInfo ||
     m.imageMessage?.contextInfo ||
     m.videoMessage?.contextInfo ||
@@ -99,6 +104,8 @@ function getContext(message) {
     m.stickerMessage?.contextInfo ||
     {}
   );
+  _contextoCache.set(message, contexto);
+  return contexto;
 }
 
 function quotedMessage(message) {
@@ -162,9 +169,19 @@ async function downloadQuotedMedia(sock, message, opts = {}) {
   return { buffer, ...media };
 }
 
-function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000, maxOutputBytes = 64 * 1024 * 1024) {
+function ffmpegPipe(inputBuffer, args, timeoutMs = 120_000, maxOutputBytes = 64 * 1024 * 1024, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(errorCancelacionReload());
     const child = spawn(config.ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    registrarProcesoDescarga(child);
+    const alAbortar = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { child.kill('SIGKILL'); } catch {}
+      reject(errorCancelacionReload());
+    };
+    signal?.addEventListener('abort', alAbortar, { once: true });
     const chunks = [];
     let total = 0;
     let err = '';
@@ -241,7 +258,7 @@ function mimetypeAudio(buffer) {
 // Ojo: ffmpeg NO rechaza un MP3 truncado (sale con código 0), así que
 // la completitud se verifica ANTES contra Content-Length (ver
 // bufferizarStream); acá se valida formato y que la salida sea Ogg real.
-async function normalizarAudio(buffer, { voz = false, titulo = '', artista = '' } = {}) {
+async function normalizarAudio(buffer, { voz = false, titulo = '', artista = '', signal } = {}) {
   const formato = formatoAudio(buffer);
   if (!formato) {
     throw new Error('La fuente entregó algo que no es audio válido. Prueba de nuevo o con otra canción.');
@@ -259,7 +276,7 @@ async function normalizarAudio(buffer, { voz = false, titulo = '', artista = '' 
     ...(titulo ? ['-metadata', `title=${titulo.slice(0, 200)}`] : []),
     ...(artista ? ['-metadata', `artist=${artista.slice(0, 200)}`] : []),
     '-f', 'ogg', 'pipe:1',
-  ], { timeoutMs: 90_000 }).catch(() => null);
+  ], { timeoutMs: 90_000, signal }).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
   if (!ogg || ogg.length < 10_000 || formatoAudio(ogg) !== 'ogg') {
     throw new Error('No pude convertir esa canción a un formato que WhatsApp acepte. Prueba de nuevo.');
   }
@@ -270,10 +287,15 @@ async function normalizarAudio(buffer, { voz = false, titulo = '', artista = '' 
 // los bytes que anunció /api/stream. Si la descarga se corta a mitad
 // de camino, se falla con error claro en vez de subir a WhatsApp un
 // archivo que después figura "no disponible".
-async function bufferizarStream(stream, limiteBytes, bytesEsperados = 0) {
+async function bufferizarStream(stream, limiteBytes, bytesEsperados = 0, signal) {
   const chunks = [];
   let total = 0;
+  const alAbortar = () => { try { stream.destroy?.(errorCancelacionReload()); } catch {} };
+  if (signal?.aborted) alAbortar();
+  else signal?.addEventListener('abort', alAbortar, { once: true });
+  try {
   for await (const chunk of stream) {
+    if (signal?.aborted) throw errorCancelacionReload();
     total += chunk.length;
     if (total > limiteBytes) {
       stream.destroy?.();
@@ -288,6 +310,9 @@ async function bufferizarStream(stream, limiteBytes, bytesEsperados = 0) {
     throw new Error('La fuente entregó un archivo demasiado chico o vacío. Prueba de nuevo.');
   }
   return Buffer.concat(chunks, total);
+  } finally {
+    signal?.removeEventListener('abort', alAbortar);
+  }
 }
 
 
@@ -487,7 +512,7 @@ async function ffmpegFromBuffer(buffer, ext, buildArgs, opts = {}) {
   const input = join(dir, `input.${ext}`);
   try {
     writeFileSync(input, buffer);
-    return await ffmpegPipe(null, buildArgs(input), opts.timeoutMs || 120_000, opts.maxOutputBytes);
+    return await ffmpegPipe(null, buildArgs(input), opts.timeoutMs || 120_000, opts.maxOutputBytes, opts.signal);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -498,7 +523,7 @@ async function ffmpegFromBuffer(buffer, ext, buildArgs, opts = {}) {
 // búsqueda), ffmpeg lo lee directo de la URL eligiendo la variante de
 // hasta 540 de ancho + su audio (alcanza para WhatsApp y pesa menos), y lo pasa a MP4 (copy si se puede,
 // re-codificando si no). Devuelve Buffer MP4 o null.
-async function convertirVideoPin(r) {
+async function convertirVideoPin(r, signal) {
   const reencode = (input) => [
     '-hide_banner', '-loglevel', 'error', '-i', input,
     '-vf', "scale='min(720,iw)':-2",
@@ -508,8 +533,8 @@ async function convertirVideoPin(r) {
   ];
   if (r.mp4Url) {
     try {
-      const archivo = await descargarArchivo(r.mp4Url);
-      const mp4 = await ffmpegFromBuffer(archivo.buffer, 'mp4', reencode).catch(() => null);
+      const archivo = await descargarArchivo(r.mp4Url, undefined, signal);
+      const mp4 = await ffmpegFromBuffer(archivo.buffer, 'mp4', reencode, { signal }).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
       if (mp4?.length) return mp4;
     } catch {}
   }
@@ -518,7 +543,7 @@ async function convertirVideoPin(r) {
   let videoUrl = r.hlsUrl;
   let audioUrl = null;
   try {
-    const res = await fetch(r.hlsUrl, { signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(r.hlsUrl, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) });
     if (res.ok) {
       const texto = await res.text();
       const base = new URL(r.hlsUrl);
@@ -537,7 +562,7 @@ async function convertirVideoPin(r) {
   const copy = await ffmpegPipe(null, [
     '-hide_banner', '-loglevel', 'error', ...entradas,
     '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
-  ], 120_000, 32 * 1024 * 1024).catch(() => null);
+  ], 120_000, 32 * 1024 * 1024, signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
   if (copy?.length > 10_000) return copy;
   const recodificado = await ffmpegPipe(null, [
     '-hide_banner', '-loglevel', 'error', ...entradas,
@@ -545,18 +570,18 @@ async function convertirVideoPin(r) {
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
     '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
-  ], 180_000, 32 * 1024 * 1024).catch(() => null);
+  ], 180_000, 32 * 1024 * 1024, signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
   return recodificado?.length > 10_000 ? recodificado : null;
 }
 
 // Pide el archivo a la API propia (localhost) y devuelve el stream listo
 // para que Baileys lo suba a WhatsApp sin guardarlo en disco.
-async function fetchStreamFromApi({ url, type, document = false, fast = false, signal }) {
+async function fetchStreamFromApi({ url, type, document = false, fast = false, signal, descargaId }) {
   const params = new URLSearchParams({ url, type });
   if (fast) params.set('fast', '1');
   if (document) params.set('document', '1');
   const response = await fetch(`http://127.0.0.1:${config.port}/api/stream?${params}`, {
-    headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
+    headers: { ...(config.apiKey ? { 'x-api-key': config.apiKey } : {}), ...(descargaId ? { 'x-descarga-id': descargaId } : {}) },
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(config.streamTimeoutMs)])
       : AbortSignal.timeout(config.streamTimeoutMs),
@@ -576,9 +601,9 @@ async function fetchStreamFromApi({ url, type, document = false, fast = false, s
   };
 }
 
-async function resolveYouTubeInput(input) {
+async function resolveYouTubeInput(input, signal) {
   if (isUrl(input)) return { url: input, title: '' };
-  const [first] = await searchYouTube(input, 1);
+  const [first] = await conCancelacionReload(searchYouTube(input, 1), signal);
   if (!first) throw new Error('No encontré resultados para esa búsqueda.');
   return first;
 }
@@ -782,13 +807,21 @@ function recargarHistorial() {
       ? leido.filter((h) => h && typeof h.url === 'string' && h.url).slice(0, 50) : [];
   } catch {}
 }
+let _historialTimer = null;
 function registrarDescarga(titulo, url, type) {
   historial = [{ titulo: titulo || url, url, type, cuando: Date.now() },
     ...historial.filter((h) => h.url !== url || h.type !== type)].slice(0, 50);
-  try {
-    mkdirSync(config.dataDir, { recursive: true });
-    writeFileSync(historialFile, JSON.stringify(historial));
-  } catch {}
+  // Write a disco con debounce: no bloquear el event loop en cada
+  // descarga (antes writeFileSync sincrónico por descarga).
+  if (_historialTimer) return;
+  _historialTimer = setTimeout(() => {
+    _historialTimer = null;
+    try {
+      mkdirSync(config.dataDir, { recursive: true });
+      writeFileSync(historialFile, JSON.stringify(historial));
+    } catch {}
+  }, 1500);
+  _historialTimer.unref?.();
 }
 
 // Cola de descargas: una a la vez, con aviso si hay espera.
@@ -822,13 +855,19 @@ function encolarDescarga(sock, jid, message, fn, { silencioso = false } = {}) {
     }, { quoted: message }).catch(() => {});
   }
   const generacionAlEncolar = generacionDescargas();
-  const tarea = colaDescargas.then(
-    // Si hubo *reload mientras esperaba en cola, se descarta en silencio.
-    () => (generacionAlEncolar === generacionDescargas() ? fn() : undefined),
-    () => (generacionAlEncolar === generacionDescargas() ? fn() : undefined),
-  );
+  // Registrada desde que entra a la cola: reload la cancela igual
+  // esté esperando o corriendo, y la cola avanza aunque la tarea
+  // trabada ignore la señal (antes una activa colgada frenaba todo).
+  const registro = registrarDescargaActiva();
+  const ejecutar = () => {
+    if (generacionAlEncolar !== generacionDescargas() || registro.signal.aborted) {
+      throw errorCancelacionReload();
+    }
+    return conCancelacionReload(() => fn(registro.signal, registro.id), registro.signal);
+  };
+  const tarea = colaDescargas.then(ejecutar, ejecutar);
   colaDescargas = tarea.catch(() => {});
-  return tarea.finally(() => { enCola -= 1; });
+  return tarea.finally(() => { enCola -= 1; registro.liberar(); });
 }
 
 // Bloque de información de una descarga (canal, vistas, duración…).
@@ -862,22 +901,37 @@ function textoInfoDescarga(info, target, type, tituloFallback = '') {
 }
 
 async function downloadCommand(sock, jid, message, opts) {
-  const { signal, liberar } = registrarDescargaActiva();
+  const registro = opts.signal ? null : registrarDescargaActiva();
+  const signal = opts.signal || registro.signal;
+  const descargaId = opts.descargaId || registro?.id;
+  // Sock guardado: si reload canceló, ningún envío tardío sale
+  // aunque el trabajo de fondo termine después en segundo plano.
+  const sockGuardado = new Proxy(sock, {
+    get(target, prop) {
+      if (prop === 'sendMessage') {
+        return (...args) => {
+          if (signal.aborted) return Promise.reject(errorCancelacionReload());
+          return target.sendMessage(...args);
+        };
+      }
+      const valor = target[prop];
+      return typeof valor === 'function' ? valor.bind(target) : valor;
+    },
+  });
   try {
-    return await downloadCommandInterno(sock, jid, message, { ...opts, signal });
+    return await conCancelacionReload(
+      () => downloadCommandInterno(sockGuardado, jid, message, { ...opts, signal, descargaId }),
+      signal,
+    );
   } catch (error) {
-    if (signal.aborted) {
-      const cancelada = new Error('Descarga cancelada por reload.');
-      cancelada.canceladaPorReload = true;
-      throw cancelada;
-    }
+    if (signal.aborted || esCancelacionReload(error)) throw errorCancelacionReload();
     throw error;
   } finally {
-    liberar();
+    registro?.liberar();
   }
 }
 
-async function downloadCommandInterno(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false, soloAudio = false, signal }) {
+async function downloadCommandInterno(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false, soloAudio = false, signal, descargaId }) {
   // audio: como play pero SOLO el archivo (sin tarjeta, banner,
   // portada ni texto de descargando), pedido de Jonathan.
   if (soloAudio) sinTarjeta = true;
@@ -893,30 +947,30 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   if (label === 'sp' || label === 'spotify') {
     // Spotify no deja bajar directo: metadata + portada de Spotify
     // y el audio se trae de YouTube con título/artista exactos.
-    found = await spotifyTrack(input);
+    found = await conCancelacionReload(spotifyTrack(input), signal);
     knownTitle = found.title;
     // Audio desde SoundCloud (rápido, sin bloqueo); YouTube de respaldo.
-    const sc = await soundcloudBuscar(`${found.uploader} ${found.title}`.trim()).catch(() => null);
+    const sc = await conCancelacionReload(soundcloudBuscar(`${found.uploader} ${found.title}`.trim()), signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
     if (sc?.url) {
       target = sc.url;
     } else {
-      const yt = await resolveYouTubeInput(`${found.uploader} ${found.title}`.trim());
+      const yt = await resolveYouTubeInput(`${found.uploader} ${found.title}`.trim(), signal);
       target = yt.url;
     }
     recordarCancion(knownTitle);
   } else if (label === 'sc' || label === 'soundcloud') {
     if (isUrl(input)) {
       target = input;
-      found = await soundcloudInfo(input).catch(() => null);
+      found = await conCancelacionReload(soundcloudInfo(input), signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
       knownTitle = found?.title || '';
     } else {
-      found = await soundcloudBuscar(input);
+      found = await conCancelacionReload(soundcloudBuscar(input), signal);
       target = found.url;
       knownTitle = found.title;
     }
     recordarCancion(knownTitle);
   } else if (['play', 'mp4', 'mp4doc', 'yt', 'ytaudio', 'ytmp4', 'ytmp3', 'audio', 'video', 'musica'].includes(label) && !isUrl(input)) {
-    found = await resolveYouTubeInput(input);
+    found = await resolveYouTubeInput(input, signal);
     target = found.url;
     knownTitle = found.title;
     recordarCancion(knownTitle);
@@ -931,7 +985,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
 
   // TikTok en modo foto: imágenes del carrusel + su audio, no video.
   if (type === 'video' && /tiktok\.com/.test(target)) {
-    const pub = await tiktokPublicacion(target).catch(() => null);
+    const pub = await conCancelacionReload(tiktokPublicacion(target), signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
     if (pub?.esFoto) {
       registrarDescarga(pub.titulo, target, 'video');
       await sock.sendMessage(jid, {
@@ -941,7 +995,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
         pub.imagenes.slice(0, 35).map((img) => ({ tipo: 'image', url: img })),
         `🖼️ *${pub.titulo.slice(0, 100)}* · ${pub.imagenes.length} imágenes`);
       if (pub.audioUrl) {
-        const audio = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024).catch(() => null);
+        const audio = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024, signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
         if (audio) {
           // TikTok entrega el audio en contenedor mp4 y WhatsApp lo
           // rechazaba ("algo falló con el archivo"): se convierte a
@@ -950,7 +1004,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
             '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
             '-c:a', 'libopus', '-b:a', '96k', '-compression_level', '0',
             '-f', 'ogg', 'pipe:1',
-          ], 60_000).catch(() => null);
+          ], 60_000, undefined, signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
           if (ogg?.length) {
             await sock.sendMessage(jid, {
               audio: ogg,
@@ -989,7 +1043,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
         let enviada = false;
         if (thumbUrl) {
           try {
-            const thumbRes = await fetch(thumbUrl, { signal: AbortSignal.timeout(10_000) });
+            const thumbRes = await fetch(thumbUrl, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) });
             if (thumbRes.ok) {
               await sock.sendMessage(jid, { image: Buffer.from(await thumbRes.arrayBuffer()), caption }, { quoted: message });
               enviada = true;
@@ -999,7 +1053,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
         if (!enviada) await sock.sendMessage(jid, { text: caption }, { quoted: message });
       }
       const portada = await portadaPromise?.catch(() => null);
-      const listo = await normalizarAudio(cacheado, { voz, titulo: tituloAudio, artista: artistaAudio });
+      const listo = await normalizarAudio(cacheado, { voz, titulo: tituloAudio, artista: artistaAudio, signal });
       return sock.sendMessage(jid, {
         audio: listo.buffer, mimetype: listo.mimetype,
         ...(voz ? { ptt: true } : {}),
@@ -1019,13 +1073,13 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   // entregó, no se repite entera (serían otros ~90 s): se cae al
   // fallback de SoundCloud o al error claro, según el caso.
   const descargaPromise = fetchStreamFromApi({
-    url: target, type, document: asDocument, fast: Boolean(knownTitle), signal,
+    url: target, type, document: asDocument, fast: Boolean(knownTitle), signal, descargaId,
   }).catch(async (error) => {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || esCancelacionReload(error)) throw errorCancelacionReload();
     if (/privado|no está disponible|no es válido|red privada|Dura más|Pesa más|Ninguna fuente|supera los 20 MB|demasiado larga/i.test(error.message)) throw error;
-    await new Promise((r) => setTimeout(r, 2000));
+    await esperarConCancelacion(2000, signal);
     return fetchStreamFromApi({
-      url: target, type, document: asDocument, fast: Boolean(knownTitle), signal,
+      url: target, type, document: asDocument, fast: Boolean(knownTitle), signal, descargaId,
     });
   });
   descargaPromise.catch(() => {});
@@ -1041,7 +1095,9 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
       if (!info?.thumbnail) {
         info = await fetch(`http://127.0.0.1:${config.port}/api/info?url=${encodeURIComponent(target)}`, {
           headers: config.apiKey ? { 'x-api-key': config.apiKey } : {},
-          signal: AbortSignal.timeout(30_000),
+          // La descarga ya corre en paralelo; la info solo arma la
+          // tarjeta, no vale esperarla 30 s (antes frenaba la tarjeta).
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000),
         }).then((r) => r.json()).catch(() => null);
         if (info && !info.ok) info = null;
       }
@@ -1051,7 +1107,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   infoPromise.catch(() => {});
 
   if (!sinTarjeta && type === 'audio') {
-    const info = await infoPromise;
+    const info = await conCancelacionReload(infoPromise, signal);
     infoDescarga = info;
     tituloAudio = tituloAudio || info?.title || '';
     artistaAudio = artistaAudio || info?.uploader || '';
@@ -1066,11 +1122,11 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     // Miniatura convertida a JPEG liviano; la cruda (WebP o maxres
     // pesado) WhatsApp la descarta y el banner queda en blanco.
     // Solo miniatura de la canción; jamás la imagen del menú.
-    const bannerCancion = await prepararBannerTarjeta([
+    const bannerCancion = await conCancelacionReload(prepararBannerTarjeta([
       info?.thumbnail,
       ytId ? `https://i.ytimg.com/vi/${ytId[1]}/maxresdefault.jpg` : '',
       ytId ? `https://i.ytimg.com/vi/${ytId[1]}/hqdefault.jpg` : '',
-    ]).catch(() => null);
+    ]), signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
     const thumbBanner = bannerCancion?.buffer || null;
     if (thumbBanner) {
       try {
@@ -1141,18 +1197,19 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     let listo = null;
     for (let vez = 0; vez < 2 && !listo; vez += 1) {
       try {
-        const crudo = await bufferizarStream(intento.stream, 20 * 1024 * 1024, intento.bytesEsperados);
-        listo = await normalizarAudio(crudo, { voz, titulo: tituloFinal, artista: artistaAudio });
+        const crudo = await bufferizarStream(intento.stream, 20 * 1024 * 1024, intento.bytesEsperados, signal);
+        listo = await normalizarAudio(crudo, { voz, titulo: tituloFinal, artista: artistaAudio, signal });
       } catch (error) {
         // Un reintento si la descarga se cortó; si la fuente entrega
         // basura o supera el tope, repetir la carrera no ayuda.
         if (vez === 0 && /se cortó/.test(error.message)) {
-          intento = await fetchStreamFromApi({ url: target, type, document: false, fast: Boolean(knownTitle) });
+          intento = await fetchStreamFromApi({ url: target, type, document: false, fast: Boolean(knownTitle), signal, descargaId });
           continue;
         }
         throw error;
       }
     }
+    if (signal?.aborted) throw errorCancelacionReload();
     if (!voz) guardarCache(target, type, listo.buffer);
     guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
     const portada = await portadaPromise?.catch(() => null);
@@ -1198,6 +1255,9 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     })());
     fuente.pipe(tee).pipe(salida);
     tee.on('error', (e) => salida.destroy(e));
+    const alAbortarVideo = () => { try { stream.destroy?.(); } catch {} salida.destroy(errorCancelacionReload()); };
+    if (signal?.aborted) alAbortarVideo();
+    else signal?.addEventListener('abort', alAbortarVideo, { once: true });
     return sock.sendMessage(jid, {
       video: { stream: salida }, mimetype: 'video/mp4', caption,
     }, { quoted: message });
@@ -1412,6 +1472,17 @@ function esOwner(message) {
   return Boolean(message.key.fromMe) && config.pairingNumber === config.ownerNumber;
 }
 
+// Descarga suelta (pin, mega, drive, apk, imagen, dl archivo…):
+// registrada para que reload la cancele y no salga envío tardío.
+async function conDescargaRegistrada(fn) {
+  const registro = registrarDescargaActiva();
+  try {
+    return await conCancelacionReload(() => fn(registro.signal), registro.signal);
+  } finally {
+    registro.liberar();
+  }
+}
+
 export async function handleCommand(sock, message, getState) {
   // Entradas gigantes se recortan antes de procesar (anti cuelgues).
   const jid = message.key.remoteJid;
@@ -1425,7 +1496,7 @@ export async function handleCommand(sock, message, getState) {
       ytPendientes.delete(jid);
       const elegido = pendiente.results[n - 1];
       sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
-      await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+      await encolarDescarga(sock, jid, message, (signal, descargaId) => downloadCommand(sock, jid, message, { signal, descargaId,
         input: elegido.url, label: pendiente.tipo === 'audio' ? 'play' : 'mp4',
         type: pendiente.tipo || 'video',
       }));
@@ -1435,9 +1506,16 @@ export async function handleCommand(sock, message, getState) {
   }
   // Especiales siempre activos (aunque el chat esté OFF):
   // .ver / /ver y bot on / bot off (con o sin prefijo).
-  const especial = text.trim().toLowerCase();
+  const especialCrudo = text.trim();
+  const prefijosCfg = (config.prefixes?.length ? config.prefixes : [config.prefix])
+    .filter(Boolean).sort((a, b) => b.length - a.length);
+  const sinPrefijoEspecial = (() => {
+    const usadoEsp = prefijosCfg.find((x) => especialCrudo.startsWith(x));
+    return (usadoEsp ? especialCrudo.slice(usadoEsp.length) : especialCrudo).trim().toLowerCase();
+  })();
+  const especial = sinPrefijoEspecial;
   const replyEspecial = (content) => sock.sendMessage(jid, content, { quoted: message });
-  if (/^[./¢!#*+\-_~$%&?]?ver$/.test(especial)) {
+  if (/^[./¢!#*+\-_~$%&?€]?ver$/.test(especial) || especial === 'ver') {
     const sender = senderJidDe(message);
     const digitos = sender.split('@')[0].split(':')[0].replace(/\D/g, '');
     const esNumero = sender.endsWith('@s.whatsapp.net') && digitos;
@@ -1446,7 +1524,7 @@ export async function handleCommand(sock, message, getState) {
       : `👤 Tu ID de WhatsApp es:\n*${sender || 'desconocido'}*\n\nWhatsApp no mostró tu número en este chat (ID oculto). Prueba .ver en un chat privado.` });
     return true;
   }
-  const botMatch = especial.match(/^[./¢!#*+\-_~$%&?]?bot\s+(on|off)$/);
+  const botMatch = especial.match(/^[./¢!#*+\-_~$%&?€]?bot\s+(on|off)$/);
   if (botMatch) {
     const on = botMatch[1] === 'on';
     setBotOn(jid, on);
@@ -1455,8 +1533,18 @@ export async function handleCommand(sock, message, getState) {
       : '`Como lo supuse, sabores inutiles`' });
     return true;
   }
-  const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
-  const usado = prefijos.find((x) => text.startsWith(x));
+  const prefijos = prefijosCfg;
+  // Cualquier prefijo vale (símbolo €, emoji 🍨, letras, multi-char).
+  // Se prueba el más largo primero. Si el prefijo es de letras, solo
+  // cuenta si lo que sigue es un comando conocido: así "abrazo" no
+  // se interpreta como prefijo "a" + comando "brazo".
+  const usado = prefijos.find((x) => {
+    if (!text.startsWith(x)) return false;
+    if (!/[\p{L}\p{N}]/u.test(x)) return true;
+    const resto = text.slice(x.length).trimStart();
+    const primera = (resto.split(/\s+/)[0] || '').toLowerCase();
+    return !primera || ALL_SET().has(primera) || Boolean(ALIAS_TETO[primera]);
+  });
   if (!usado) {
     interpretado = interpretarCocardo(text);
     if (!interpretado) return false;
@@ -1655,7 +1743,7 @@ export async function handleCommand(sock, message, getState) {
       else if (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(link)) command = 'imagen';
       else if (/\.(zip|rar|7z|pdf|apk|mcpack|mcaddon|exe|docx?|xlsx?)(\?|$)/i.test(link)) {
         await reply({ text: '⬇️ Descargando archivo…' });
-        const archivo = await descargarArchivo(link, 100 * 1024 * 1024);
+        const archivo = await conDescargaRegistrada((signal) => descargarArchivo(link, 100 * 1024 * 1024, signal));
         const nombre = archivo.nombre || decodeURIComponent(link.split('/').pop().split('?')[0]) || 'archivo';
         await sock.sendMessage(jid, {
           document: archivo.buffer, mimetype: archivo.contentType || 'application/octet-stream',
@@ -1664,7 +1752,7 @@ export async function handleCommand(sock, message, getState) {
         return true;
       } else {
         // Cualquier otro sitio: extractor genérico (video/audio).
-        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+        await encolarDescarga(sock, jid, message, (signal, descargaId) => downloadCommand(sock, jid, message, { signal, descargaId,
           input: link, label: 'dl', type: 'video',
         }));
         return true;
@@ -1675,7 +1763,7 @@ export async function handleCommand(sock, message, getState) {
     // ¢ttsearch <nombre>: buscar 10 videos de TikTok, elegir y descargar.
     if (command === 'ttsearch' && input && !isUrl(input)) {
       await reply({ text: `🔎 Buscando en TikTok: *${input}*…` });
-      const videos = await tiktokBuscar(input, 10);
+      const videos = await conDescargaRegistrada(() => tiktokBuscar(input, 10));
       if (!videos.length) throw new Error(`No encontré TikToks de *${input}*. Prueba con otras palabras.`);
       ytPendientes.set(jid, {
         results: videos.map((v) => ({ url: v.url })), tipo: 'video',
@@ -1694,19 +1782,19 @@ export async function handleCommand(sock, message, getState) {
       const soloVideo = command === 'pinvideo';
       if (!input) throw new Error(`Escribe qué buscar o pega un link. Ejemplo: *${p}${command}* 67 hd`);
       if (isUrl(input)) {
-        const pin = await pinterestPin(input);
+        const pin = await conDescargaRegistrada(() => pinterestPin(input));
         if (soloVideo && pin.tipo !== 'video') {
           throw new Error(`Ese pin es una imagen, no un video. Prueba con *${p}pin* y el mismo link.`);
         }
         if (pin.tipo === 'video') {
-          const mp4 = await convertirVideoPin(pin);
+          const mp4 = await conDescargaRegistrada((signal) => convertirVideoPin(pin, signal));
           if (!mp4) throw new Error('No pude descargar ese video de Pinterest. Prueba de nuevo.');
           await sock.sendMessage(jid, {
             video: mp4, mimetype: 'video/mp4',
             caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
           }, { quoted: message });
         } else {
-          const archivo = await descargarArchivo(pin.mediaUrl);
+          const archivo = await conDescargaRegistrada((signal) => descargarArchivo(pin.mediaUrl, undefined, signal));
           await sock.sendMessage(jid, {
             image: archivo.buffer,
             caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
@@ -1719,8 +1807,8 @@ export async function handleCommand(sock, message, getState) {
       // hasta juntar 4 videos que sí bajen (algunos MP4 derivados dan
       // 403 y se cae al HLS; otros pueden fallar igual).
       const candidatos = soloVideo
-        ? await pinterestBuscarVideos(input, 12)
-        : (await pinterestBuscar(input, 8)).filter((r) => r.tipo === 'imagen');
+        ? await conDescargaRegistrada(() => pinterestBuscarVideos(input, 12))
+        : (await conDescargaRegistrada(() => pinterestBuscar(input, 8))).filter((r) => r.tipo === 'imagen');
       if (!candidatos.length) {
         throw new Error(`Pinterest no devolvió ${soloVideo ? 'videos' : 'imágenes'} para eso. Prueba con otra búsqueda.`);
       }
@@ -1742,7 +1830,7 @@ export async function handleCommand(sock, message, getState) {
           });
           continue;
         }
-        const mp4 = await convertirVideoPin(r).catch(() => null);
+        const mp4 = await conDescargaRegistrada((signal) => convertirVideoPin(r, signal)).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
         if (mp4) {
           cardsPin.push({
             videoBuffer: mp4,
@@ -1764,7 +1852,7 @@ export async function handleCommand(sock, message, getState) {
     // Botón Descargar de una tarjeta de Pinterest.
     if (command === 'pindl') {
       if (!input || !isUrl(input)) throw new Error('Ese botón ya no es válido, busca de nuevo con *' + p + 'pin*.');
-      const archivo = await descargarArchivo(input);
+      const archivo = await conDescargaRegistrada((signal) => descargarArchivo(input, undefined, signal));
       const esVideo = /\.mp4($|\?)/.test(input) || archivo.contentType.includes('video');
       await sock.sendMessage(jid, esVideo
         ? { video: archivo.buffer, mimetype: 'video/mp4', caption: `📌 🤖 ${config.botName}` }
@@ -1775,7 +1863,7 @@ export async function handleCommand(sock, message, getState) {
     // ¢fb <nombre>: 10 videos de Facebook en álbum para elegir.
     if ((command === 'fb' || command === 'facebook' || command === 'fbsearch') && input && !isUrl(input)) {
       await reply({ text: `🔎 Buscando en Facebook: *${input}*…` });
-      const videos = await facebookBuscar(input, 10);
+      const videos = await conDescargaRegistrada(() => facebookBuscar(input, 10));
       await enviarCarousel(sock, jid, {
         texto: `📘 Resultado de: *${input}*\nDesliza y toca *Descargar* en el video que quieras.`,
         cards: videos.map((v, i) => ({
@@ -1796,15 +1884,15 @@ export async function handleCommand(sock, message, getState) {
     if (command === 'imagen' || command === 'img' || command === 'image') {
       if (!input) throw new Error(`Ejemplo: *${p}imagen* goku ultra instinto`);
       if (isUrl(input)) {
-        const archivo = await descargarArchivo(input, 20 * 1024 * 1024);
+        const archivo = await conDescargaRegistrada((signal) => descargarArchivo(input, 20 * 1024 * 1024, signal));
         await sock.sendMessage(jid, { image: archivo.buffer, caption: `🖼️ 🤖 ${config.botName}` }, { quoted: message });
         return true;
       }
       await reply({ text: `🔎 Buscando imágenes: *${input}*…` });
-      const urls = await imagenesBuscar(input, 5);
+      const urls = await conDescargaRegistrada(() => imagenesBuscar(input, 5));
       const medias = [];
       for (const url of urls) {
-        const archivo = await descargarArchivo(url, 15 * 1024 * 1024).catch(() => null);
+        const archivo = await conDescargaRegistrada((signal) => descargarArchivo(url, 15 * 1024 * 1024, signal)).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
         if (archivo?.buffer?.length) medias.push({ tipo: 'image', buffer: archivo.buffer });
       }
       if (!medias.length) throw new Error('Encontré imágenes pero no pude descargarlas.');
@@ -1817,7 +1905,7 @@ export async function handleCommand(sock, message, getState) {
       const link = input.match(/https?:\/\/\S+/)?.[0];
       if (!link) throw new Error(`Ejemplo: *${p}mg* https://mega.nz/file/…`);
       await reply({ text: '⬇️ Descargando de MEGA…' });
-      const archivo = await descargarMega(link);
+      const archivo = await conDescargaRegistrada(() => descargarMega(link));
       await sock.sendMessage(jid, {
         document: archivo.buffer,
         mimetype: 'application/octet-stream',
@@ -1834,10 +1922,9 @@ export async function handleCommand(sock, message, getState) {
         || link.match(/[?&]id=([\w-]+)/)?.[1];
       if (!id) throw new Error(`Ejemplo: *${p}drive* https://drive.google.com/file/d/…`);
       await reply({ text: '⬇️ Descargando de Google Drive…' });
-      const archivo = await descargarArchivo(
+      const archivo = await conDescargaRegistrada((signal) => descargarArchivo(
         `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`,
-        100 * 1024 * 1024,
-      );
+        100 * 1024 * 1024, signal));
       if (archivo.contentType.includes('text/html')) {
         throw new Error('Ese archivo de Drive no es público o pide confirmación. Compártelo como "cualquiera con el link".');
       }
@@ -1853,13 +1940,13 @@ export async function handleCommand(sock, message, getState) {
     if (command === 'apk' || command === 'modapk') {
       if (!input) throw new Error(`Ejemplo: *${p}apk* whatsapp`);
       await reply({ text: `🔎 Buscando en Aptoide: *${input}*…` });
-      const apps = await aptoideBuscar(input);
+      const apps = await conDescargaRegistrada(() => aptoideBuscar(input));
       const app = apps[0];
       if (app.tamano > 100 * 1024 * 1024) {
         throw new Error(`*${app.nombre}* pesa ${(app.tamano / 1024 / 1024).toFixed(0)} MB, demasiado para enviarlo por WhatsApp desde el bot. Link directo: ${app.url}`);
       }
       await reply({ text: `⬇️ Descargando *${app.nombre}* v${app.version} (${(app.tamano / 1024 / 1024).toFixed(1)} MB)…` });
-      const archivo = await descargarArchivo(app.url, 100 * 1024 * 1024);
+      const archivo = await conDescargaRegistrada((signal) => descargarArchivo(app.url, 100 * 1024 * 1024, signal));
       await sock.sendMessage(jid, {
         document: archivo.buffer,
         mimetype: 'application/vnd.android.package-archive',
@@ -1875,16 +1962,16 @@ export async function handleCommand(sock, message, getState) {
       let pagina = isUrl(input) ? input : null;
       if (!pagina) {
         await reply({ text: `🔎 Buscando en MCPEDL: *${input}*…` });
-        const resultados = await mcpedlBuscar(input, 5);
+        const resultados = await conDescargaRegistrada(() => mcpedlBuscar(input, 5));
         pagina = resultados[0];
         await reply({ text: `🎮 Resultados:\n${resultados.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n\nDescargando el primero…` });
       }
-      const { titulo, archivos } = await mcpedlArchivos(pagina);
+      const { titulo, archivos } = await conDescargaRegistrada(() => mcpedlArchivos(pagina));
       if (!archivos.length) {
         throw new Error(`No encontré archivo descargable directo en esa página. Ábrela aquí: ${pagina}`);
       }
       for (const urlArchivo of archivos) {
-        const archivo = await descargarArchivo(urlArchivo, 100 * 1024 * 1024).catch(() => null);
+        const archivo = await conDescargaRegistrada((signal) => descargarArchivo(urlArchivo, 100 * 1024 * 1024, signal)).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
         if (!archivo) continue;
         const nombre = archivo.nombre || decodeURIComponent(urlArchivo.split('/').pop().split('?')[0]);
         await sock.sendMessage(jid, {
@@ -2052,8 +2139,12 @@ export async function handleCommand(sock, message, getState) {
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
       try {
-        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }), { silencioso: Boolean(spec.soloAudio) });
+        await encolarDescarga(sock, jid, message, (signal, descargaId) => downloadCommand(sock, jid, message, { signal, descargaId, input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }), { silencioso: Boolean(spec.soloAudio) });
       } catch (error) {
+        // Cancelada por reload: silencio total, NO arrancar el
+        // respaldo de SoundCloud (antes reload "no cancelaba" porque
+        // esta rama lanzaba otra descarga enseguida).
+        if (esCancelacionReload(error)) throw error;
         // Respaldo: si ninguna fuente entregó el audio, la misma
         // canción desde SoundCloud. Solo por NOMBRE (como antes): con
         // un link no hay qué buscar en SoundCloud, error claro.
@@ -2064,10 +2155,11 @@ export async function handleCommand(sock, message, getState) {
         }
         if (!spec.soloAudio) await reply({ text: '⚠️ YouTube no entregó el audio, lo busco en SoundCloud…' });
         try {
-          await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+          await encolarDescarga(sock, jid, message, (signal, descargaId) => downloadCommand(sock, jid, message, { signal, descargaId,
             input, label: 'sc', type: 'audio', voz: Boolean(spec.voz), soloAudio: Boolean(spec.soloAudio),
           }), { silencioso: Boolean(spec.soloAudio) });
-        } catch {
+        } catch (errorSc) {
+          if (esCancelacionReload(errorSc)) throw errorSc;
           throw new Error(`YouTube no entregó el audio y SoundCloud tampoco encontró esa canción. Prueba con otro nombre o con *${p}sc* <nombre>.`);
         }
       }
@@ -2076,7 +2168,7 @@ export async function handleCommand(sock, message, getState) {
 
     switch (command) {
       case 'ayuda': {
-        let buscado = sinAcentos(input.toLowerCase().replace(/^¢/, '').trim().split(/\s+/)[0] || '');
+        let buscado = sinAcentos(prefijosCfg.reduce((t, x) => (t.startsWith(x) ? t.slice(x.length) : t), input.trim()).trim().toLowerCase().split(/\s+/)[0] || '');
         const ALIAS_AYUDA = { ...ALIAS_TETO, s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu', misrecordatorios: 'recordatorios' };
         if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
@@ -2221,7 +2313,7 @@ export async function handleCommand(sock, message, getState) {
       case 'otravez': {
         const ultima = historial[0];
         if (!ultima) throw new Error('Todavía no hay descargas para repetir.');
-        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
+        await encolarDescarga(sock, jid, message, (signal, descargaId) => downloadCommand(sock, jid, message, { signal, descargaId,
           input: ultima.url, label: ultima.type === 'audio' ? 'play' : 'dl',
           type: ultima.type === 'audio' ? 'audio' : 'video', sinTarjeta: true,
         }));
@@ -2482,11 +2574,14 @@ export async function handleCommand(sock, message, getState) {
       case 'prefix': {
         const lista = input.split(',').map((x) => x.trim()).filter(Boolean);
         if (!lista.length) {
-          await reply({ text: `⌨️ Prefijos actuales: *${(config.prefixes || [config.prefix]).join(' , ')}*\nCámbialos con *${config.prefix}setprefix* !,#,* (varios separados por coma)` });
+          await reply({ text: `⌨️ Prefijos actuales: *${(config.prefixes || [config.prefix]).join(' , ')}*\nCámbialos con *${config.prefix}setprefix* € (cualquier símbolo, emoji o letras; varios separados por coma)` });
           break;
         }
-        if (lista.some((x) => !/^[!#*+.\/\-_~$%&?¢]$/.test(x))) {
-          throw new Error('Elige símbolos separados por coma: ! # * + . / - _ ~ $ % & ? ¢');
+        // Cualquier cosa: símbolos (€ ¢ #), emoji (🍨), letras o
+        // multi-char (abc). Solo no vale vacío, espacios ni comas
+        // (la coma separa varios) y tope sano de largo.
+        if (lista.some((x) => x.length > 16 || /\s/.test(x))) {
+          throw new Error('Elige prefijos sin espacios, separados por coma. Ej: € o 🍨 o abc o !,#,*');
         }
         config.prefixes = [...new Set(lista)];
         config.prefix = config.prefixes[0];

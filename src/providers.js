@@ -18,6 +18,7 @@
 import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
+import { registrarProcesoDescarga } from './descargas.js';
 import {
   assertPublicUrl, fetchPublico, openStream, openTikTokFast,
   esTikTok, YOUTUBE_CLIENT_SETS,
@@ -30,12 +31,12 @@ const DOWNLOAD_KEYS = [
 
 // Timeouts cortos por etapa: una fuente colgada no frena a las demás
 // ni se queda con sockets abiertos hasta el deadline global.
-const API_JSON_MS = 12_000; // JSON de proveedor público
-const COBALT_API_MS = 20_000; // POST a Cobalt (crea el túnel)
-const PROCESO_API_MS = 25_000; // AlyaCore / ES-DEATH (procesan)
-const INVIDIOUS_META_MS = 8_000;
-const MEDIA_HEADERS_MS = 10_000; // hasta que llegan los headers
-const PRIMER_BYTE_MS = 10_000; // desde headers hasta el primer chunk
+const API_JSON_MS = 8_000; // JSON de proveedor público
+const COBALT_API_MS = 12_000; // POST a Cobalt (crea el túnel)
+const PROCESO_API_MS = 15_000; // AlyaCore / ES-DEATH (procesan)
+const INVIDIOUS_META_MS = 6_000;
+const MEDIA_HEADERS_MS = 8_000; // hasta que llegan los headers
+const PRIMER_BYTE_MS = 8_000; // desde headers hasta el primer chunk
 const YTDLP_PRIMER_BYTE_MS = 45_000; // yt-dlp extrae antes de emitir
 const DEADLINE_MS = 90_000;
 // Vigilancia del stream GANADOR: ganar la carrera no alcanza, tiene que
@@ -49,8 +50,10 @@ const STREAM_TOTAL_MS = 150_000;
 
 // Circuit breaker por fuente: 3 fallos seguidos -> 10 min sin lanzarla.
 // Evita gastar sockets/CPU en proveedores muertos en cada /play.
-const CB_FALLOS = 3;
-const CB_COOLDOWN_MS = 10 * 60_000;
+// Agresivo (pedido velocidad 2027-01-02): 2 fallos seguidos -> 5 min
+// fuera. Antes 3 fallos/10 min dejaba fuentes muertas en cada play.
+const CB_FALLOS = 2;
+const CB_COOLDOWN_MS = 5 * 60_000;
 const cbEstado = new Map(); // nombre -> { fallos, hasta }
 export function fuenteEnCooldown(nombre, ahora = Date.now()) {
   const e = cbEstado.get(nombre);
@@ -815,6 +818,7 @@ async function abrirMergeInvidious({ name, video, audio }, { maxBytes, title, si
     '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
     '-f', 'mp4', 'pipe:1',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  registrarProcesoDescarga(ffmpeg);
   ffmpeg.stderr.on('data', () => {});
   ffmpeg.stdout.on('error', () => {});
   const opened = {
@@ -1079,10 +1083,14 @@ export async function descargarBufferConReintento(url, {
       type, signal, maxBytes, deadlineMs, excluir,
     });
     if (!winner) return { buffer: null, winner: null, failures, intentos: intento };
+    const alAbortarBuffer = () => { try { winner.kill?.(); } catch {} try { winner.stream.destroy?.(); } catch {} };
+    if (signal?.aborted) alAbortarBuffer();
+    else signal?.addEventListener('abort', alAbortarBuffer, { once: true });
     try {
       const partes = [];
       let total = 0;
       for await (const chunk of winner.stream) {
+        if (signal?.aborted) throw new Error('cancelado');
         total += chunk.length;
         if (maxBytes && total > maxBytes) {
           winner.kill?.();
@@ -1093,6 +1101,7 @@ export async function descargarBufferConReintento(url, {
       if (total < 10_000) throw new Error('archivo demasiado chico, probablemente incompleto');
       return { buffer: Buffer.concat(partes), winner, failures, intentos: intento };
     } catch (error) {
+      signal?.removeEventListener('abort', alAbortarBuffer);
       winner.kill?.();
       ultimoFallo = error;
       if (signal?.aborted || /supera el límite/.test(error.message)) throw error;

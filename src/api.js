@@ -189,7 +189,7 @@ document.getElementById('guardar').addEventListener('click', async () => {
       : asDocument ? config.maxDocumentMb : config.maxDownloadMb;
     const cancelacion = new AbortController();
     // Registrada para que *reload corte también esta descarga.
-    const liberarDescarga = registrarControladorDescarga(cancelacion);
+    const liberarDescarga = registrarControladorDescarga(cancelacion, String(req.headers['x-descarga-id'] || '') || undefined);
     res.on('close', liberarDescarga);
     cancelacion.signal.addEventListener('abort', () => {
       // Si ya se estaba streameando, cortar la respuesta: el cliente

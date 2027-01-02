@@ -304,10 +304,10 @@ export async function pinterestPin(urlOriginal) {
 }
 
 /** Descarga un archivo público con tope de tamaño (para enviarlo). */
-export async function descargarArchivo(url, maxBytes = 30 * 1024 * 1024) {
+export async function descargarArchivo(url, maxBytes = 30 * 1024 * 1024, signal) {
   const res = await fetchPublico(url, {
     headers: { 'user-agent': UA_MOVIL, referer: 'https://www.tiktok.com/' },
-    signal: AbortSignal.timeout(60_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
   });
   if (!res.ok || !res.body) throw new Error(`No se pudo descargar (${res.status}).`);
   const chunks = [];

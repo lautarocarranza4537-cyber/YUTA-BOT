@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { Readable } from 'node:stream';
 import { config } from './config.js';
+import { registrarProcesoDescarga } from './descargas.js';
 
 // YouTube ya no entrega formatos progresivos (audio+video juntos) en
 // los clientes que pasan el anti-bot: solo pistas DASH separadas
@@ -125,6 +126,7 @@ function baseArgs(clients = config.ytdlpPlayerClients) {
 function runYtdlpJson(args, timeoutMs = 45_000) {
   return new Promise((resolve, reject) => {
     const child = spawn(config.ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    registrarProcesoDescarga(child);
     let out = '';
     let err = '';
     let settled = false;
@@ -444,6 +446,7 @@ export async function openYouTubeAudioFast(rawUrl) {
       '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
       '-vn', '-codec:a', 'copy', '-f', 'ogg', 'pipe:1',
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
+    registrarProcesoDescarga(ffmpeg);
     ranged.stream.pipe(ffmpeg.stdin);
     ffmpeg.stdin.on('error', () => {});
     ffmpeg.stderr.on('data', () => {});
@@ -709,6 +712,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
     [...baseArgs(clients), '-f', format, '-o', '-', url],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
+  registrarProcesoDescarga(ytdlp);
 
   let stderr = '';
   ytdlp.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
@@ -757,6 +761,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
       ffmpeg.stdin.on('error', () => {});
       ffmpeg.stderr.on('data', () => {});
       ffmpeg.stdout.on('error', () => {});
+      registrarProcesoDescarga(ffmpeg);
       ffmpeg.stdout.pipe(passthrough);
       if (head.length) ffmpeg.stdin.write(head);
       ytdlp.stdout.pipe(ffmpeg.stdin);
@@ -788,6 +793,7 @@ export function openStream(rawUrl, { type = 'video', clients } = {}) {
     ffmpeg.stdin.on('error', () => {});
     ffmpeg.stderr.on('data', () => {});
     ffmpeg.stdout.on('error', () => {});
+    registrarProcesoDescarga(ffmpeg);
     ffmpeg.stdout.pipe(passthrough);
     ytdlp.stdout.pipe(ffmpeg.stdin);
     ytdlp.stdout.once('error', () => passthrough.destroy());
