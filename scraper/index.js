@@ -252,6 +252,11 @@ button{width:100%;padding:15px;border:0;border-radius:10px;background:#00a884;co
 <button id="guardar" type="button">Actualizar cookies</button>
 <p id="estado"></p>
 <script>
+const claveUrl = new URLSearchParams(window.location.search).get('clave');
+if (claveUrl) {
+  document.getElementById('clave').value = claveUrl;
+  document.getElementById('cookies').focus();
+}
 document.getElementById('guardar').addEventListener('click', async () => {
   const estado = document.getElementById('estado');
   estado.textContent = 'Guardando…';
