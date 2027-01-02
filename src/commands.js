@@ -15,7 +15,7 @@ import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner }
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
 import { V4_COMMANDS, preguntarIA, recordarCancion, ultimasCanciones, recargarEstadoV4 } from './commands-v4.js';
-import { resolverJidTelefono, textoMencion } from './jid.js';
+import { resolverJidTelefono, textoMencion, remitenteDe } from './jid.js';
 import { V5_COMMANDS } from './commands-v5.js';
 import { V6_COMMANDS } from './commands-v6.js';
 import { V7_COMMANDS } from './commands-v7.js';
@@ -47,6 +47,7 @@ import {
 import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
 import { BAILEYS_COMMANDS } from './commands-baileys.js';
+import { CANAL_COMMANDS } from './commands-canal.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
@@ -1351,6 +1352,7 @@ export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(V13_COMMANDS),
   ...Object.keys(TETO_COMMANDS),
   ...Object.keys(BAILEYS_COMMANDS),
+  ...Object.keys(CANAL_COMMANDS),
   ...Object.keys(ALIAS_TETO),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
@@ -1459,6 +1461,8 @@ const OWNER_ONLY = new Set([
   'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia',
   'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe',
   'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto',
+  // Canal de WhatsApp: personal de Jonathan, solo su número/ID.
+  'aggcanal', 'canal', 'enviar',
 ]);
 function senderJidDe(message) {
   // fromMe: el remitente es la cuenta vinculada, no el interlocutor
@@ -1472,6 +1476,21 @@ function esOwner(message) {
   const digitos = senderJidDe(message).split('@')[0].split(':')[0].replace(/\D/g, '');
   if (digitos && digitos === config.ownerNumber) return true;
   // Si el bot corre en el número del owner, fromMe es el owner.
+  return Boolean(message.key.fromMe) && config.pairingNumber === config.ownerNumber;
+}
+// Owner estricto para comandos sensibles/personales: remitente
+// resuelto a número telefónico (incluye LID vía *Alt y mapeo
+// LID->PN, y fromMe en privado/grupo vía cuenta vinculada) comparado
+// contra el owner configurado. Sin resolución, no es owner.
+async function esOwnerEstricto(sock, message) {
+  const { jid: remitente, alt } = remitenteDe(message, sock);
+  const telefono = await resolverJidTelefono(remitente, {
+    alt, sock, message, esRemitente: true,
+  }).catch(() => null);
+  const digitos = (telefono || '').split('@')[0].replace(/\D/g, '');
+  if (digitos) return digitos === config.ownerNumber;
+  // fromMe sin sock.user resoluble: solo si la cuenta vinculada
+  // configurada es la del owner.
   return Boolean(message.key.fromMe) && config.pairingNumber === config.ownerNumber;
 }
 
@@ -1573,7 +1592,7 @@ export async function handleCommand(sock, message, getState) {
   // arriba y jugadas UNO 1v1 activas por privado.
   if (!isBotOn(jid) && !esComandoUnoActivo(message)) return false;
   try { registrarActividadXp(jid, senderJidDe(message)); } catch {}
-  if (OWNER_ONLY.has(command) && !esOwner(message)) {
+  if (OWNER_ONLY.has(command) && !(await esOwnerEstricto(sock, message))) {
     await reply({ text: '🔒 Ese comando es solo del owner.' });
     return true;
   }
@@ -1589,6 +1608,13 @@ export async function handleCommand(sock, message, getState) {
     sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
     if (BAILEYS_COMMANDS[command]) {
       await BAILEYS_COMMANDS[command]({ sock, jid, message, input, reply, isGroup });
+      return true;
+    }
+    if (CANAL_COMMANDS[command]) {
+      await CANAL_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+      });
       return true;
     }
     if (V4_COMMANDS[command]) {
@@ -2228,6 +2254,9 @@ export async function handleCommand(sock, message, getState) {
           owner: 'Tarjeta de contacto del owner.',
           tagall: 'Menciona a todos en el grupo (solo grupos).',
           encuesta: 'Encuesta en el grupo. Ej: *' + p + 'encuesta* ¿Pizza o empanadas? | Pizza | Empanadas',
+          aggcanal: 'Guardar tu canal de WhatsApp (solo owner). Ej: *' + p + 'aggcanal* https://whatsapp.com/channel/XXXX',
+          canal: 'Ver el canal de WhatsApp guardado (solo owner).',
+          enviar: 'Publica en tu canal (solo owner): citá un audio/sticker/imagen/video y escribí *' + p + 'enviar*, o *' + p + 'enviar* <texto>. El audio va como nota de voz.',
         };
         const existe = ALL_SET().has(buscado);
         await reply({ text: DESCRIPCIONES[buscado]

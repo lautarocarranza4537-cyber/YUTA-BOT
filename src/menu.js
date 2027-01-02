@@ -35,6 +35,8 @@ export const CATEGORIAS = [
     ['evento <título> | <fecha>', 'Evento de WhatsApp con Voy/No voy.'],
     ['fijar', 'Fija el mensaje citado por 7 días.'],
     ['copiar <texto>', 'Botón para copiar texto o link.'],
+    ['aggcanal <link> • canal', 'Guardar/ver tu canal de WhatsApp (solo owner).'],
+    ['enviar', 'Publica en tu canal la media citada o texto (solo owner).'],
   ]],
   ['Buscadores', 'Comandos para realizar búsquedas en distintas plataformas.', [
     ['tiktoksearch • tiktoks', 'Buscador de videos de TikTok.'],
