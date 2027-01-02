@@ -1449,7 +1449,7 @@ export async function handleCommand(sock, message, getState) {
     setBotOn(jid, on);
     await replyEspecial({ text: on
       ? '`Pensé que habían mejores sabores para mí heladería, pero bueno que va`'
-      : `🌙 *${config.botName}* apagado en este chat. Enciéndelo con *bot on*.` });
+      : '`Como lo supuse, sabores inutiles`' });
     return true;
   }
   const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
