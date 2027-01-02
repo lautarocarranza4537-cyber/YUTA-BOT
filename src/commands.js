@@ -646,8 +646,9 @@ function prepararPortada(thumbUrl) {
 // la miniatura si viene en WebP o JPEG pesado (la cruda de YouTube
 // puede ser WebP o un maxres de ~150 KB) y deja el banner en blanco,
 // como se vio en la captura de Jonathan. El banner del menú funciona
-// porque es un JPEG de ~60 KB. Acá se convierte siempre a JPEG
-// liviano (<100 KB) con escalera de tamaño/calidad; si nada válido
+// porque es un JPEG de 1280px y ~60 KB. Acá se convierte siempre
+// a ese mismo perfil (JPEG ancho, <100 KB) con escalera de
+// tamaño/calidad; si nada válido
 // sale, se devuelve null y la tarjeta va sin banner, nunca en blanco.
 const bannerTarjetaCache = new Map();
 function prepararBannerTarjeta(thumbUrl) {
@@ -659,7 +660,7 @@ function prepararBannerTarjeta(thumbUrl) {
       if (!res.ok) return null;
       const raw = Buffer.from(await res.arrayBuffer());
       if (!raw.length || raw.length > 5 * 1024 * 1024) return null;
-      for (const [ancho, calidad] of [[640, 5], [560, 7], [480, 8], [360, 10]]) {
+      for (const [ancho, calidad] of [[1280, 7], [1024, 6], [854, 5], [640, 5], [480, 8]]) {
         const jpg = await ffmpegPipe(raw, [
           '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
           '-frames:v', '1', '-vf', `scale=${ancho}:-2`, '-q:v', String(calidad),
