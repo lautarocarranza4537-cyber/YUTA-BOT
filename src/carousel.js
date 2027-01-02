@@ -27,7 +27,7 @@ async function subirVideo(sock, prepareWAMessageMedia, card) {
  * El id de botón respuesta es un comando sin prefijo (ej "dl <url>"),
  * que commands.js ejecuta al tocarlo.
  */
-export async function enviarCarousel(sock, jid, { texto, cards }) {
+export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carousel', textoEnFallback = true }) {
   const validas = cards.filter((c) => c.imageUrl || c.videoBuffer || c.videoUrl).slice(0, 10);
   if (!validas.length) throw new Error('Sin tarjetas para enviar.');
   try {
@@ -86,10 +86,20 @@ export async function enviarCarousel(sock, jid, { texto, cards }) {
       {},
     );
     await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+    globalThis.__cocardoCarouselDiag = {
+      comando, ok: true, tarjetas: tarjetas.length, error: null,
+      at: new Date().toISOString(),
+    };
+    console.log(`[carousel] ${comando} ok, ${tarjetas.length} tarjetas`);
     return 'carousel';
   } catch (error) {
-    console.log(`[carousel] falló (${error.message}), envío como álbum`);
-    await sock.sendMessage(jid, { text: texto });
+    console.log(`[carousel] falló (${error.message}), envío seguido`);
+    globalThis.__cocardoCarouselDiag = {
+      comando, ok: false, tarjetas: validas.length,
+      error: String(error.message || error).slice(0, 200),
+      at: new Date().toISOString(),
+    };
+    if (textoEnFallback) await sock.sendMessage(jid, { text: texto });
     for (const card of validas) {
       const botones = (card.botones || [])
         .map((b) => (b.url ? `🔗 ${b.texto}: ${b.url}` : `👉 ${b.texto}: escribe *${config.prefix}${b.id}*`))

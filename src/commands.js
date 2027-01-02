@@ -1747,6 +1747,10 @@ export async function handleCommand(sock, message, getState) {
       await enviarCarousel(sock, jid, {
         texto: `✦ Resultado de: ${input}\n☆ Pinterest HD - Búsquedas ☆`,
         cards: cardsPin,
+        comando: soloVideo ? 'pinvideo' : 'pin',
+        // Sin mensaje de resultado/álbum: solo el carrusel, o en
+        // fallback las imágenes/videos con su link.
+        textoEnFallback: false,
       });
       return true;
     }
@@ -2081,7 +2085,7 @@ export async function handleCommand(sock, message, getState) {
           tiktok: 'Descarga un TikTok: *' + p + 'tt* <link>. Para buscar por nombre: *' + p + 'ttsearch* goku edit',
           sp: 'Spotify: *' + p + 'sp* <link o nombre> (portada e info de Spotify)',
           sc: 'SoundCloud: *' + p + 'sc* <link o nombre> (más rápido que play)',
-          pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 20 imágenes en álbum deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
+          pin: 'Pinterest: *' + p + 'pin* <búsqueda> trae 4 imágenes en carrusel deslizable; *' + p + 'pin* <link> descarga ese pin (imagen o video)',
           instagram: 'Descarga un reel/post de Instagram. Ej: *' + p + 'instagram* <link>',
           mediafire: 'Descarga un archivo de MediaFire. Ej: *' + p + 'mf* <link> (también *' + p + 'mediafire*)',
           ytsearch: 'Busca en YouTube por número y eliges cuál descargar. Ej: *' + p + 'ytsearch* goku edit',
