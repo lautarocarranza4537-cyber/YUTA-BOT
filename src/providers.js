@@ -429,7 +429,9 @@ export function raceMediaSources(fuentes, {
       signal?.removeEventListener('abort', alAbortarExterno);
       const ms = Date.now() - inicio;
       // Diagnóstico para /health: última descarga, ganador y tiempo.
-      globalThis.__cocardoDescargaDiag = {
+      // Las carreras internas silenciosas (Invidious/proveedores) NO lo
+      // pisan: antes una interna sin fallos dejaba fallos:[] segundos:0.
+      if (!silencioso) globalThis.__cocardoDescargaDiag = {
         etiqueta, ganador: ganador?.provider || null,
         segundos: Math.round(ms / 100) / 10,
         fallos: fallos.map((f) => f.name),
@@ -520,6 +522,9 @@ export function raceMediaSources(fuentes, {
     };
 
     for (const fuente of fuentes) agregar(fuente.name, fuente.run);
+    if (!fuentes.length && !expand) {
+      fallos.push({ name: 'carrera', error: 'sin fuentes disponibles (excluidas o en cooldown)', ms: 0 });
+    }
 
     if (expand) {
       Promise.resolve()
@@ -545,16 +550,22 @@ export async function openCobaltStream(url, { type, signal, maxBytes } = {}) {
   const base = (process.env.COBALT_API_URL || 'https://api.cobalt.liubquanti.click').replace(/\/$/, '');
   const res = await fetch(`${base}/`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    headers: {
+      'content-type': 'application/json', accept: 'application/json',
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    },
+    // Cobalt v11: downloadMode válido es auto/audio/mute. Con 'video'
+    // el relay respondía invalid_body en TODAS las sub-instancias y
+    // IG/FB/X caían siempre (verificado 2027-01-02); auto+720 entrega.
     body: JSON.stringify({
       url,
-      downloadMode: type === 'audio' ? 'audio' : 'video',
-      ...(type === 'audio' ? { audioFormat: 'mp3' } : { videoQuality: '480' }),
+      downloadMode: type === 'audio' ? 'audio' : 'auto',
+      ...(type === 'audio' ? { audioFormat: 'mp3' } : { videoQuality: '720' }),
     }),
     signal: combinar(signal, COBALT_API_MS),
   });
   const datos = await res.json().catch(() => null);
-  if (!res.ok || !datos) throw new Error(`cobalt HTTP ${res.status}`);
+  if (!res.ok || !datos) throw new Error(`cobalt HTTP ${res.status}${datos?.error?.code ? ` (${datos.error.code})` : ''}`);
   const downloadUrl = (datos.status === 'tunnel' || datos.status === 'redirect')
     ? datos.url
     : datos.status === 'picker' ? datos.picker?.[0]?.url : null;
@@ -564,6 +575,9 @@ export async function openCobaltStream(url, { type, signal, maxBytes } = {}) {
   const title = String(datos.filename || '').replace(/\.[a-z0-9]{2,5}$/i, '');
   return abrirMediaValidada(downloadUrl, {
     type, maxBytes, provider: 'cobalt', title, signal,
+    // La CDN de Instagram tardó >6 s en headers (medido 2027-01-02):
+    // con el tope genérico Cobalt entregaba y lo rechazábamos igual.
+    headersMs: 15_000, primerByteMs: 15_000,
   });
 }
 
@@ -964,6 +978,8 @@ export function scraperUrls() {
     // HOKAS gratis (cupo liberado 2026-12-31): uptime 12 h renovable
     // desde el panel con verificación; si vence, la carrera lo saltea.
     'https://cocardo-scraper-2b6a55.subp.tr',
+    'https://jonathan-scraper.bot-keep.xyz',
+    'https://cocardo-bot.enzonic.dev',
   ];
   const vistas = new Set();
   const urls = [];
@@ -1055,6 +1071,63 @@ async function openTiktokStream(url, { type, signal, maxBytes } = {}) {
   });
 }
 
+// ------------------------------------------- redes directas (FB/X)
+
+// Facebook público vía embed oficial: la página del plugin trae
+// sd_src/hd_src firmados sin login. Se prefiere sd (h264; hd suele
+// venir AV1 y WhatsApp lo rechaza). Verificado 2027-01-02 con reel.
+export async function openFacebookStream(url, { type, signal, maxBytes } = {}) {
+  if (type !== 'video') throw new Error('facebook solo video');
+  const embed = `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url)}`;
+  const res = await fetch(embed, {
+    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' },
+    signal: combinar(signal, 12_000),
+  });
+  if (!res.ok) throw new Error(`facebook embed HTTP ${res.status}`);
+  const html = (await res.text()).slice(0, 3 * 1024 * 1024);
+  const buscar = (clave) => {
+    const m = html.match(new RegExp(`"${clave}":"([^"]+)"`));
+    if (!m) return '';
+    try { return JSON.parse(`"${m[1]}"`); } catch { return m[1].replace(/\\\//g, '/'); }
+  };
+  const media = buscar('sd_src') || buscar('hd_src') || buscar('playable_url');
+  if (!media) throw new Error('facebook embed sin video (¿privado o login?)');
+  return abrirMediaValidada(media, {
+    type, maxBytes, provider: 'facebook-embed', title: '', signal,
+    headers: { referer: 'https://www.facebook.com/' },
+  });
+}
+
+// X público vía FxTwitter: devuelve variantes MP4 directas de
+// video.twimg.com. Se elige la mayor ≤720p (tope WhatsApp/RAM).
+export async function openXStream(url, { type, signal, maxBytes } = {}) {
+  if (type !== 'video') throw new Error('x solo video');
+  const id = String(url).match(/status\/(\d+)/)?.[1];
+  if (!id) throw new Error('x sin id de post');
+  const res = await fetch(`https://api.fxtwitter.com/status/${id}`, {
+    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', accept: 'application/json' },
+    signal: combinar(signal, 12_000),
+  });
+  const datos = await res.json().catch(() => null);
+  if (!res.ok || !datos?.tweet) throw new Error(`fxtwitter HTTP ${res.status}`);
+  const videos = (datos.tweet.media?.all || []).filter((m) => m.type === 'video' || m.type === 'gif');
+  const variantes = videos.flatMap((v) => (v.formats || [])
+    .filter((f) => f.container === 'mp4' && f.url)
+    .map((f) => ({ url: f.url, bitrate: f.bitrate || 0 })));
+  if (!variantes.length && videos[0]?.url) variantes.push({ url: videos[0].url, bitrate: 0 });
+  if (!variantes.length) throw new Error('x sin video en el post');
+  variantes.sort((a, b) => a.bitrate - b.bitrate);
+  const elegida = variantes.filter((v) => v.bitrate <= 2_500_000).pop() || variantes[0];
+  return abrirMediaValidada(elegida.url, {
+    type, maxBytes, provider: 'x-fxtwitter',
+    title: String(datos.tweet.text || '').slice(0, 120), signal,
+  });
+}
+
+const esFacebook = (url) => /(^|\.)(facebook\.com|fb\.watch)$/.test(safeHost(url));
+const esX = (url) => /(^|\.)(x\.com|twitter\.com)$/.test(safeHost(url));
+function safeHost(url) { try { return new URL(url).hostname; } catch { return ''; } }
+
 // ------------------------------------------------------ cadena completa
 
 /**
@@ -1110,24 +1183,47 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
   if (esTikTok(url)) {
     fuentes.push({ name: 'tiktok-tikwm', run: (s) => openTiktokStream(url, { ...opts, signal: s }) });
   }
+  if (type === 'video' && esFacebook(url)) {
+    fuentes.push({ name: 'facebook-embed', run: (s) => openFacebookStream(url, { ...opts, signal: s }) });
+  }
+  if (type === 'video' && esX(url)) {
+    fuentes.push({ name: 'x-fxtwitter', run: (s) => openXStream(url, { ...opts, signal: s }) });
+  }
   fuentes.push({ name: 'yt-dlp', run: (s) => openYtdlpStream(url, { ...opts, signal: s }) });
 
   // Fuera las excluidas (reintento tras estancamiento) y las que están
   // en cooldown del circuit breaker. Cada resultado alimenta el breaker.
-  const hostDe = (n) => String(n).split(':').pop();
-  const hostsExcluidos = new Set([...excluir].map(hostDe));
-  const utiles = fuentes
-    .filter((f) => !excluir.has(f.name) && !hostsExcluidos.has(hostDe(f.name)) && !fuenteEnCooldown(f.name))
+  // Nombre base de una fuente: invidious-proxy:host e invidious:host
+  // son la misma; scraper:host:source es scraper:host. Antes se
+  // comparaba el último segmento y excluir scraper:host:invidious
+  // podía tumbar fuentes ajenas.
+  const baseDe = (n) => {
+    const p = String(n).split(':');
+    if (p[0] === 'invidious' || p[0] === 'invidious-proxy' || p[0] === 'invidious-meta') return `invidious:${p[1] || ''}`;
+    if (p[0] === 'scraper') return `scraper:${p[1] || ''}`;
+    return String(n);
+  };
+  const basesExcluidas = new Set([...excluir].map(baseDe));
+  const noExcluidas = fuentes.filter((f) => !basesExcluidas.has(baseDe(f.name)));
+  // El circuit breaker nunca deja la carrera vacía: si TODAS están en
+  // cooldown (2 fallos previos por red), se corre igual en half-open.
+  // Antes: utiles=[] -> error instantáneo con fallos:[] segundos:0.
+  // Breaker por red destino: que Cobalt falle en YouTube no lo deja
+  // fuera para Instagram (antes el cooldown era global por fuente).
+  const red = safeHost(url).replace(/^www\./, '') || 'media';
+  const claveCb = (n) => `${red}|${n}`;
+  const sinCooldown = noExcluidas.filter((f) => !fuenteEnCooldown(claveCb(f.name)));
+  const utiles = (sinCooldown.length ? sinCooldown : noExcluidas)
     .map((f) => ({
       name: f.name,
       run: async (s2) => {
         try {
           const r = await f.run(s2);
-          if (r) registrarResultadoFuente(f.name, true);
-          else registrarResultadoFuente(f.name, false);
+          if (r) registrarResultadoFuente(claveCb(f.name), true);
+          else registrarResultadoFuente(claveCb(f.name), false);
           return r;
         } catch (error) {
-          if (!s2.aborted) registrarResultadoFuente(f.name, false);
+          if (!s2.aborted) registrarResultadoFuente(claveCb(f.name), false);
           throw error;
         }
       },

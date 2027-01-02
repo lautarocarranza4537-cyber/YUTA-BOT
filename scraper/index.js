@@ -105,7 +105,7 @@ function ytDlpStream(url, type) {
     if (!tieneYtDlp) return resolve(null);
     const args = ['--no-playlist', '--no-warnings', '--no-progress',
       '--impersonate', 'chrome', '--socket-timeout', '15', '--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=tv_embedded,mediaconnect,mweb,tv',
-      '-f', type === 'audio' ? 'bestaudio[ext=m4a]/bestaudio' : 'best[height<=720][ext=mp4]/best[height<=720]',
+      '-f', type === 'audio' ? 'bestaudio[ext=m4a]/bestaudio/best' : 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best',
       '-o', '-', url];
     const cookies = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt';
     try { if (fs.existsSync(cookies)) args.push('--cookies', cookies); } catch {}
@@ -115,7 +115,8 @@ function ytDlpStream(url, type) {
         '--extractor-args', 'youtube:player_client=tv_embedded,mediaconnect,mweb,tv;fetch_pot=always');
     }
     const child = spawn(YTDLP_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stderr.resume(); // sin consumir, >64KB de stderr bloquea al hijo
+    let errTail = '';
+    child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-600); });
     let listo = false;
     const timer = setTimeout(() => { if (!listo) { child.kill('SIGKILL'); resolve(null); } }, 45_000);
     child.stdout.once('data', (chunk) => {
@@ -124,7 +125,7 @@ function ytDlpStream(url, type) {
       resolve({ stream: child.stdout, source: 'yt-dlp', child });
     });
     child.on('error', () => { clearTimeout(timer); if (!listo) resolve(null); });
-    child.on('close', () => { clearTimeout(timer); if (!listo) resolve(null); });
+    child.on('close', () => { clearTimeout(timer); if (!listo) { if (errTail.trim()) console.log('[yt-dlp]', errTail.trim().split('\n').pop().slice(0, 200)); resolve(null); } });
   });
 }
 
