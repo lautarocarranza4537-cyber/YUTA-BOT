@@ -10,116 +10,227 @@ function horaArgentina() {
 }
 function uptime() {
   const s = Math.floor(process.uptime());
-  return `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+  const d = Math.floor(s / 86400);
+  const h = Math.floor(s % 86400 / 3600);
+  const m = Math.floor(s % 3600 / 60);
+  const seg = s % 60;
+  return d ? `${d}d ${h}h ${m}m` : `${h}h ${m}m ${seg}s`;
 }
 
-// Menú único con resumen corto de para qué sirve cada comando.
-// Se manda como texto (no caption) para que WhatsApp no lo corte.
-export function menuText(state = 'conectado') {
-  const c = (cmd, desc) => `ᰔᩚ *${p}${cmd}* > ✦ ${desc}`;
-  return `Hola! Soy *${config.botName}* 🌴 ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ᴄᴏᴍᴀɴᴅᴏs
-╭┈ ↷
-│✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${config.ownerName}
-│ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}
-│✧ Comandos » +1010 · ✎ Prefijo » *${p}*
-╰─────────────────
-• :･ﾟ⊹˚• \`『 Descargas 』\` •˚⊹:･ﾟ•
-${c('play <nombre|link>', 'música de YouTube en MP3 con portada')}
-${c('play5 <nombre>', 'top 5 resultados para elegir')}
-${c('playaudio <nombre>', 'canción como nota de voz')}
-${c('mp4 <nombre|link>', 'video de YouTube')}
-${c('sp <nombre|link>', 'canción con tarjeta de Spotify')}
-${c('sc <nombre|link>', 'canción de SoundCloud')}
-${c('dl <link>', 'descarga global de cualquier sitio')}
-${c('tt <link>', 'video de TikTok sin marca')}
-${c('ig <link>', 'reel o post de Instagram')}
-${c('fb <link>', 'video de Facebook')}
-${c('x <link>', 'video de X/Twitter')}
-${c('mf <link>', 'archivo de MediaFire')}
-${c('mg <link>', 'archivo de MEGA')}
-${c('drive <link>', 'archivo de Google Drive')}
-${c('ytsearch <nombre>', 'busca en YouTube y elegís por número')}
-${c('ttsearch <nombre>', 'busca en TikTok y elegís por número')}
-${c('apk <nombre>', 'descarga una app Android')}
-${c('mcpedl <nombre>', 'addons y mapas de Minecraft PE')}
-${c('imagen <nombre>', 'álbum de imágenes de la búsqueda')}
-${c('letra <canción>', 'letra de una canción')}
-${c('shazam', 'reconoce la canción de un video citado')}
-${c('historial', 'tus últimas descargas')}
-${c('otravez', 'repite la última descarga al instante')}
-${c('ultimas', 'últimas canciones que pediste')}
-• :･ﾟ⊹˚• \`『 Stickers e IA 』\` •˚⊹:･ﾟ•
-${c('sticker', 'sticker de la imagen/video citado (atajo ¢s)')}
-${c('saud', 'sticker con audio del video citado')}
-${c('ttsticker <link>', 'stickers de comentarios de un TikTok')}
-${c('pin <nombre|link>', '4 imágenes de Pinterest en álbum')}
-${c('pinvideo <nombre|link>', '4 videos de Pinterest en álbum')}
-${c('hd', 'mejora la imagen citada o el video a 60 fps')}
-${c('hug · kiss · punch · angry · sad', '+100 reacciones GIF citando o con @')}
-${c('imagina <texto>', 'genera una imagen con IA')}
-${c('voz <texto>', 'nota de voz con tu texto')}
-${c('sinfondo', 'quita el fondo de la imagen citada')}
-${c('musicaia <texto>', 'genera música con IA')}
-${c('upscale', 'agranda la imagen citada x2/x4')}
-${c('editar <texto>', 'edita la imagen citada con IA')}
-${c('personaje <nombre>', 'habla como Gojo, Yuta, Luffy y más')}
-${c('reconocer', 'la IA describe la imagen citada')}
-${c('ocr', 'saca el texto de la imagen citada')}
-${c('transcribir', 'pasa un audio citado a texto')}
-${c('setbanner', 'cambia la foto del menú (cita imagen/GIF)')}
-• :･ﾟ⊹˚• \`『 Juegos y Colección 』\` •˚⊹:･ﾟ•
-${c('roll · claim · harem', 'colección de personajes anime')}
-${c('ppt', 'piedra, papel o tijera contra el bot')}
-${c('ahorcado', 'adivina la palabra letra a letra')}
-${c('tateti', 'ta-te-ti contra el bot')}
-${c('slot', 'tragamonedas de emojis')}
-${c('uno · gd · snakeio · viborita', 'juegos HTML descargables')}
-${c('tetris · pacman · flappy · buscaminas · 2048', 'clásicos HTML descargables')}
-${c('ajedrez · damas · tresenraya · memoria', 'juegos de mesa HTML')}
-${c('rompecabezas · pinball · carreras · naves', 'más juegos HTML')}
-${c('sudoku · sopadeletras', 'juegos de lógica HTML')}
-${c('ascensor', 'terror HTML: cerrá a las anomalías hasta el piso 48')}
-${c('uno @usuario', 'UNO 1v1 con cartas por privado')}
-${c('unocarta <n> · unorobar', 'jugar o robar en tu UNO 1v1')}
-${c('numerooculto · quizgrupo · versus', 'juegos para el grupo')}
-${c('historialoca · carrera · cazatesoro', 'más juegos de grupo')}
-${c('palabrasecreta · verdadofake · emojiquiz', 'adivinanzas para el grupo')}
-• :･ﾟ⊹˚• \`『 Herramientas 』\` •˚⊹:･ﾟ•
-${c('ia <pregunta>', 'habla con la IA de Cocardo')}
-${c('clima <ciudad>', 'clima actual y pronóstico')}
-${c('dolar', 'cotización del dólar en Argentina')}
-${c('noticias · titulares', 'titulares del momento')}
-${c('wiki <tema>', 'resumen de Wikipedia')}
-${c('recordar <tiempo> <texto>', 'recordatorio que sobrevive reinicios')}
-${c('recordatorios · notas', 'tus recordatorios y notas guardadas')}
-${c('ayuda <comando>', 'para qué sirve un comando, con ejemplo')}
-${c('backup', 'respaldo de tus datos del bot')}
-${c('botinfo · ping · salud', 'estado y velocidad del bot')}
-${c('qr <texto>', 'genera un código QR')}
-${c('contraseña', 'genera una contraseña segura')}
-${c('temporizador <tiempo>', 'cuenta regresiva con aviso')}
-${c('traducir <texto>', 'traduce a otro idioma')}
-${c('velocidad', 'test de velocidad del servidor')}
-${c('pokemon · anime · manga', 'fichas de Pokémon, anime y manga')}
-${c('futbol · deportes', 'resultados y noticias deportivas')}
-${c('wallpaper <nombre>', 'fondos de pantalla en álbum')}
-${c('trivia · horoscopo · frase', 'preguntas, horóscopo y frases')}
-${c('reload', 'reinicia la conexión de WhatsApp')}
-${c('pfp @usuario', 'foto de perfil de alguien')}
-${c('suertedeldia · horamundial', 'tu suerte de hoy y la hora en el mundo')}
-${c('tareas · armarequipos', 'lista de tareas y equipos al azar')}
-${c('glitch · vaporwave · uwu · textoneon', 'estilos de texto')}
-${c('pomodoro · ideavideo · perfilanime', 'enfoque, ideas y perfil anime')}
-${c('encuestaflash · memoriaemojis · horaen', 'encuestas y utilidades rápidas')}
-ᰔᩚ *+500 conversores y calculadoras* > ✦ unidades, monedas, fechas y más (probá *${p}ayuda* <comando>)
-• :･ﾟ⊹˚• \`『 Grupos 』\` •˚⊹:･ﾟ•
-ᰔᩚ *bot on · bot off* > ✦ prende/apaga el bot en este chat
-ᰔᩚ *.ver* > ✦ tu número/ID de WhatsApp
-${c('tagall', 'menciona a todos en el grupo')}
-${c('admins', 'lista los administradores')}
-${c('close', 'cierra o abre el grupo (admins)')}
-${c('encuesta <pregunta>', 'encuesta con opciones en el grupo')}
-✿ Ej: *${p}play* lofi · o sin prefijo: *cocardo descarga lofi*`;
+// Categorías del menú (estilo teto, adaptado a Cocardo): cada entrada
+// es [comandos con alias, descripción]. Se listan los comandos
+// principales; el resto (conversores, reacciones, juegos HTML) se
+// busca con ayuda <comando> y se avisa explícito al final.
+const CATEGORIAS = [
+  ['Info-Bot', 'Comandos para ver estado e información del Bot.', [
+    ['help • menu', 'Ver la lista de comandos del Bot.'],
+    ['creador • owner', 'Contacto del creador del Bot.'],
+    ['status • estado • botinfo • infobot', 'Ver el estado e información completa del Bot.'],
+    ['p • ping', 'Ver la velocidad de respuesta del Bot.'],
+    ['sug • newcommand', 'Sugiere un nuevo comando.'],
+    ['reporte • reportar', 'Reporta alguna falla o problema del Bot.'],
+    ['ayuda <comando>', 'Para qué sirve un comando, con ejemplo.'],
+    ['salud', 'Salud del servidor en vivo.'],
+  ]],
+  ['Buscadores', 'Comandos para realizar búsquedas en distintas plataformas.', [
+    ['tiktoksearch • tiktoks', 'Buscador de videos de TikTok.'],
+    ['ytsearch • yts', 'Realiza búsquedas de YouTube.'],
+    ['ttsearch', 'Busca en TikTok y elegís por número.'],
+    ['githubsearch', 'Buscador de usuarios de GitHub.'],
+    ['pin • pinterest', 'Buscador de imágenes de Pinterest (4 en álbum).'],
+    ['pinvideo • pinvid', 'Buscador de videos de Pinterest (4 en álbum).'],
+    ['imagen • image', 'Buscador de imágenes.'],
+    ['anime • animeinfo', 'Buscador de información de anime/manga.'],
+    ['manga • pokemon', 'Fichas de manga y Pokémon.'],
+    ['npmjs', 'Buscador de npmjs.'],
+    ['mfsearch • mediafiresearch', 'Buscador de archivos en MediaFire.'],
+    ['wiki', 'Resumen de Wikipedia.'],
+    ['wallpaper', 'Fondos de pantalla en álbum.'],
+  ]],
+  ['Descargas', 'Comandos de descargas para varios archivos.', [
+    ['dl • aio', 'Descargador universal (YT, TK, FB, IG, Spotify...).'],
+    ['play • play2', 'Descarga música de YouTube en MP3 con portada.'],
+    ['play5', 'Top 5 resultados para elegir.'],
+    ['playaudio', 'Canción como nota de voz.'],
+    ['mp4 • ytmp4', 'Descarga video de YouTube.'],
+    ['ytmp3', 'Descarga música de YouTube mediante url.'],
+    ['tiktok • tt', 'Descarga videos de TikTok sin marca.'],
+    ['tikaudio • ttaudio', 'Descargar el MP3 de un video de TikTok.'],
+    ['tiktokrandom • ttrandom', 'Descarga un video aleatorio de TikTok.'],
+    ['mediafire • mf', 'Descargar un archivo de MediaFire.'],
+    ['mega • mg', 'Descargar un archivo de MEGA.'],
+    ['gdrive • drive', 'Descargar archivos por Google Drive.'],
+    ['fb • facebook', 'Descarga videos de Facebook.'],
+    ['twitter • x', 'Descargar un video de Twitter/X.'],
+    ['ig • instagram', 'Descarga contenido de Instagram.'],
+    ['sc • soundcloud', 'Descargar música de SoundCloud.'],
+    ['spotify • sp', 'Canción con tarjeta de Spotify.'],
+    ['gitclone', 'Descarga un repositorio de GitHub en ZIP.'],
+    ['apk • modapk', 'Descarga un apk de Aptoide.'],
+    ['mcpedl', 'Mods/addons de Minecraft Bedrock.'],
+    ['historial • otravez • ultimas', 'Tus descargas recientes y repetir la última.'],
+  ]],
+  ['Stickers', 'Comandos para creaciones de stickers etc.', [
+    ['sticker • s', 'Crea stickers de imagen/video (álbum incluido).'],
+    ['saud • saudio • stickeraudio', 'Crea stickers con audio (hasta 20s).'],
+    ['ttsticker', 'Stickers de comentarios de un TikTok.'],
+    ['setmeta • delmeta', 'Establece tu pack y autor para los stickers.'],
+    ['wm', 'Cambia el pack/autor de un sticker citado.'],
+    ['qc', 'Crea stickers con texto estilo cita.'],
+    ['brat • ttp • attp', 'Crea stickers con texto (attp animado).'],
+    ['emojimix', 'Fusiona 2 emojis para crear un sticker.'],
+    ['toimg • img', 'Convierte stickers en imagen.'],
+    ['pfp • getpic', 'Obtén la foto de perfil de un usuario.'],
+    ['setbanner', 'Cambia la foto del menú (cita imagen/GIF).'],
+  ]],
+  ['Herramientas', 'Comandos de herramientas con muchas funciones.', [
+    ['ia', 'Habla con la IA de Cocardo.'],
+    ['imagina', 'Genera una imagen con IA.'],
+    ['editar • aibanana', 'Edita la imagen citada con IA.'],
+    ['hd • enhance • remini', 'Mejora la calidad de una imagen o video.'],
+    ['sinfondo • removebg', 'Quitar el fondo a una imagen.'],
+    ['upscale', 'Agranda la imagen citada x2/x4.'],
+    ['reconocer • ocr • transcribir', 'IA que describe, lee texto y transcribe audios.'],
+    ['voz • musicaia', 'Nota de voz y música generada con IA.'],
+    ['personaje', 'Habla como Gojo, Luffy y más.'],
+    ['calcular • cal', 'Calcular ecuaciones.'],
+    ['clima • tiempo', 'Ver el clima de una ciudad.'],
+    ['horario', 'Ver el horario global de los países.'],
+    ['dolar • noticias • titulares', 'Cotización y titulares del momento.'],
+    ['futbol • deportes', 'Resultados y noticias deportivas.'],
+    ['letra', 'Cambia la fuente de las letras.'],
+    ['lyrics • lyric', 'Ver la letra de una canción.'],
+    ['shazam • whatmusic', 'Descubre el nombre de canciones o vídeos.'],
+    ['fake • fakereply', 'Crea un mensaje falso de broma de un usuario.'],
+    ['sendvoice • sendptt', 'Reenviar un audio como nota de voz.'],
+    ['ss • ssweb', 'Ver el estado de una página web.'],
+    ['length • tamaño', 'Cambia el tamaño de imágenes y vídeos.'],
+    ['say • decir', 'Repetir un mensaje.'],
+    ['todoc', 'Crea documentos de audio, imágenes y vídeos.'],
+    ['qr • contraseña • temporizador', 'QR, contraseñas seguras y cuenta regresiva.'],
+    ['traducir • velocidad', 'Traduce textos y test de velocidad.'],
+    ['recordar • recordatorios • notas', 'Recordatorios y notas que sobreviven reinicios.'],
+    ['backup • restaurar', 'Respaldo de tus datos del bot.'],
+    ['reload', 'Recarga el bot sin cerrar la sesión (cancela descargas).'],
+  ]],
+  ['Perfil', 'Comandos de perfil para ver y configurar tu estado.', [
+    ['profile • perfilcocardo', 'Muestra tu perfil de usuario.'],
+    ['level • lvl', 'Ver tu nivel y experiencia actual.'],
+    ['lb • lboard', 'Top de usuarios con más experiencia y nivel.'],
+    ['marry • divorce', 'Propón matrimonio o divórciate.'],
+    ['setgenre • delgenre', 'Establece o borra tu género en el perfil.'],
+    ['setbirth • delbirth', 'Establece o borra tu fecha de nacimiento.'],
+    ['setdescription • deldescription', 'Establece o borra tu descripción.'],
+    ['confesar • confesiones', 'Confiesa algo de manera anónima.'],
+  ]],
+  ['Grupos', 'Comandos de grupos para una mejor gestión de ellos.', [
+    ['bot on • bot off', 'Prende/apaga el bot en este chat.'],
+    ['config', 'Ver opciones de configuración de grupos.'],
+    ['tag • hidetag • tagall • invocar', 'Envia un mensaje mencionando a todos.'],
+    ['gp • infogrupo • grupo', 'Ver la información del grupo.'],
+    ['linea • listonline', 'Miembros y admins del grupo.'],
+    ['setwelcome • setbye', 'Mensaje de bienvenida/despedida personalizado.'],
+    ['link', 'El bot envia el link del grupo.'],
+    ['admins • admin', 'Mencionar a los admins para solicitar ayuda.'],
+    ['restablecer • revoke', 'Restablecer el enlace del grupo.'],
+    ['grupo abrir • grupo cerrar', 'Abre o cierra el grupo (solo owner).'],
+    ['kick', 'Elimina un usuario de un grupo.'],
+    ['add • añadir • agregar', 'Invita a un usuario a tu grupo.'],
+    ['promote • demote', 'Dar o quitar administrador.'],
+    ['gpbanner • groupimg', 'Cambiar la imagen del grupo.'],
+    ['gpname • groupname', 'Cambiar el nombre del grupo.'],
+    ['gpdesc • groupdesc', 'Cambiar la descripción del grupo.'],
+    ['advertir • warn • unwarn • advlist', 'Advertencias a usuarios.'],
+    ['mute • unmute', 'Silenciar o desilenciar un usuario (registro).'],
+    ['encuesta • poll', 'Crea una encuesta.'],
+    ['delete • del', 'Elimina mensajes citados.'],
+    ['fantasmas • kickfantasmas', 'Lista de inactivos y sacarlos (con confirmación).'],
+    ['unbanchat', 'Desbanear el Bot del chat o grupo.'],
+  ]],
+  ['Juegos', 'Comandos de juegos para jugar con tus amigos.', [
+    ['amistad • amigorandom', 'Hacer amigos con un juego.'],
+    ['chiste • consejo • facto • frase', 'Chistes, consejos, factos y frases.'],
+    ['formarpareja • formarpareja5 • formartrio', 'Forma parejas y tríos del grupo.'],
+    ['iq • personalidad • ship • pareja', 'IQ, personalidad y compatibilidad.'],
+    ['meme • morse • nombreninja', 'Memes, código morse y nombre ninja.'],
+    ['piropo • pregunta', 'Piropos y respuestas del oráculo.'],
+    ['sorteo • top', 'Sorteos y tops de personas.'],
+    ['ahorcado • genio • mates • matematicas', 'Adivinanzas y matemáticas.'],
+    ['ppt • pvp • suit', 'Piedra, papel o tijeras contra el bot o un rival.'],
+    ['sopa • buscarpalabra', 'Sopa de letras.'],
+    ['ttt • delttt', 'Tres en raya contra Cocardo.'],
+    ['tateti • slot • trivia', 'Ta-te-ti, tragamonedas y trivia.'],
+    ['uno • gd • snakeio • viborita', 'Juegos HTML descargables.'],
+    ['tetris • pacman • flappy • buscaminas • 2048', 'Clásicos HTML descargables.'],
+    ['ajedrez • damas • memoria • sudoku', 'Juegos de mesa y lógica HTML.'],
+    ['ascensor', 'Terror HTML: cerrá a las anomalías hasta el piso 48.'],
+    ['uno @usuario', 'UNO 1v1 con cartas por privado.'],
+  ]],
+  ['Anime', 'Comandos de reacciones de anime.', [
+    ['hug • abrazar', 'Dar un abrazo.'],
+    ['kiss • muak • besar', 'Dar un beso.'],
+    ['punch • golpear • slap • bofetada', 'Golpes de broma con GIF.'],
+    ['angry • enojado • sad • triste • cry • llorar', 'Emociones con GIF.'],
+    ['dance • bailar • sing • cantar • laugh • reír', 'Diversión con GIF.'],
+    ['pat • acariciar • cuddle • acurrucar', 'Cariño con GIF.'],
+    ['+100 reacciones más', 'En inglés y español, citando o con @.'],
+  ]],
+  ['Colección', 'Comandos de colección de personajes.', [
+    ['roll • rollwaifu • rw', 'Personaje anime aleatorio.'],
+    ['claim • reclamar', 'Reclamar un personaje.'],
+    ['harem • waifus', 'Ver tus personajes reclamados.'],
+    ['charimage • wimage', 'Imagen aleatoria de un personaje.'],
+    ['charinfo • winfo', 'Información de un personaje.'],
+    ['gachainfo • ginfo', 'Información de tu colección.'],
+    ['slist • serielist', 'Series de la colección.'],
+    ['setclaimmsg • setfav • delfav', 'Mensaje de claim y favorito.'],
+  ]],
+];
+
+// Menú único estilo teto, en UN mensaje con banner en vista previa
+// grande (lo adjunta commands.js). Cacheado: solo se regenera si
+// cambia estado, prefijo, nombre, total o el minuto de uptime.
+let cacheMenu = { clave: '', texto: '' };
+export function menuText(state = 'conectado', opts = {}) {
+  const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
+  const usado = opts.usado || config.prefix;
+  const total = opts.total || null;
+  const clave = [state, usado, prefijos.join(','), config.botName, total,
+    Math.floor(process.uptime() / 60), opts.mencion || ''].join('|');
+  if (cacheMenu.clave === clave) return cacheMenu.texto;
+  const nombreCorto = String(config.botName || 'Cocardo').split(/\s+/)[0];
+  const dueno = String(config.ownerName || 'Jonathan').split('|')[0].trim();
+  const listados = CATEGORIAS.reduce((n, [, , cmds]) => n + cmds.length, 0);
+  const lineas = [
+    `Hola! ${opts.mencion ? `${opts.mencion} ` : ''}Soy *${nombreCorto}*, ( Bot personal ), ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ᴄᴏᴍᴀɴᴅᴏs`,
+    '╭┈ ↷',
+    `│✐ 𝓓𝓮𝓿𝓮𝓵𝓸𝓹𝓮𝓭 𝓫𝔂 ${dueno}`,
+    `│ⴵ Activado » ${uptime()} · ${state} · ${horaArgentina()}`,
+    ...(total ? [`│✧ Comandos » ${total}`] : []),
+    `│✎ Prefijo usado » *${usado}*`,
+    `│✎ Prefijos » ${prefijos.join(' , ')}`,
+    '╰─────────────────',
+    '',
+  ];
+  for (const [categoria, descripcion, comandos] of CATEGORIAS) {
+    lineas.push(`• :･ﾟ⊹˚• \`『 ${categoria} 』\` •˚⊹:･ﾟ•`);
+    lineas.push(`❍ ${descripcion}`);
+    for (const [cmds, desc] of comandos) {
+      const conPrefijo = cmds.split(' • ')
+        .map((c) => (c.startsWith('+') || c.startsWith('bot ') ? c : `${p}${c}`)).join(' • ');
+      lineas.push(`ᰔᩚ *${conPrefijo}*`);
+      lineas.push(`> ✦ ${desc}`);
+    }
+    lineas.push('');
+  }
+  if (total && total > listados) {
+    lineas.push(`ᰔᩚ *Y ${total - listados} comandos más*`);
+    lineas.push(`> ✦ Conversores, calculadoras, reacciones y juegos: buscalos con *${p}ayuda* <comando>`);
+  }
+  lineas.push(`✿ Ej: *${p}play* lofi · o sin prefijo: *cocardo descarga lofi*`);
+  const texto = lineas.join('\n');
+  cacheMenu = { clave, texto };
+  return texto;
 }
 
 export function botInfoText(state, prefijoUsado) {

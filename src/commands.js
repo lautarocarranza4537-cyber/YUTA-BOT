@@ -43,6 +43,7 @@ import {
   descargasActivas, esCancelacionReload,
 } from './descargas.js';
 import { esComandoUnoActivo } from './uno-chat.js';
+import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
@@ -1265,7 +1266,10 @@ const DOWNLOAD_COMMANDS = {
 
 let _allCommands = null;
 let _allCommandsSet = null;
+let _sinAcentosMap = null;
 const ALL_SET = () => _allCommandsSet ??= new Set(ALL_COMMANDS());
+const SIN_ACENTOS_MAP = () => _sinAcentosMap ??= new Map(
+  ALL_COMMANDS().map((c) => [c.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), c]));
 export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(DOWNLOAD_COMMANDS),
   ...Object.keys(EXTRA_COMMANDS),
@@ -1280,6 +1284,8 @@ export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(V11_COMMANDS),
   ...Object.keys(V12_COMMANDS),
   ...Object.keys(V13_COMMANDS),
+  ...Object.keys(TETO_COMMANDS),
+  ...Object.keys(ALIAS_TETO),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pinvideo', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
@@ -1381,7 +1387,8 @@ const OWNER_ONLY = new Set([
   'setprefix', 'prefix', 'setname', 'setbanner', 'reload', 'reiniciar',
   'backup', 'restaurar', 'limpiarcache', 'close', 'open', 'kick',
   'promote', 'demote', 'tagall', 'tag', 'hidetag', 'del', 'delete',
-  'advertir', 'mute', 'unmute', 'setwelcome',
+  'advertir', 'mute', 'unmute', 'setwelcome', 'add', 'añadir', 'agregar',
+  'restablecer', 'revoke', 'kickfantasmas', 'gpbanner', 'groupimg',
   'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo',
   'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia',
   'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe',
@@ -1455,9 +1462,11 @@ export async function handleCommand(sock, message, getState) {
   let command = (rawCommand || '').toLowerCase();
   const sinAcentos = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (command && !ALL_SET().has(command)) {
-    const equivalente = ALL_COMMANDS().find((c) => sinAcentos(c) === sinAcentos(command));
+    const equivalente = SIN_ACENTOS_MAP().get(sinAcentos(command));
     if (equivalente) command = equivalente;
   }
+  // Alias estilo teto -> comando Cocardo existente.
+  if (ALIAS_TETO[command]) command = ALIAS_TETO[command];
   const input = rest.join(' ').trim();
   const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
   const isGroup = jid.endsWith('@g.us');
@@ -1465,12 +1474,13 @@ export async function handleCommand(sock, message, getState) {
   // Gate por chat: OFF (default) = silencio, salvo especiales de
   // arriba y jugadas UNO 1v1 activas por privado.
   if (!isBotOn(jid) && !esComandoUnoActivo(message)) return false;
+  try { registrarActividadXp(jid, senderJidDe(message)); } catch {}
   if (OWNER_ONLY.has(command) && !esOwner(message)) {
     await reply({ text: '🔒 Ese comando es solo del owner.' });
     return true;
   }
 
-  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia', 'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe', 'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto', 'wallpaper', 'fondo', 'wallhaven', 'fondoanime'].includes(command)
+  const liberarPesado = ['hd', 'saud', 'stickeraudio', 'sa', 'sticker', 's', 'ttsticker', 'ttstickers', 'imagina', 'imagine', 'iaimagen', 'sinfondo', 'removebg', 'quitarfondo', 'musicaia', 'musicai', 'cancionia', 'upscale', 'mejorar', 'hdia', 'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe', 'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto', 'wallpaper', 'fondo', 'wallhaven', 'fondoanime', 'qc', 'brat', 'ttp', 'attp', 'emojimix', 'tikaudio', 'ttaudio', 'gitclone', 'tiktokrandom', 'ttrandom', 'length', 'tamaño', 'sendvoice', 'sendptt'].includes(command)
     ? await turnoPesado() : null;
   try {
     if (!command) {
@@ -1595,6 +1605,20 @@ export async function handleCommand(sock, message, getState) {
         downloadQuotedMedia, ffmpegFromBuffer,
         mentions: getContext(message).mentionedJid || [],
         mentionedJidAlt: getContext(message).mentionedJidAlt || [],
+      });
+      return true;
+    }
+
+    if (TETO_COMMANDS[command]) {
+      const contextoTeto = getContext(message);
+      await TETO_COMMANDS[command]({
+        sock, jid, message, input, reply, isGroup,
+        downloadQuotedMedia, ffmpegFromBuffer,
+        mentions: contextoTeto.mentionedJid || [],
+        senderJid: senderJidDe(message),
+        esOwner: esOwner(message),
+        quotedText: contextoTeto.quotedMessage?.conversation
+          || contextoTeto.quotedMessage?.extendedTextMessage?.text || '',
       });
       return true;
     }
@@ -2028,7 +2052,7 @@ export async function handleCommand(sock, message, getState) {
     switch (command) {
       case 'ayuda': {
         let buscado = sinAcentos(input.toLowerCase().replace(/^¢/, '').trim().split(/\s+/)[0] || '');
-        const ALIAS_AYUDA = { s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu', misrecordatorios: 'recordatorios' };
+        const ALIAS_AYUDA = { ...ALIAS_TETO, s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu', misrecordatorios: 'recordatorios' };
         if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
           await reply({ text: `📋 Escribe *${p}menu* para ver el menú.\nEjemplo: *${p}ayuda* play` });
@@ -2097,8 +2121,15 @@ export async function handleCommand(sock, message, getState) {
         // que va como texto con el banner en vista previa grande.
         // El MP3 sigue aparte, como pidió Jonathan.
         const thumb = getBannerThumbnail();
+        const senderMenu = senderJidDe(message);
+        const digitosMenu = senderMenu.split('@')[0].split(':')[0].replace(/\D/g, '');
         await reply({
-          text: menuText(getState()),
+          text: menuText(getState(), {
+            total: ALL_COMMANDS().length,
+            usado: usado || config.prefix,
+            mencion: digitosMenu ? `@${digitosMenu}` : '',
+          }),
+          ...(digitosMenu ? { mentions: [senderMenu] } : {}),
           ...(thumb ? {
             contextInfo: {
               externalAdReply: {
