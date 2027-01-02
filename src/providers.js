@@ -423,6 +423,13 @@ export function raceMediaSources(fuentes, {
       clearTimeout(timerDeadline);
       signal?.removeEventListener('abort', alAbortarExterno);
       const ms = Date.now() - inicio;
+      // Diagnóstico para /health: última descarga, ganador y tiempo.
+      globalThis.__cocardoDescargaDiag = {
+        etiqueta, ganador: ganador?.provider || null,
+        segundos: Math.round(ms / 100) / 10,
+        fallos: fallos.map((f) => f.name),
+        at: new Date().toISOString(),
+      };
       if (ganador) {
         log(`🏁 Descarga ${etiqueta} ganador: ${ganador.provider} en ${(ms / 1000).toFixed(1)}s`
           + ` · fallos previos: ${resumenFallos()} · canceladas: ${canceladas}`);
