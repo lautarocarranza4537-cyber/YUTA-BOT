@@ -48,6 +48,7 @@ import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
 import { BAILEYS_COMMANDS } from './commands-baileys.js';
 import { CANAL_COMMANDS, contextoDescargaCanal } from './commands-canal.js';
+import { camposNotaVoz } from './ondas.js';
 import { esChunkMediaValido } from './providers.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
@@ -277,7 +278,7 @@ async function normalizarAudio(buffer, { voz = false, titulo = '', artista = '',
   const ogg = await ffmpegFromBuffer(buffer, formato, (input) => [
     '-hide_banner', '-loglevel', 'error', '-xerror', '-i', input, '-vn',
     ...(voz ? ['-ac', '1', '-ar', '48000'] : []),
-    '-codec:a', 'libopus', '-b:a', voz ? '64k' : '96k', '-compression_level', '0',
+    '-codec:a', 'libopus', '-b:a', '96k', '-compression_level', '0',
     ...(titulo ? ['-metadata', `title=${titulo.slice(0, 200)}`] : []),
     ...(artista ? ['-metadata', `artist=${artista.slice(0, 200)}`] : []),
     '-f', 'ogg', 'pipe:1',
@@ -1036,9 +1037,11 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
             '-f', 'ogg', 'pipe:1',
           ], 60_000, undefined, signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
           if (ogg?.length) {
+            const { _ondas, ...notaVoz } = await camposNotaVoz(ogg);
             await sock.sendMessage(jid, {
               audio: ogg,
               mimetype: 'audio/ogg; codecs=opus',
+              ...notaVoz,
               fileName: safeFilename(pub.audioTitulo || 'tiktok-audio', 'ogg'),
             });
           }
@@ -1083,10 +1086,12 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
         if (!enviada) await sock.sendMessage(jid, { text: caption }, { quoted: message });
       }
       const portada = await Promise.race([portadaPromise?.catch(() => null) ?? Promise.resolve(null), new Promise((r) => setTimeout(() => r(null), 1_500))]);
-      const listo = await normalizarAudio(cacheado, { voz, titulo: tituloAudio, artista: artistaAudio, signal });
+      const listo = await normalizarAudio(cacheado, { voz: true, titulo: tituloAudio, artista: artistaAudio, signal });
+      const { _ondas, ...notaVoz } = await camposNotaVoz(listo.buffer, meta?.seconds || found?.duration || 0);
+      if (meta?.waveform?.length === 64 && !notaVoz.waveform) notaVoz.waveform = Uint8Array.from(meta.waveform);
       return sock.sendMessage(jid, {
         audio: listo.buffer, mimetype: listo.mimetype,
-        ...(voz ? { ptt: true } : {}),
+        ...notaVoz,
         fileName: safeFilename(tituloAudio || 'audio', listo.ext),
         ...(portada ? { jpegThumbnail: portada } : {}),
       }, { quoted: message });
@@ -1229,7 +1234,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     for (let vez = 0; vez < 2 && !listo; vez += 1) {
       try {
         const crudo = await bufferizarStream(intento.stream, 20 * 1024 * 1024, intento.bytesEsperados, signal);
-        listo = await normalizarAudio(crudo, { voz, titulo: tituloFinal, artista: artistaAudio, signal });
+        listo = await normalizarAudio(crudo, { voz: true, titulo: tituloFinal, artista: artistaAudio, signal });
       } catch (error) {
         // Un reintento si la descarga se cortó; si la fuente entrega
         // basura o supera el tope, repetir la carrera no ayuda.
@@ -1243,15 +1248,20 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     if (signal?.aborted) throw errorCancelacionReload();
     // Caché en segundo plano: escribir ~MB y podar el directorio era
     // sincrónico ANTES de enviar y frenaba el audio ya listo.
+    const { _ondas, ...notaVoz } = await camposNotaVoz(listo.buffer, found?.duration || 0);
     const bufferCache = listo.buffer;
     setImmediate(() => {
-      if (!voz) guardarCache(target, type, bufferCache);
-      guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
+      guardarCache(target, type, bufferCache);
+      guardarMetaCache(target, type, {
+        titulo: tituloFinal, artista: artistaAudio, thumbUrl,
+        seconds: notaVoz.seconds || 0,
+        waveform: notaVoz.waveform ? [...notaVoz.waveform] : [],
+      });
     });
     const portada = await Promise.race([portadaPromise?.catch(() => null) ?? Promise.resolve(null), new Promise((r) => setTimeout(() => r(null), 1_500))]);
     return sock.sendMessage(jid, {
       audio: listo.buffer, mimetype: listo.mimetype,
-      ...(voz ? { ptt: true } : {}),
+      ...notaVoz,
       fileName: safeFilename(tituloFinal || filename.replace(/\.[^.]+$/, ''), listo.ext),
       ...(portada ? { jpegThumbnail: portada } : {}),
     }, { quoted: message });
@@ -1306,7 +1316,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     return sock.sendMessage(jid, {
       audio: { stream },
       mimetype: 'audio/ogg; codecs=opus',
-      ...(voz ? { ptt: true } : {}),
+      ptt: true,
       fileName: filename,
     }, { quoted: message });
   }
@@ -1327,7 +1337,6 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
 
 const DOWNLOAD_COMMANDS = {
   play: { type: 'audio' },
-  playaudio: { type: 'audio', voz: true },
   yt: { type: 'audio' },
   ytaudio: { type: 'audio' },
   mp4: { type: 'video' },
@@ -2209,7 +2218,7 @@ export async function handleCommand(sock, message, getState) {
         // Respaldo: si ninguna fuente entregó el audio, la misma
         // canción desde SoundCloud. Solo por NOMBRE (como antes): con
         // un link no hay qué buscar en SoundCloud, error claro.
-        const esPlay = ['play', 'playaudio', 'yt', 'ytaudio', 'sp', 'spotify', 'audio'].includes(command);
+        const esPlay = ['play', 'yt', 'ytaudio', 'sp', 'spotify', 'audio'].includes(command);
         if (!esPlay) throw error;
         if (isUrl(input)) {
           throw new Error(`No se pudo entregar el audio de ese link tras probar todas las fuentes en paralelo. Prueba buscándola por nombre: *${p}sc* <nombre de la canción>, o pega otro link.`);
@@ -2755,11 +2764,13 @@ export async function handleCommand(sock, message, getState) {
       case 'tomp3': {
         const media = await downloadQuotedMedia(sock, message);
         if (!media) throw new Error(`Cita un video y escribe *${p}toaudio*.`);
-        const mp3 = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+        const ogg = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
           '-hide_banner', '-loglevel', 'error', '-i', input,
-          '-vn', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
+          '-vn', '-ac', '1', '-ar', '48000',
+          '-codec:a', 'libopus', '-b:a', '96k', '-compression_level', '0', '-f', 'ogg', 'pipe:1',
         ]);
-        await reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: safeFilename('audio', 'mp3') });
+        const { _ondas, ...notaVoz } = await camposNotaVoz(ogg);
+        await reply({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ...notaVoz, fileName: safeFilename('audio', 'ogg') });
         break;
       }
 

@@ -18,6 +18,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
+import { resolverJidTelefono, normalizarJid } from './jid.js';
+import { camposNotaVoz } from './ondas.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix };
 
@@ -281,24 +283,76 @@ async function publicarEnCanal(ctx, canal, contenido) {
 }
 
 
+// Contactos conocidos persistidos para la audiencia de Estados:
+// cada mensaje/contacto/chat que Baileys ve deja su par LID->PN o
+// su JID telefónico en DATA_DIR/contactos-estado.json. Sin esto la
+// audiencia dependía solo de grupos/XP del momento.
+const archivoContactos = () => join(config.dataDir, 'contactos-estado.json');
+let contactosCache = null;
+let guardadoContactos = null;
+function cargarContactos() {
+  if (contactosCache) return contactosCache;
+  try {
+    const d = JSON.parse(readFileSync(archivoContactos(), 'utf8'));
+    contactosCache = { pn: Array.isArray(d?.pn) ? d.pn : [], pares: d?.pares || {} };
+  } catch { contactosCache = { pn: [], pares: {} }; }
+  return contactosCache;
+}
+function guardarContactosDiferido() {
+  if (guardadoContactos) return;
+  guardadoContactos = setTimeout(() => {
+    guardadoContactos = null;
+    try {
+      mkdirSync(config.dataDir, { recursive: true });
+      const c = cargarContactos();
+      writeFileSync(archivoContactos(), JSON.stringify({
+        pn: [...new Set(c.pn)].slice(-2000), pares: c.pares,
+      }));
+    } catch {}
+  }, 2000);
+  guardadoContactos.unref?.();
+}
+// Registra un JID y su alt alineado (participant/participantAlt,
+// contacto id/lid, chat id). Solo guarda telefónicos y pares LID->PN.
+export function registrarContactoConocido(jid, alt = '') {
+  try {
+    const c = cargarContactos();
+    let cambio = false;
+    for (const valor of [jid, alt]) {
+      const n = normalizarJid(valor);
+      if (n?.endsWith('@s.whatsapp.net') && !c.pn.includes(n)) { c.pn.push(n); cambio = true; }
+    }
+    const a = normalizarJid(jid); const b = normalizarJid(alt);
+    const lid = a?.endsWith('@lid') ? a : b?.endsWith('@lid') ? b : null;
+    const pn = a?.endsWith('@s.whatsapp.net') ? a : b?.endsWith('@s.whatsapp.net') ? b : null;
+    if (lid && pn && c.pares[lid] !== pn) { c.pares[lid] = pn; cambio = true; }
+    if (cambio) guardarContactosDiferido();
+  } catch {}
+}
+
 // Audiencia de Estados: Baileys exige statusJidList (a quién se le
 // cifra/entrega el estado); sin lista, WhatsApp puede no mostrarlo
-// a nadie. No hay store de contactos en el bot, así que se juntan
-// los JID conocidos: participantes de todos los grupos, chats
-// privados con bot on, usuarios con XP y el propio owner. Es una
-// aproximación: contactos que nunca interactuaron con el bot o no
-// comparten grupo pueden no verlo. Tope 512 para no saturar el
-// fanout de cifrado en 0,5 vCPU.
+// a nadie. CLAVE (bug 2027-01-02, solo lo veía Jonathan): la lista
+// mezclaba JIDs @lid sin resolver — participantes de grupo en modo
+// LID, XP y chats guardados como LID — y esos destinatarios no
+// reciben el estado; solo el propio número telefónico lo veía.
+// Ahora TODO se resuelve a JID telefónico (@s.whatsapp.net) vía
+// alt alineado, pares persistidos y lidMapping.getPNForLID; el LID
+// que no resuelve se descarta y se cuenta en el diagnóstico.
+// Fuentes: owner, contactos persistidos, participantes de grupos
+// (phoneNumber/id/lid), chats bot-on y usuarios XP. Tope 512.
+// Devuelve el array con .diagnostico {pn, lidSinResolver, privacidad}.
 export async function audienciaEstado(sock, ctx = {}) {
-  const jids = new Set();
-  const agregar = (jid) => {
-    const limpio = String(jid || '').split(':')[0];
-    if (/^\d+@(s\.whatsapp\.net|lid)$/.test(limpio)) jids.add(limpio);
-  };
+  const candidatos = []; // [jid, alt]
+  const agregar = (jid, alt = '') => { if (jid) candidatos.push([jid, alt]); };
   agregar(sock?.user?.id);
   if (config.ownerNumber) agregar(`${config.ownerNumber}@s.whatsapp.net`);
   agregar(ctx.jid);
-  agregar(ctx.message?.key?.participantAlt || ctx.message?.key?.participant);
+  agregar(ctx.message?.key?.participant, ctx.message?.key?.participantAlt || ctx.message?.key?.participantPn);
+  agregar(ctx.message?.key?.remoteJid, ctx.message?.key?.remoteJidAlt || ctx.message?.key?.remoteJidPn);
+  const contactos = cargarContactos();
+  for (const pn of contactos.pn) agregar(pn);
+  for (const [lid, pn] of Object.entries(contactos.pares)) agregar(lid, pn);
   for (const archivo of ['bot-chats.json', 'teto-estado.json']) {
     try {
       const datos = JSON.parse(readFileSync(join(config.dataDir, archivo), 'utf8'));
@@ -313,11 +367,43 @@ export async function audienciaEstado(sock, ctx = {}) {
     ]);
     for (const grupo of Object.values(grupos || {})) {
       for (const participante of grupo?.participants || []) {
-        agregar(participante.phoneNumber || participante.id || participante.lid);
+        // En grupos LID, id=@lid y phoneNumber=@s.whatsapp.net (o al
+        // revés según addressingMode): van como par alineado.
+        agregar(participante.id, participante.phoneNumber || participante.lid || '');
+        if (participante.phoneNumber) agregar(participante.phoneNumber, participante.lid || participante.id);
+        if (participante.lid) agregar(participante.lid, participante.phoneNumber || '');
       }
     }
   } catch {}
-  return [...jids].slice(0, 512);
+  const pnSet = new Set();
+  let lidSinResolver = 0;
+  const vistos = new Set();
+  for (const [jid, alt] of candidatos) {
+    const clave = `${normalizarJid(jid) || jid}|${normalizarJid(alt) || ''}`;
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    const n = normalizarJid(jid);
+    if (!n || (!n.endsWith('@s.whatsapp.net') && !n.endsWith('@lid'))) continue;
+    const pn = await resolverJidTelefono(jid, { alt, sock }).catch(() => null)
+      || (n.endsWith('@lid') ? contactos.pares[n] : null);
+    if (pn) { pnSet.add(pn); registrarContactoConocido(jid, pn); }
+    else if (n.endsWith('@lid')) lidSinResolver += 1;
+    if (pnSet.size >= 512) break;
+  }
+  // Privacidad de estados de la cuenta: si está en "nadie" o "solo
+  // compartir con" vacío, WhatsApp puede no mostrarlo aunque la
+  // lista vaya bien; se reporta en la confirmación, sin números.
+  let privacidad = null;
+  try {
+    const ajustes = await Promise.race([
+      sock.fetchPrivacySettings?.(),
+      new Promise((r) => setTimeout(() => r(null), 4000)),
+    ]);
+    privacidad = ajustes?.status || null;
+  } catch {}
+  const lista = [...pnSet].slice(0, 512);
+  lista.diagnostico = { pn: lista.length, lidSinResolver, privacidad };
+  return lista;
 }
 
 async function subirVozEstado(ctx) {
@@ -333,13 +419,17 @@ async function subirVozEstado(ctx) {
   const segundos = Number(media.data?.seconds) || 0;
   const voz = await audioComoVoz(ctx, media, bitrateVozEstado(segundos));
   const statusJidList = await audienciaEstado(ctx.sock, ctx);
+  // Ondas propias desde el audio convertido (la citada puede no
+  // traer waveform o traer el de otra duración tras convertir).
+  const { _ondas, ...notaVoz } = await camposNotaVoz(voz, segundos);
   const contenido = {
     audio: voz,
     mimetype: 'audio/ogg; codecs=opus',
-    ptt: true,
-    seconds: segundos || undefined,
+    ...notaVoz,
   };
-  if (media.data?.waveform?.length) contenido.waveform = media.data.waveform;
+  if (!contenido.waveform && media.data?.waveform?.length === 64) {
+    contenido.waveform = media.data.waveform;
+  }
   try {
     await ctx.sock.sendMessage('status@broadcast', contenido, {
       statusJidList,
@@ -348,11 +438,16 @@ async function subirVozEstado(ctx) {
   } catch (e) {
     throw new Error(`WhatsApp no dejó subir la nota de voz a tu estado. Probá de nuevo en un rato. (${String(e?.message || e).slice(0, 120)})`);
   }
+  const diag = statusJidList.diagnostico || {};
   await ctx.reply({
     text: `✅ Nota de voz subida a tu estado 🎙️`
       + (statusJidList.length > 1
-        ? `\nAudiencia armada con ${statusJidList.length} contactos conocidos del bot.`
-        : '\nOjo: solo pude armar audiencia con tu propio número; puede que tus contactos no lo vean.'),
+        ? `\nAudiencia: ${diag.pn ?? statusJidList.length} contactos telefónicos`
+          + (diag.lidSinResolver ? ` (${diag.lidSinResolver} sin resolver quedaron fuera)` : '') + '.'
+        : '\nOjo: solo pude armar audiencia con tu propio número; puede que tus contactos no lo vean.')
+      + (diag.privacidad && diag.privacidad !== 'all' && diag.privacidad !== 'contacts'
+        ? `\n⚠️ Tu privacidad de estados está en "${diag.privacidad}": revisala en WhatsApp → Privacidad → Estados, puede estar limitando quién lo ve.`
+        : ''),
   });
 }
 
@@ -405,8 +500,9 @@ export const CANAL_COMMANDS = {
         const mediaAudio = await ctx.downloadQuotedMedia(
           ctx.sock, mensajeConCitada(ctx.message, { audioMessage }), TOPES_ENVIAR_CANAL);
         const voz = await audioComoVoz(ctx, mediaAudio);
+        const { _ondas, ...notaVoz } = await camposNotaVoz(voz, Number(mediaAudio.data?.seconds) || 0);
         await publicarEnCanal(ctx, canal, {
-          audio: voz, mimetype: 'audio/ogg; codecs=opus', ptt: true,
+          audio: voz, mimetype: 'audio/ogg; codecs=opus', ...notaVoz,
         });
       }
       await ctx.reply({ text: `✅ Sticker con audio publicado en el canal *${canal.nombre}* (sticker + nota de voz, porque WhatsApp no deja stickers con sonido en canales).` });
@@ -429,8 +525,9 @@ export const CANAL_COMMANDS = {
     const caption = (textoArg || media.data?.caption || '').trim().slice(0, 1024) || undefined;
     if (media.kind === 'audio') {
       const voz = await audioComoVoz(ctx, media);
+      const { _ondas, ...notaVoz } = await camposNotaVoz(voz, Number(media.data?.seconds) || 0);
       await publicarEnCanal(ctx, canal, {
-        audio: voz, mimetype: 'audio/ogg; codecs=opus', ptt: true,
+        audio: voz, mimetype: 'audio/ogg; codecs=opus', ...notaVoz,
       });
     } else if (media.kind === 'sticker') {
       await publicarEnCanal(ctx, canal, {

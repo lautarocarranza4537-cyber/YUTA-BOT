@@ -9,6 +9,7 @@ import { config } from './config.js';
 import { isBotOn, setBotOn } from './chat-state.js';
 import { tiktokPublicacion, tiktokBuscar, descargarArchivo } from './social.js';
 import { contextoDescargaCanal } from './commands-canal.js';
+import { camposNotaVoz } from './ondas.js';
 const marcaCanal = (ctx) => { const c = contextoDescargaCanal(ctx.sock); return c ? { contextInfo: c } : {}; };
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix };
@@ -224,22 +225,26 @@ export const TETO_COMMANDS = {
       const pub = await tiktokPublicacion(link);
       if (!pub.audioUrl) throw new Error('Ese TikTok no trae audio descargable.');
       const archivo = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024);
-      const mp3 = await ctx.ffmpegFromBuffer(archivo.buffer, 'm4a', (input) => [
+      const ogg = await ctx.ffmpegFromBuffer(archivo.buffer, 'm4a', (input) => [
         '-hide_banner', '-loglevel', 'error', '-i', input, '-vn',
-        '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
-      ], { timeoutMs: 60_000 }).catch(() => archivo.buffer);
-      await ctx.reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: 'tiktok-audio.mp3', ...marcaCanal(ctx) });
+        '-ac', '1', '-ar', '48000',
+        '-codec:a', 'libopus', '-b:a', '96k', '-compression_level', '0', '-f', 'ogg', 'pipe:1',
+      ], { timeoutMs: 60_000 });
+      const { _ondas, ...notaVoz } = await camposNotaVoz(ogg);
+      await ctx.reply({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ...notaVoz, fileName: 'tiktok-audio.ogg', ...marcaCanal(ctx) });
       return;
     }
     const media = await ctx.downloadQuotedMedia(ctx.sock, ctx.message);
     if (!media || media.kind !== 'video') {
       throw new Error(`Pega un link de TikTok o cita un video: *${p}tikaudio* <link>`);
     }
-    const mp3 = await ctx.ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
+    const ogg = await ctx.ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
       '-hide_banner', '-loglevel', 'error', '-i', input, '-vn',
-      '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
+      '-ac', '1', '-ar', '48000',
+      '-codec:a', 'libopus', '-b:a', '96k', '-compression_level', '0', '-f', 'ogg', 'pipe:1',
     ], { timeoutMs: 60_000 });
-    await ctx.reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: 'tiktok-audio.mp3', ...marcaCanal(ctx) });
+    const { _ondas, ...notaVoz } = await camposNotaVoz(ogg);
+    await ctx.reply({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ...notaVoz, fileName: 'tiktok-audio.ogg', ...marcaCanal(ctx) });
   },
   gitclone: async (ctx) => {
     const m = need(ctx.input, 'gitclone https://github.com/usuario/repo')
@@ -373,7 +378,8 @@ export const TETO_COMMANDS = {
       '-hide_banner', '-loglevel', 'error', '-i', input, '-vn', '-ac', '1', '-ar', '48000',
       '-codec:a', 'libopus', '-b:a', '48k', '-f', 'ogg', 'pipe:1',
     ], { timeoutMs: 60_000 });
-    await ctx.reply({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true });
+    const { _ondas, ...notaVoz } = await camposNotaVoz(ogg);
+    await ctx.reply({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ...notaVoz });
   },
   todoc: async (ctx) => {
     const media = await ctx.downloadQuotedMedia(ctx.sock, ctx.message);

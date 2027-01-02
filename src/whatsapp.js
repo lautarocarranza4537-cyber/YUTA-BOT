@@ -16,6 +16,7 @@ import makeWASocket, {
 import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
+import { registrarContactoConocido } from './commands-canal.js';
 import { iniciarRecordatorios } from './commands-v3.js';
 import { rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
@@ -292,10 +293,28 @@ export async function startWhatsApp() {
     }
   });
 
+  // Contactos conocidos para la audiencia de Estados (subirvoz):
+  // pares LID->PN de mensajes, contactos y chats que Baileys ve.
+  sock.ev.on('contacts.upsert', (contactos) => {
+    for (const c of contactos || []) registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
+  });
+  sock.ev.on('contacts.update', (contactos) => {
+    for (const c of contactos || []) registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
+  });
+  sock.ev.on('chats.upsert', (chats) => {
+    for (const c of chats || []) registrarContactoConocido(c.id, c.lid || '');
+  });
+  sock.ev.on('messaging-history.set', ({ contacts, chats }) => {
+    for (const c of contacts || []) registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
+    for (const c of chats || []) registrarContactoConocido(c.id, c.lid || '');
+  });
+
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const message of messages) {
       try {
+        registrarContactoConocido(message.key.participant, message.key.participantAlt || message.key.participantPn || '');
+        registrarContactoConocido(message.key.remoteJid, message.key.remoteJidAlt || message.key.remoteJidPn || '');
         const jid = message.key.remoteJid || '';
         if (!message.message) continue;
         if (jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
