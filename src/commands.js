@@ -388,23 +388,79 @@ function validarStickerAnimado(webp, { maxBytes = 500_000, maxMs = 10_000 } = {}
   return { frames, duracionMs };
 }
 
+// Duración real del video en segundos, leyendo el encabezado con
+// ffmpeg -i (sin ffprobe: en Cloady solo está garantizado ffmpeg).
+// Devuelve null si no se puede leer; el llamador asume el tope.
+function duracionVideo(bufferVideo) {
+  return new Promise((resolve) => {
+    const dir = mkdtempSync(join(tmpdir(), 'yuta-'));
+    const input = join(dir, 'input.mp4');
+    let listo = false;
+    const terminar = (valor) => {
+      if (listo) return;
+      listo = true;
+      clearTimeout(timer);
+      rmSync(dir, { recursive: true, force: true });
+      resolve(valor);
+    };
+    const timer = setTimeout(() => terminar(null), 15_000);
+    timer.unref?.();
+    try {
+      writeFileSync(input, bufferVideo);
+      const child = spawn(config.ffmpegPath, ['-hide_banner', '-i', input],
+        { stdio: ['ignore', 'ignore', 'pipe'] });
+      let err = '';
+      child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+      child.on('error', () => terminar(null));
+      child.on('close', () => {
+        const m = err.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+        terminar(m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null);
+      });
+    } catch {
+      terminar(null);
+    }
+  });
+}
+
+// Escalera [fps, calidad, segundos] según la duración efectiva: corto
+// = buena calidad y fluidez usando todo el presupuesto de tamaño;
+// largo = se preserva la duración bajando fps/calidad (pedido de
+// Jonathan 2027-01-01). Cada escalón baja solo si el anterior supera
+// el techo; recortar duración es el último recurso.
+function escaleraSticker(efectiva, largo) {
+  // Bordes con tolerancia: un video de 6,07 s es "de 6 s", no del
+  // tier siguiente. En .s el techo es 450 KB (saud: 950 KB), así que
+  // su tier de 6 s arranca más abajo para no quemar encodes imposibles.
+  let pasos;
+  if (efectiva <= 3.5) pasos = [[24, 85], [20, 75], [15, 65], [12, 55], [10, 45], [8, 35]];
+  else if (efectiva <= 6.5) pasos = largo
+    ? [[18, 70], [15, 60], [12, 55], [10, 45], [8, 35], [6, 25]]
+    : [[15, 60], [12, 55], [10, 45], [10, 35], [8, 35], [6, 25]];
+  else if (efectiva <= 10.5) pasos = [[12, 50], [10, 42], [8, 35], [8, 28], [6, 22], [5, 16]];
+  else pasos = [[8, 20], [8, 14], [6, 18], [6, 12], [5, 10]];
+  const escalera = pasos.map(([fps, quality]) => [fps, quality, efectiva]);
+  const recortes = largo
+    ? [[8, 20, 15], [6, 15, 15], [8, 28, 10], [6, 22, 10], [10, 35, 6]]
+    : [[8, 30, 5], [8, 22, 4], [6, 18, 4], [5, 12, 3]];
+  for (const paso of recortes) if (paso[2] < efectiva) escalera.push(paso);
+  escalera.push([5, 12, Math.min(3, efectiva)]);
+  return escalera;
+}
+
 // Video -> sticker animado válido o error claro, validado antes de devolver.
 // Normal (.s): spec oficial WhatsApp, 6 s y <=450 KB.
 // Largo (saud): hasta 20 s. La spec oficial de packs dice 10 s/500 KB,
 // pero stickers enviados por chat se reproducen hasta ~1 MB (medido por
 // la comunidad Baileys; >=1,4 MB muestra botón de descarga) y el audio
-// de saud admite 30 s/1 MB en Baileys. Escalera: baja fps/calidad
-// antes que duración, techo 950 KB, y si nada valida, error claro.
+// de saud admite 30 s/1 MB en Baileys. Calidad según duración (ver
+// escaleraSticker), techo 950 KB, y si nada valida, error claro.
 async function crearStickerAnimado(bufferVideo, { largo = false } = {}) {
   const maxBytes = largo ? 950_000 : 450_000;
   const maxMs = largo ? 20_500 : 10_000;
-  const escalera = largo ? [
-    [8, 20, 20], [8, 14, 20], [6, 18, 20], [6, 12, 20], [5, 10, 20],
-    [8, 20, 15], [6, 15, 15], [8, 28, 10], [6, 22, 10], [10, 35, 6],
-  ] : [
-    [12, 55, 6], [10, 45, 6], [10, 35, 5], [8, 30, 5],
-    [8, 22, 4], [6, 18, 4], [5, 12, 3],
-  ];
+  const tope = largo ? 20 : 6;
+  const real = await duracionVideo(bufferVideo);
+  const efectiva = Math.min(real > 0 ? real : tope, tope);
+  const escalera = escaleraSticker(efectiva, largo);
   for (const [fps, quality, dur] of escalera) {
     for (const codec of ['libwebp_anim', 'libwebp']) {
       const webp = await ffmpegFromBuffer(bufferVideo, 'mp4', (input) => [
@@ -418,7 +474,7 @@ async function crearStickerAnimado(bufferVideo, { largo = false } = {}) {
       if (webp.length > maxBytes) break; // bajar un escalón
       const conExif = conExifSticker(webp);
       const valido = validarStickerAnimado(conExif, { maxBytes: maxBytes + 50_000, maxMs });
-      if (valido) return { webp: conExif, duracion: dur, ...valido };
+      if (valido) return { webp: conExif, duracion: Math.min(dur, efectiva), fps, quality, ...valido };
       break;
     }
   }
