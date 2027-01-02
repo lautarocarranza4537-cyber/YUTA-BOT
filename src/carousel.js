@@ -5,20 +5,14 @@
 // imágenes seguidas con su descripción (WhatsApp las agrupa).
 import { config } from './config.js';
 
-async function subirImagen(sock, prepareWAMessageMedia, imageUrl) {
-  const media = await prepareWAMessageMedia(
-    { image: { url: imageUrl } },
-    { upload: sock.waUploadToServer },
-  );
-  return media.imageMessage;
-}
-
-async function subirVideo(sock, prepareWAMessageMedia, card) {
-  const contenido = card.videoBuffer
-    ? { video: card.videoBuffer, mimetype: 'video/mp4' }
-    : { video: { url: card.videoUrl } };
-  const media = await prepareWAMessageMedia(contenido, { upload: sock.waUploadToServer });
-  return media.videoMessage;
+function botonCarousel(b) {
+  if (b.url) {
+    const url = new URL(b.url);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('URL de botón inválida.');
+    return { type: 'cta_url', text: b.texto, url: url.href };
+  }
+  if (!b.id) throw new Error('Botón de carrusel sin URL ni id.');
+  return { type: 'quick_reply', text: b.texto, id: b.id };
 }
 
 /**
@@ -26,68 +20,45 @@ async function subirVideo(sock, prepareWAMessageMedia, card) {
  *           botones: [{ texto, url } | { texto, id }] }]
  * El id de botón respuesta es un comando sin prefijo (ej "dl <url>"),
  * que commands.js ejecuta al tocarlo.
+ *
+ * Se envía con la API interactiva nativa de Baileys, no con relayMessage
+ * manual: sendMessage agrega el nodo <biz> que WhatsApp exige para
+ * renderizar interactivos, pone messageVersion=1 en el carrusel y en
+ * cada tarjeta, sube la media completa y manda el interactiveMessage
+ * sin envolver en viewOnceMessage. El envío manual anterior omitía el
+ * <biz> y las versiones: el servidor lo aceptaba (diag ok) pero el
+ * cliente Android no lo mostraba.
  */
 export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carousel', textoEnFallback = true }) {
   const validas = cards.filter((c) => c.imageUrl || c.videoBuffer || c.videoUrl).slice(0, 10);
   if (!validas.length) throw new Error('Sin tarjetas para enviar.');
   try {
-    const {
-      proto, prepareWAMessageMedia, generateWAMessageFromContent,
-    } = await import('@whiskeysockets/baileys');
-    const tarjetas = [];
-    for (const card of validas) {
+    const tarjetas = validas.map((card) => {
       const esVideo = Boolean(card.videoBuffer || card.videoUrl);
-      const mediaMessage = esVideo
-        ? await subirVideo(sock, prepareWAMessageMedia, card)
-        : await subirImagen(sock, prepareWAMessageMedia, card.imageUrl);
-      tarjetas.push({
+      const botones = (card.botones || []).slice(0, 2).map(botonCarousel);
+      if (!botones.length) throw new Error('Tarjeta de carrusel sin botones.');
+      return {
         header: {
           title: (card.titulo || '').slice(0, 60),
-          hasMediaAttachment: true,
-          ...(esVideo ? { videoMessage: mediaMessage } : { imageMessage: mediaMessage }),
+          ...(esVideo
+            ? { video: card.videoBuffer || { url: card.videoUrl } }
+            : { image: { url: card.imageUrl } }),
         },
-        body: { text: (card.descripcion || card.titulo || ' ').slice(0, 200) },
-        footer: { text: card.footer || config.botName },
-        nativeFlowMessage: {
-          buttons: (card.botones || []).slice(0, 2).map((b) => (b.url
-            ? {
-              name: 'cta_url',
-              buttonParamsJson: JSON.stringify({
-                display_text: b.texto,
-                url: b.url,
-                merchant_url: b.url,
-              }),
-            }
-            : {
-              name: 'quick_reply',
-              buttonParamsJson: JSON.stringify({
-                display_text: b.texto,
-                id: b.id,
-              }),
-            })),
-        },
-      });
-    }
-    const interactive = proto.Message.InteractiveMessage.create({
-      body: { text: texto },
-      footer: { text: config.botName },
-      carouselMessage: { cards: tarjetas },
+        body: (card.descripcion || card.titulo || ' ').slice(0, 200),
+        footer: card.footer || config.botName,
+        buttons: botones,
+      };
     });
-    const msg = generateWAMessageFromContent(
-      jid,
-      {
-        viewOnceMessage: {
-          message: {
-            messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-            interactiveMessage: interactive,
-          },
-        },
+    await sock.sendMessage(jid, {
+      interactive: {
+        body: texto,
+        footer: config.botName,
+        carousel: { cards: tarjetas, messageVersion: 1 },
       },
-      {},
-    );
-    await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+    });
     globalThis.__cocardoCarouselDiag = {
       comando, ok: true, tarjetas: tarjetas.length, error: null,
+      estructura: 'interactive-nativo',
       at: new Date().toISOString(),
     };
     console.log(`[carousel] ${comando} ok, ${tarjetas.length} tarjetas`);
@@ -95,7 +66,7 @@ export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carou
   } catch (error) {
     console.log(`[carousel] falló (${error.message}), envío seguido`);
     globalThis.__cocardoCarouselDiag = {
-      comando, ok: false, tarjetas: validas.length,
+      comando, ok: false, tarjetas: validas.length, estructura: 'interactive-nativo',
       error: String(error.message || error).slice(0, 200),
       at: new Date().toISOString(),
     };
