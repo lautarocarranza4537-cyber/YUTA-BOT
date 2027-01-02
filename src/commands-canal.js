@@ -27,6 +27,28 @@ export const CANAL_PREDETERMINADO = {
 
 const archivoCanal = () => join(config.dataDir, 'canal.json');
 
+// Topes de enviar al canal: mucho más altos que el genérico de
+// media citada (180 s/32 MB), porque una nota de voz o un video de
+// canal duran más. Audio/video hasta 30 min; el tamaño manda en
+// video/documento (WhatsApp acepta ~100 MB, pero el bot tiene
+// 1 GB de RAM: 64 MB en buffer es el techo seguro). El audio se
+// re-codifica a Opus adaptativo, así 30 min quedan en ~7-14 MB.
+const MB_CANAL = 1024 * 1024;
+export const TOPES_ENVIAR_CANAL = {
+  maxSecondsByKind: { audio: 1800, video: 1800, sticker: 60, image: 0, document: 0 },
+  maxBytesByKind: {
+    audio: 64 * MB_CANAL, video: 64 * MB_CANAL, document: 64 * MB_CANAL,
+    image: 32 * MB_CANAL, sticker: 8 * MB_CANAL,
+  },
+};
+
+// Bitrate Opus según duración: corto suena mejor, largo pesa poco.
+export function bitrateVozCanal(segundos) {
+  if (!segundos || segundos <= 600) return '64k';
+  if (segundos <= 1200) return '48k';
+  return '32k';
+}
+
 export function cargarCanal() {
   try {
     if (!existsSync(archivoCanal())) return null;
@@ -139,12 +161,18 @@ async function audioComoVoz(ctx, media) {
   const ext = { 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/webm': 'webm' }[
     String(media.data?.mimetype || '').split(';')[0].trim()
   ] || 'ogg';
+  const segundos = Number(media.data?.seconds) || 0;
   try {
     const ogg = await ctx.ffmpegFromBuffer(media.buffer, ext, (input) => [
       '-hide_banner', '-loglevel', 'error', '-i', input, '-vn',
       '-ac', '1', '-ar', '48000',
-      '-codec:a', 'libopus', '-b:a', '64k', '-f', 'ogg', 'pipe:1',
-    ], { timeoutMs: 90_000 });
+      '-codec:a', 'libopus', '-b:a', bitrateVozCanal(segundos),
+      '-compression_level', '0', '-f', 'ogg', 'pipe:1',
+    ], {
+      // 30 min de audio en 0,5 vCPU necesita más que 90 s.
+      timeoutMs: Math.min(600_000, Math.max(90_000, segundos * 400)),
+      maxOutputBytes: 32 * MB_CANAL,
+    });
     if (ogg?.length) return ogg;
   } catch {}
   if (media.buffer.subarray(0, 4).toString() === 'OggS') return media.buffer;
@@ -195,14 +223,16 @@ export const CANAL_COMMANDS = {
     if (stickerConAudio) {
       const { audioMessage, ...stickerSolo } = stickerConAudio;
       const mediaSticker = await ctx.downloadQuotedMedia(
-        ctx.sock, mensajeConCitada(ctx.message, { stickerMessage: stickerSolo }));
+        ctx.sock, mensajeConCitada(ctx.message, { stickerMessage: stickerSolo }), TOPES_ENVIAR_CANAL);
       await publicarEnCanal(ctx, canal, {
         sticker: mediaSticker.buffer,
         isAnimated: Boolean(stickerSolo.isAnimated),
+        // Jonathan: stickers al canal como reenviados, no publicación.
+        contextInfo: { forwardingScore: 1, isForwarded: true },
       });
       if (audioMessage) {
         const mediaAudio = await ctx.downloadQuotedMedia(
-          ctx.sock, mensajeConCitada(ctx.message, { audioMessage }));
+          ctx.sock, mensajeConCitada(ctx.message, { audioMessage }), TOPES_ENVIAR_CANAL);
         const voz = await audioComoVoz(ctx, mediaAudio);
         await publicarEnCanal(ctx, canal, {
           audio: voz, mimetype: 'audio/ogg; codecs=opus', ptt: true,
@@ -212,7 +242,7 @@ export const CANAL_COMMANDS = {
       return;
     }
 
-    const media = await ctx.downloadQuotedMedia(ctx.sock, ctx.message);
+    const media = await ctx.downloadQuotedMedia(ctx.sock, ctx.message, TOPES_ENVIAR_CANAL);
     if (!media) {
       // Citó texto: se publica ese texto (o el argumento si vino).
       const textoCitado = citada.conversation || citada.extendedTextMessage?.text || '';
@@ -235,6 +265,7 @@ export const CANAL_COMMANDS = {
       await publicarEnCanal(ctx, canal, {
         sticker: media.buffer,
         isAnimated: Boolean(media.data?.isAnimated),
+        contextInfo: { forwardingScore: 1, isForwarded: true },
       });
     } else if (media.kind === 'image') {
       await publicarEnCanal(ctx, canal, { image: media.buffer, caption });

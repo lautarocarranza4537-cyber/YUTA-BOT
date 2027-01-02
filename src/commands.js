@@ -143,20 +143,21 @@ function numeroMedia(v) {
 // Media citada SIEMPRE con tope: un video/documento de 100 MB en RAM
 // saturaba el bot. Se frena por metadata antes de bajar y se verifica
 // el buffer real después (la metadata puede mentir o faltar).
-async function downloadQuotedMedia(sock, message, opts = {}) {
+export async function downloadQuotedMedia(sock, message, opts = {}) {
   const quoted = quotedMessage(message);
   const source = quoted && mediaOf(quoted) ? quoted : mediaOf(message) ? message : null;
   if (!source) return null;
   const media = mediaOf(source);
   const maxBytes = opts.maxBytesByKind?.[media.kind] || opts.maxBytes || 32 * MB;
-  const maxSeconds = opts.maxSeconds ?? 180;
+  const maxSeconds = opts.maxSecondsByKind?.[media.kind] ?? opts.maxSeconds ?? 180;
   const declarado = numeroMedia(media.data.fileLength);
   const segundos = numeroMedia(media.data.seconds);
   if (declarado > maxBytes) {
     throw new Error(`Ese archivo pesa ${(declarado / MB).toFixed(1)} MB y el tope es ${Math.round(maxBytes / MB)} MB. Prueba con uno más liviano.`);
   }
-  if (segundos > maxSeconds) {
-    throw new Error(`Ese archivo dura ${Math.round(segundos)} s y el tope es ${maxSeconds} s. Prueba con uno más corto.`);
+  if (maxSeconds > 0 && segundos > maxSeconds) {
+    const fmt = (s) => (s >= 300 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+    throw new Error(`Ese archivo dura ${fmt(segundos)} y el tope es ${fmt(maxSeconds)}. Prueba con uno más corto.`);
   }
   const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
   const buffer = await downloadMediaMessage(
