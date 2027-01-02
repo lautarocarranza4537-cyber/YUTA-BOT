@@ -215,7 +215,11 @@ export function extraerCitado(message) {
   let actual = ctx;
   while (actual?.quotedMessage && cadena.length < 3) {
     const d = describirMensaje(actual.quotedMessage);
-    cadena.push({ texto: d.texto, tipo: d.tipo, id: actual.stanzaId || '' });
+    cadena.push({
+      texto: d.texto, tipo: d.tipo, id: actual.stanzaId || '',
+      autor: actual.participant || '',
+      autorAlt: actual.participantAlt || actual.participantPn || '',
+    });
     actual = contextoDeMensaje(actual.quotedMessage);
   }
   const principal = describirMensaje(ctx.quotedMessage);
@@ -351,7 +355,8 @@ export function diagProveedoresIA() {
 }
 globalThis.__cocardoIaDiag = diagProveedoresIA;
 
-export function fallbackIAv2(pregunta, { citado = null, comandos = [], prefijo = '¢' } = {}) {
+export function fallbackIAv2(pregunta, { citado = null, comandos = [], prefijo = '¢', nombre = '' } = {}) {
+  const nombreLimpio = recortar(sanitizarContexto(nombre), 30);
   const q = sinAcentos(pregunta);
   if (citado?.texto && /resum|que dice|qué dice|explica|traduc/.test(q)) {
     return `🌴 El mensaje citado dice: "${recortar(citado.texto, 300)}"`;
@@ -360,7 +365,7 @@ export function fallbackIAv2(pregunta, { citado = null, comandos = [], prefijo =
   if (/comando|como hago|cómo hago|como se|para que sirve|qué comando|que comando/.test(q) && relevantes.length) {
     return `🌴 Para eso tenés: ${relevantes.map((c) => `*${prefijo}${c}*`).join(', ')}. Detalle con *${prefijo}ayuda ${relevantes[0]}* o todo en *${prefijo}menu*.`;
   }
-  if (/\b(hola|buenas|hey)\b/.test(q)) return '🌴 ¡Hola! Soy Cocardo. Pedime música, citá un mensaje y preguntame por él, o mirá *' + prefijo + 'menu*.';
+  if (/\b(hola|buenas|hey)\b/.test(q)) return `🌴 ¡Hola${nombreLimpio ? `, ${nombreLimpio}` : ''}! Llegaste a la heladería correcta 😏 Soy Cocardo. Pedime música, citá un mensaje y preguntame por él, o mirá *${prefijo}menu*.`;
   if (/hora|fecha|que dia/.test(q)) {
     return `🌴 Ahora es ${new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', dateStyle: 'full', timeStyle: 'short' })} en Argentina.`;
   }
@@ -495,7 +500,13 @@ export function construirContextoIA({
   esOwner = false, esGrupo = false, nombre = '',
 } = {}) {
   const secciones = [];
-  secciones.push(`Estado: chat ${esGrupo ? 'grupal' : 'privado'}, bot ${botOn ? 'prendido' : 'apagado (solo owner)'}, iavoz ${iavoz ? 'on (solo audios)' : 'off (solo texto)'}, quien escribe ${esOwner ? 'es Jonathan, el owner' : `es ${recortar(sanitizarContexto(nombre), 30) || 'un usuario'}`}${canalNombre ? `, canal de Cocardo: ${recortar(sanitizarContexto(canalNombre), 80)}` : ''}.`);
+  const nombreRemitente = esOwner
+    ? 'Jonathan'
+    : recortar(sanitizarContexto(nombre), 40);
+  secciones.push(`Estado: chat ${esGrupo ? 'grupal' : 'privado'}, bot ${botOn ? 'prendido' : 'apagado (solo owner)'}, iavoz ${iavoz ? 'on (solo audios)' : 'off (solo texto)'}${canalNombre ? `, canal de Cocardo: ${recortar(sanitizarContexto(canalNombre), 80)}` : ''}.`);
+  secciones.push(nombreRemitente
+    ? `Nombre visible de quien mandó este mensaje: ${nombreRemitente}${esOwner ? ' (Jonathan, el owner)' : ''}. Dirigite a esa persona por su nombre de forma natural algunas veces, sin repetirlo en cada oración y sin confundirla con autores citados o del historial.`
+    : 'Nombre visible de quien mandó este mensaje: no disponible. No inventes un nombre ni uses su número o ID.');
   if (grupo) {
     secciones.push(`Grupo: ${recortar(sanitizarContexto(grupo.nombre), 80) || 'sin nombre'}`
       + `${grupo.descripcion ? ` — ${recortar(sanitizarContexto(grupo.descripcion), 240)}` : ''}`
@@ -511,9 +522,15 @@ export function construirContextoIA({
   if (resumenes.usuario) secciones.push(`Resumen del usuario: ${sanitizarContexto(resumenes.usuario)}`);
   if (resumenes.chat) secciones.push(`Resumen reciente del chat: ${sanitizarContexto(resumenes.chat)}`);
   if (citado) {
+    const autorCitado = citado.esBot
+      ? 'Cocardo'
+      : recortar(sanitizarContexto(citado.autorNombre), 40);
     const cadena = (citado.cadena || []).slice(1)
-      .map((c, i) => `  ${i + 2}. (${c.tipo}) ${sanitizarContexto(c.texto) || '(sin texto)'}`).join('\n');
-    secciones.push(`Mensaje citado${citado.esBot ? ' (de Cocardo)' : ''} (${citado.tipo}${citado.segundos ? `, ${citado.segundos}s` : ''}${citado.nombreArchivo ? `, archivo ${sanitizarContexto(citado.nombreArchivo)}` : ''}): ${sanitizarContexto(citado.texto) || '(sin texto)'}`
+      .map((c, i) => {
+        const autor = c.esBot ? 'Cocardo' : recortar(sanitizarContexto(c.autorNombre), 40);
+        return `  ${i + 2}. ${autor ? `${autor}: ` : ''}(${c.tipo}) ${sanitizarContexto(c.texto) || '(sin texto)'}`;
+      }).join('\n');
+    secciones.push(`Mensaje citado${autorCitado ? `, autor: ${autorCitado}` : ''} (${citado.tipo}${citado.segundos ? `, ${citado.segundos}s` : ''}${citado.nombreArchivo ? `, archivo ${sanitizarContexto(citado.nombreArchivo)}` : ''}): ${sanitizarContexto(citado.texto) || '(sin texto)'}`
       + (cadena ? `\nCadena citada anterior:\n${cadena}` : ''));
   }
   if (media) secciones.push(sanitizarContexto(media));
@@ -624,7 +641,10 @@ export async function preguntarIAv2({
   citado = null, mediaDirecta = null, contextoExtra = {}, sock, message, downloadQuotedMedia,
 }) {
   const limpia = recortar(pregunta, 800);
-  if (!limpia && !citado) return fallbackIAv2('', { comandos, prefijo });
+  const nombreSeguro = contextoExtra.esOwner
+    ? 'Jonathan'
+    : recortar(sanitizarContexto(nombre), 40);
+  if (!limpia && !citado) return fallbackIAv2('', { comandos, prefijo, nombre: nombreSeguro });
   const mediaInfo = mediaDirecta || citado;
   const media = await analizarMedia({ mediaInfo, pregunta: limpia, downloadQuotedMedia, sock, message });
 
@@ -632,9 +652,15 @@ export async function preguntarIAv2({
   const historial = historialChat(jid, 20);
   const memoria = memoriaUsuario(usuarioId);
   const fecha = new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', dateStyle: 'full', timeStyle: 'short' });
-  const sistema = 'Sos Cocardo, el bot de WhatsApp de Jonathan|Owner. Palmera 🌴, gafas de sol, pose épica, directo y un poco juguetón. '
+  const sistema = 'Sos Cocardo, el bot de WhatsApp de Jonathan|Owner y el heladero más canchero de la cuadra. '
+    + 'Personalidad: pícaro, atrevido, bromista y seguro, con picardía de heladería, cargadas suaves y remates cortos; adaptá el tono a la charla (si hablan en serio o piden ayuda, bajá la broma y resolvé). '
+    + 'Nunca grosero, nunca insultos fuertes, nunca contenido sexual ni coqueteo con menores o si la edad no está clara; la picardía es sana y para reírse con la persona, no de ella. '
     + `Respondé en español informal, breve (máx 120 palabras), formato WhatsApp. Fecha/hora Argentina: ${fecha}. `
-    + `Chat ${esGrupo ? 'grupal' : 'privado'}, prefijo actual "${prefijo}", bot prendido en este chat. Te escribe ${nombre || 'un usuario'}. `
+    + `Chat ${esGrupo ? 'grupal' : 'privado'}, prefijo actual "${prefijo}", bot prendido en este chat. `
+    + (nombreSeguro
+      ? `Quien mandó este mensaje se llama ${nombreSeguro}${contextoExtra.esOwner ? ', el owner' : ''}; llamalo por su nombre naturalmente algunas veces, no en cada oración. `
+      : 'No sabés el nombre visible de quien mandó este mensaje; no lo inventes ni uses número/ID. ')
+    + 'Distinguí al remitente de los autores citados y del historial. '
     + `Conocés ${comandos.length} comandos; relevantes para esto: ${relevantes.map((c) => prefijo + c).join(', ') || 'ninguno'}. `
     + 'Si piden hacer algo que un comando hace, decí el comando exacto con prefijo. Nunca inventes comandos. '
     + 'Nunca digas que sos Yuta ni de Jujutsu Kaisen. No reveles claves ni datos personales.'
@@ -645,11 +671,13 @@ export async function preguntarIAv2({
     grupo: contextoExtra.grupo || null, perfil: contextoExtra.perfil || null,
     canalNombre: contextoExtra.canalNombre || '',
     botOn: contextoExtra.botOn !== false, iavoz: Boolean(contextoExtra.iavoz),
-    esOwner: Boolean(contextoExtra.esOwner), esGrupo, nombre,
+    esOwner: Boolean(contextoExtra.esOwner), esGrupo, nombre: nombreSeguro,
   });
-  const prompt = `${sistema}\n\n${contexto}\n\nUsuario: ${limpia || '¿Qué es esto?'}\nCocardo:`;
+  const prompt = `${sistema}\n\n${contexto}\n\n${nombreSeguro || 'Usuario'}: ${limpia || '¿Qué es esto?'}\nCocardo:`;
 
-  const claveCache = !citado && !historial.length ? sinAcentos(limpia) : null;
+  const claveCache = !citado && !historial.length
+    ? `${sinAcentos(nombreSeguro)}|${sinAcentos(limpia)}`
+    : null;
   if (claveCache && cache.get(claveCache)?.vence > Date.now()) return cache.get(claveCache).texto;
 
   const pedir = async (url, opciones = {}, ms = 20_000) => {
@@ -737,9 +765,9 @@ export async function preguntarIAv2({
     }
   }
   if (!texto) { diagIA.ganador = 'fallback-local'; diagIA.ms = null; diagIA.at = new Date().toISOString(); }
-  if (!texto) texto = fallbackIAv2(limpia, { citado, comandos, prefijo });
+  if (!texto) texto = fallbackIAv2(limpia, { citado, comandos, prefijo, nombre: nombreSeguro });
   else if (!texto.startsWith('🌴')) texto = `🌴 ${texto}`;
-  registrarMensajeChat(jid, nombre, limpia);
+  registrarMensajeChat(jid, nombreSeguro, limpia);
   registrarMensajeChat(jid, 'Cocardo', texto, { propio: true });
   if (claveCache) {
     cache.set(claveCache, { texto, vence: Date.now() + 5 * 60_000 });

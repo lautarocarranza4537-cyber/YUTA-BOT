@@ -19,6 +19,7 @@ import { config } from './config.js';
 import { handleCommand } from './commands.js';
 import { registrarContactoConocido } from './commands-canal.js';
 import { envolverSockMensajesBot } from './mensajes-bot.js';
+import { registrarContactoConNombre, registrarNombreContacto } from './nombres.js';
 import { iniciarRecordatorios } from './commands-v3.js';
 import { rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
@@ -298,18 +299,38 @@ export async function startWhatsApp() {
 
   // Contactos conocidos para la audiencia de Estados (subirvoz):
   // pares LID->PN de mensajes, contactos y chats que Baileys ve.
+  const registrarContactoYNombre = (c) => {
+    if (!c) return;
+    registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
+    registrarContactoConNombre(c);
+  };
   sock.ev.on('contacts.upsert', (contactos) => {
-    for (const c of contactos || []) registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
+    for (const c of contactos || []) registrarContactoYNombre(c);
   });
   sock.ev.on('contacts.update', (contactos) => {
-    for (const c of contactos || []) registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
+    for (const c of contactos || []) registrarContactoYNombre(c);
   });
   sock.ev.on('chats.upsert', (chats) => {
-    for (const c of chats || []) registrarContactoConocido(c.id, c.lid || '');
+    for (const c of chats || []) {
+      registrarContactoConocido(c.id, c.lid || '');
+      // En chats privados el nombre del chat puede ser el visible
+      // del contacto; en grupos sería el asunto y no se guarda.
+      if (!String(c.id || '').endsWith('@g.us')) {
+        registrarNombreContacto([c.id, c.lid], c.name || c.notify || '');
+      }
+    }
+  });
+  sock.ev.on('group-participants.update', ({ participants }) => {
+    for (const participante of participants || []) registrarContactoYNombre(participante);
   });
   sock.ev.on('messaging-history.set', ({ contacts, chats }) => {
-    for (const c of contacts || []) registrarContactoConocido(c.id, c.lid || c.phoneNumber || '');
-    for (const c of chats || []) registrarContactoConocido(c.id, c.lid || '');
+    for (const c of contacts || []) registrarContactoYNombre(c);
+    for (const c of chats || []) {
+      registrarContactoConocido(c.id, c.lid || '');
+      if (!String(c.id || '').endsWith('@g.us')) {
+        registrarNombreContacto([c.id, c.lid], c.name || c.notify || '');
+      }
+    }
   });
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {

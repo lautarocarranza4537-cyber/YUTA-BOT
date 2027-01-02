@@ -49,6 +49,9 @@ import { BAILEYS_COMMANDS } from './commands-baileys.js';
 import { CANAL_COMMANDS, contextoDescargaCanal } from './commands-canal.js';
 import { camposNotaVoz } from './ondas.js';
 import { esMensajeBot } from './mensajes-bot.js';
+import {
+  registrarContactoConNombre, registrarNombreContacto, resolverNombreVisible,
+} from './nombres.js';
 import { esChunkMediaValido } from './providers.js';
 import {
   registrarMensajeChat, extraerCitado, detectarAccion, esAccionSegura,
@@ -1593,6 +1596,49 @@ async function esOwnerEstricto(sock, message) {
   return Boolean(message.key.fromMe) && config.pairingNumber === config.ownerNumber;
 }
 
+// Nombre visible del remitente para historial/IA. Se juntan todas
+// las formas alineadas del mismo autor (participant LID/PN y, en
+// privado, remoteJid LID/PN) para que la caché sirva después en un
+// citado sin pushName. En grupo remoteJid es el grupo, nunca autor.
+function idsRemitente(message) {
+  const key = message?.key || {};
+  const ids = [key.participant, key.participantAlt, key.participantPn];
+  if (key.fromMe) ids.push(`${config.pairingNumber}@s.whatsapp.net`);
+  if (!String(key.remoteJid || '').endsWith('@g.us')) {
+    if (!key.fromMe) ids.push(key.remoteJid, key.remoteJidAlt, key.remoteJidPn);
+  }
+  ids.push(senderJidDe(message));
+  return [...new Set(ids.filter(Boolean))];
+}
+function nombreRemitente(message, { participantes = [], esOwnerConfirmado = null } = {}) {
+  const owner = esOwnerConfirmado ?? esOwner(message);
+  return resolverNombreVisible({
+    pushName: owner ? '' : (message?.pushName || ''),
+    ids: idsRemitente(message),
+    participantes,
+    esOwner: owner,
+  });
+}
+function nombreAutorCitado(citado, message, { participantes = [], nombreSender = '' } = {}) {
+  if (!citado) return '';
+  if (citado.esBot) return 'Cocardo';
+  let ids = [citado.autor, citado.autorAlt].filter(Boolean);
+  // En privado el citado puede venir sin participant: el autor es
+  // el interlocutor del chat salvo que sea un envío del bot (ya
+  // marcado esBot) o el propio mensaje manual de Jonathan.
+  if (!ids.length && !String(message?.key?.remoteJid || '').endsWith('@g.us')) {
+    ids = [message.key.remoteJid, message.key.remoteJidAlt, message.key.remoteJidPn].filter(Boolean);
+  }
+  const digitos = ids.map((id) => String(id).split('@')[0].split(':')[0].replace(/\D/g, ''));
+  if (digitos.includes(config.ownerNumber)) {
+    registrarNombreContacto(ids, 'Jonathan');
+    return 'Jonathan';
+  }
+  const idsSender = new Set(idsRemitente(message));
+  if (nombreSender && ids.some((id) => idsSender.has(id))) return nombreSender;
+  return resolverNombreVisible({ ids, participantes });
+}
+
 // Descarga suelta (pin, mega, drive, apk, imagen, dl archivo…):
 // registrada para que reload la cancele y no salga envío tardío.
 async function conDescargaRegistrada(fn) {
@@ -1626,7 +1672,7 @@ export async function handleCommand(sock, message, getState) {
     const textoHist = text || (mediaHist ? `[${mediaHist.kind}]` : '');
     if (textoHist) {
       try {
-        registrarMensajeChat(jid, message.pushName || '', textoHist, {
+        registrarMensajeChat(jid, nombreRemitente(message), textoHist, {
           propio: false, usuarioId: senderJidDe(message).split('@')[0].split(':')[0],
           cuando: Number(message.messageTimestamp?.toString?.() ?? message.messageTimestamp) * 1000 || Date.now(),
         });
@@ -1894,12 +1940,19 @@ export async function handleCommand(sock, message, getState) {
         mimetype: mediaMsg.data.mimetype || '',
       } : null;
       let grupoCtx = null;
+      let participantesGrupo = [];
       if (isGroup && sock.groupMetadata) {
         const meta = await Promise.race([
           sock.groupMetadata(jid).catch(() => null),
           new Promise((r) => setTimeout(() => r(null), 2500)),
         ]);
         if (meta) {
+          participantesGrupo = meta.participants || [];
+          // Nombres de participantes (name/notify) a la caché LID/PN:
+          // sirven para nombrar autores citados sin pushName.
+          for (const participante of participantesGrupo) {
+            registrarContactoConNombre(participante);
+          }
           const remitente = senderJidDe(message);
           const yo = (meta.participants || []).find((x) => [x.id, x.lid, x.phoneNumber].includes(remitente)
             || [x.id, x.lid, x.phoneNumber].includes(message.key.participant));
@@ -1911,15 +1964,31 @@ export async function handleCommand(sock, message, getState) {
           };
         }
       }
+      const esOwnerIa = await esOwnerUnaVez();
+      const nombreIa = nombreRemitente(mensajeOriginal, {
+        participantes: participantesGrupo,
+        esOwnerConfirmado: esOwnerIa,
+      });
+      if (citado) {
+        citado.autorNombre = nombreAutorCitado(citado, mensajeOriginal, {
+          participantes: participantesGrupo, nombreSender: nombreIa,
+        });
+        for (const eslabon of citado.cadena || []) {
+          eslabon.esBot = esMensajeBot(jid, eslabon.id);
+          eslabon.autorNombre = nombreAutorCitado(eslabon, mensajeOriginal, {
+            participantes: participantesGrupo, nombreSender: nombreIa,
+          });
+        }
+      }
       const promesa = preguntarIAv2({
-        pregunta: sub, jid, usuarioId, nombre: message.pushName || '',
+        pregunta: sub, jid, usuarioId, nombre: nombreIa,
         esGrupo: isGroup, prefijo: String(p), comandos: ALL_COMMANDS(),
         citado, mediaDirecta,
         contextoExtra: {
           grupo: grupoCtx,
           perfil: perfilXpUsuario([senderJidDe(message), message.key.participant, message.key.remoteJid]),
           canalNombre: contextoDescargaCanal(sock)?.forwardedNewsletterMessageInfo?.newsletterName || '',
-          botOn: chatOn, iavoz: iaVozActiva(jid), esOwner: await esOwnerUnaVez(),
+          botOn: chatOn, iavoz: iaVozActiva(jid), esOwner: esOwnerIa,
         },
         sock, message: mensajeOriginal, downloadQuotedMedia,
       });
