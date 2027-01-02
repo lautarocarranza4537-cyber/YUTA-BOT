@@ -809,14 +809,14 @@ async function turnoPesado() {
   return liberar;
 }
 let enCola = 0;
-function encolarDescarga(sock, jid, message, fn) {
+function encolarDescarga(sock, jid, message, fn, { silencioso = false } = {}) {
   if (enCola >= 6) {
     sock.sendMessage(jid, { text: '⏳ Cola de descargas llena, prueba en un minuto.' }, { quoted: message }).catch(() => {});
     return Promise.resolve();
   }
   enCola += 1;
   const posicion = enCola;
-  if (posicion > 1) {
+  if (posicion > 1 && !silencioso) {
     sock.sendMessage(jid, {
       text: `⏳ En cola (posición ${posicion - 1}). Te lo mando apenas termine la anterior.`,
     }, { quoted: message }).catch(() => {});
@@ -877,7 +877,10 @@ async function downloadCommand(sock, jid, message, opts) {
   }
 }
 
-async function downloadCommandInterno(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false, signal }) {
+async function downloadCommandInterno(sock, jid, message, { input, type, asDocument = false, label, sinTarjeta = false, voz = false, soloAudio = false, signal }) {
+  // audio: como play pero SOLO el archivo (sin tarjeta, banner,
+  // portada ni texto de descargando), pedido de Jonathan.
+  if (soloAudio) sinTarjeta = true;
   if (!input) {
     return sock.sendMessage(jid, {
       text: `✿ Escribe un enlace o una búsqueda.\nEjemplo: *${p}${label}* lofi hip hop`,
@@ -965,7 +968,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   let tituloAudio = knownTitle;
   let artistaAudio = found?.uploader || '';
   let thumbUrl = found?.thumbnail || '';
-  let portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
+  let portadaPromise = type === 'audio' && !soloAudio ? prepararPortada(thumbUrl) : null;
 
   const cacheado = type === 'audio' && !asDocument
     ? leerCache(target, type) : null;
@@ -975,7 +978,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     artistaAudio = artistaAudio || meta?.artista || '';
     if (!thumbUrl && meta?.thumbUrl) {
       thumbUrl = meta.thumbUrl;
-      portadaPromise = type === 'audio' ? prepararPortada(thumbUrl) : null;
+      portadaPromise = type === 'audio' && !soloAudio ? prepararPortada(thumbUrl) : null;
     }
     registrarDescarga(tituloAudio || target, target, type);
     const caption = sinTarjeta ? '✅ ¡Listo! 🌴'
@@ -1101,7 +1104,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     if (!enviada) {
       await sock.sendMessage(jid, { text: tarjeta }, { quoted: message });
     }
-  } else if (sinTarjeta || type === 'file') {
+  } else if ((sinTarjeta && !soloAudio) || type === 'file') {
     await sock.sendMessage(jid, {
       text: `⏳ Descargando en stream directo${knownTitle ? `:\n*${knownTitle}*` : '…'}`,
     }, { quoted: message });
@@ -1259,7 +1262,7 @@ const DOWNLOAD_COMMANDS = {
   dl: { type: 'video' },
   descargar: { type: 'video' },
   ytmp3: { type: 'audio' },
-  audio: { type: 'audio' },
+  audio: { type: 'audio', soloAudio: true },
   video: { type: 'video' },
   musica: { type: 'audio' },
 };
@@ -2018,7 +2021,7 @@ export async function handleCommand(sock, message, getState) {
 
     // Botones por categoría + ¢cat <categoría> con sus comandos.
     const CATEGORIAS = {
-      descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}sp* <link|nombre> > Spotify · *${p}sc* <link|nombre> > SoundCloud rápido\nᰔᩚ *${p}ttsearch* <nombre> > Buscar TikTok y descargar\nᰔᩚ *${p}fb* <link|nombre> > Facebook (álbum si es nombre)\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
+      descargas: ['🎵 Descargas', `ᰔᩚ *${p}play* <canción> > Música YouTube\nᰔᩚ *${p}audio* <canción> > Solo el audio, sin info\nᰔᩚ *${p}mp4* <link|nombre> > Video YouTube\nᰔᩚ *${p}dl* <link> > TikTok/IG/FB/etc (fotos+audio si es carrusel)\nᰔᩚ *${p}sp* <link|nombre> > Spotify · *${p}sc* <link|nombre> > SoundCloud rápido\nᰔᩚ *${p}ttsearch* <nombre> > Buscar TikTok y descargar\nᰔᩚ *${p}fb* <link|nombre> > Facebook (álbum si es nombre)\nᰔᩚ *${p}pin* <nombre|link> > Pinterest álbum\nᰔᩚ *${p}ttsticker* <link> > Stickers de comentarios\nᰔᩚ *${p}historial* / *${p}otravez* > Repetir descargas`],
       stickers: ['🍨 Stickers', `ᰔᩚ *${p}sticker* (cita imagen/video) o *${p}s*\nᰔᩚ *${p}saud* (cita video) > Sticker con audio\nᰔᩚ *${p}hd* (cita imagen) > Mejorar calidad\nᰔᩚ *${p}toaudio* / *${p}toimage* (cita media)\nᰔᩚ *${p}setbanner* (cita imagen/GIF) > Foto del menú`],
       juegos: ['🎮 Juegos', `ᰔᩚ *${p}roll* / *${p}claim* / *${p}harem* > Colección\nᰔᩚ *${p}ppt* / *${p}ahorcado* / *${p}tateti* / *${p}slot*`],
       herramientas: ['🛠️ Herramientas', `ᰔᩚ *${p}clima* <ciudad> · *${p}dolar* · *${p}noticias*\nᰔᩚ *${p}wiki* <tema> · *${p}recordar* · *${p}notas*\nᰔᩚ *${p}ia* <pregunta> · *${p}ayuda* <comando>\nᰔᩚ *${p}backup* · *${p}botinfo* · *${p}ping*`],
@@ -2049,21 +2052,21 @@ export async function handleCommand(sock, message, getState) {
     if (DOWNLOAD_COMMANDS[command]) {
       const spec = DOWNLOAD_COMMANDS[command];
       try {
-        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }));
+        await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, { input, label: command, sinTarjeta: Boolean(interpretado?.sinTarjeta), ...spec }), { silencioso: Boolean(spec.soloAudio) });
       } catch (error) {
         // Respaldo: si ninguna fuente entregó el audio, la misma
         // canción desde SoundCloud. Solo por NOMBRE (como antes): con
         // un link no hay qué buscar en SoundCloud, error claro.
-        const esPlay = ['play', 'playaudio', 'yt', 'ytaudio', 'sp', 'spotify'].includes(command);
+        const esPlay = ['play', 'playaudio', 'yt', 'ytaudio', 'sp', 'spotify', 'audio'].includes(command);
         if (!esPlay) throw error;
         if (isUrl(input)) {
           throw new Error(`No se pudo entregar el audio de ese link tras probar todas las fuentes en paralelo. Prueba buscándola por nombre: *${p}sc* <nombre de la canción>, o pega otro link.`);
         }
-        await reply({ text: '⚠️ YouTube no entregó el audio, lo busco en SoundCloud…' });
+        if (!spec.soloAudio) await reply({ text: '⚠️ YouTube no entregó el audio, lo busco en SoundCloud…' });
         try {
           await encolarDescarga(sock, jid, message, () => downloadCommand(sock, jid, message, {
-            input, label: 'sc', type: 'audio', voz: Boolean(spec.voz),
-          }));
+            input, label: 'sc', type: 'audio', voz: Boolean(spec.voz), soloAudio: Boolean(spec.soloAudio),
+          }), { silencioso: Boolean(spec.soloAudio) });
         } catch {
           throw new Error(`YouTube no entregó el audio y SoundCloud tampoco encontró esa canción. Prueba con otro nombre o con *${p}sc* <nombre>.`);
         }
@@ -2082,6 +2085,7 @@ export async function handleCommand(sock, message, getState) {
         }
         const DESCRIPCIONES = {
           play: 'Descarga música de YouTube. Ej: *' + p + 'play* lofi hip hop (o di: cocardo descarga lofi)',
+          audio: 'Como play pero solo el audio, sin tarjeta ni info. Ej: *' + p + 'audio* lofi hip hop',
           mp4: 'Descarga video de YouTube. Ej: *' + p + 'mp4* <link o búsqueda>',
           mp4doc: 'Video de YouTube como documento. Ej: *' + p + 'mp4doc* <link>',
           dl: 'Comando global: descarga de cualquier sitio según el link (video, audio, imagen, archivo, MEGA, Drive, Spotify…). Ej: *' + p + 'dl* <link>',

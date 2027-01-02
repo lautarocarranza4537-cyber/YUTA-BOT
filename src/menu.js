@@ -52,6 +52,7 @@ const CATEGORIAS = [
     ['play • play2', 'Descarga música de YouTube en MP3 con portada.'],
     ['play5', 'Top 5 resultados para elegir.'],
     ['playaudio', 'Canción como nota de voz.'],
+    ['audio', 'Como play pero solo el audio, sin tarjeta ni info.'],
     ['mp4 • ytmp4', 'Descarga video de YouTube.'],
     ['ytmp3', 'Descarga música de YouTube mediante url.'],
     ['tiktok • tt', 'Descarga videos de TikTok sin marca.'],
