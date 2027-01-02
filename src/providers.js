@@ -138,7 +138,9 @@ function errorChunkInvalido(buffer, type) {
   return new Error('primer chunk sin magic de media');
 }
 
-// Lee hasta juntar el prefijo para oler el magic (≥12 B o fin de stream),
+// Lee hasta juntar el prefijo para oler el magic (≥64 B o fin de stream;
+// con 12 B el chunk validado podía llegar partido aguas abajo y un
+// chequeo de tamaño mínimo rechazaba video válido según el TCP),
 // con timeout de primer byte. Devuelve el prefijo o lanza.
 async function leerPrefijo(leerSiguiente, { primerByteMs, alTimeout }) {
   const partes = [];
@@ -149,7 +151,7 @@ async function leerPrefijo(leerSiguiente, { primerByteMs, alTimeout }) {
     timer.unref?.();
   });
   try {
-    while (total < 12) {
+    while (total < 64) {
       const { done, value } = await Promise.race([leerSiguiente(), timeout]);
       if (done) break;
       if (value?.length) {
@@ -303,7 +305,7 @@ async function abrirMediaValidada(downloadUrl, {
   let res;
   try {
     const opciones = {
-      headers: { 'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)', ...headers },
+      headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', ...headers },
       signal: controller.signal,
     };
     res = publico ? await fetchPublico(downloadUrl, opciones) : await fetch(downloadUrl, opciones);
@@ -431,6 +433,7 @@ export function raceMediaSources(fuentes, {
         etiqueta, ganador: ganador?.provider || null,
         segundos: Math.round(ms / 100) / 10,
         fallos: fallos.map((f) => f.name),
+        fallosDetalle: fallos.map((f) => `${f.name}: ${f.error}`.slice(0, 160)),
         at: new Date().toISOString(),
       };
       if (ganador) {
@@ -612,7 +615,7 @@ async function openSingleProviderStream(template, url, { type, signal, maxBytes 
   const endpoint = template.replace('{type}', kind).replace('{url}', encodeURIComponent(url));
   const host = new URL(endpoint).hostname;
   const response = await fetch(endpoint, {
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)', accept: 'application/json' },
+    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', accept: 'application/json' },
     signal: combinar(signal, API_JSON_MS),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -665,7 +668,7 @@ async function openAlyacoreRoute(ruta, url, { type, signal, maxBytes } = {}) {
   if (!key) throw new Error('sin ALYACORE_API_KEY');
   const endpoint = `https://api.alyacore.xyz/dl/${ruta}?url=${encodeURIComponent(url)}&apikey=${encodeURIComponent(key)}&key=${encodeURIComponent(key)}`;
   const res = await fetch(endpoint, {
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)', accept: 'application/json' },
+    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', accept: 'application/json' },
     signal: combinar(signal, PROCESO_API_MS),
   });
   const datos = await res.json().catch(() => null);
@@ -725,7 +728,7 @@ async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes }
   } catch { throw new Error('URL inválida'); }
   if (!/^[\w-]{6,20}$/.test(videoId)) throw new Error('sin videoId');
   const res = await fetch(`${base}/api/v1/videos/${videoId}`, {
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)', accept: 'application/json' },
+    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', accept: 'application/json' },
     signal: combinar(signal, INVIDIOUS_META_MS),
   });
   if (!res.ok) throw new Error(`metadata HTTP ${res.status}`);
@@ -898,7 +901,7 @@ export async function openScraperStream(url, { type, signal, maxBytes, base: bas
   const base = (basePedida || scraperUrls()[0] || '').replace(/\/$/, '');
   if (!base) throw new Error('sin SCRAPER_URL');
   const headers = {
-    'user-agent': 'Mozilla/5.0 (compatible; CocardoBot/1.0)',
+    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
     ...(process.env.SCRAPER_KEY ? { 'x-scraper-key': process.env.SCRAPER_KEY } : {}),
   };
   const creado = await fetch(
@@ -1074,9 +1077,9 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
  * Devuelve { buffer, winner, intentos } o { buffer: null, failures }.
  */
 export async function descargarBufferConReintento(url, {
-  type = 'audio', signal, maxBytes, intentos = 2, deadlineMs,
+  type = 'audio', signal, maxBytes, intentos = 2, deadlineMs, excluir: excluirInicial,
 } = {}) {
-  const excluir = new Set();
+  const excluir = new Set(excluirInicial || []);
   let ultimoFallo = null;
   for (let intento = 1; intento <= intentos; intento += 1) {
     const { winner, failures } = await openParallelStream(url, {
@@ -1099,7 +1102,17 @@ export async function descargarBufferConReintento(url, {
         partes.push(chunk);
       }
       if (total < 10_000) throw new Error('archivo demasiado chico, probablemente incompleto');
-      return { buffer: Buffer.concat(partes), winner, failures, intentos: intento };
+      if (winner.contentLength && total < winner.contentLength * 0.98) {
+        throw new Error(`descarga incompleta: ${total}/${winner.contentLength} bytes`);
+      }
+      const buffer = Buffer.concat(partes, total);
+      if (!esChunkMediaValido(buffer, type)) throw errorChunkInvalido(buffer, type);
+      globalThis.__cocardoDescargaDiag = {
+        ...(globalThis.__cocardoDescargaDiag || {}),
+        etiqueta: type, ganador: winner.provider, intentos: intento,
+        bytes: total, at: new Date().toISOString(),
+      };
+      return { buffer, winner, failures, intentos: intento };
     } catch (error) {
       signal?.removeEventListener('abort', alAbortarBuffer);
       winner.kill?.();

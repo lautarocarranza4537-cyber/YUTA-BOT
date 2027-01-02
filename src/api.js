@@ -20,7 +20,7 @@ import {
   getActiveStreams, safeFilename, MAX_AUDIO_BYTES,
 } from './downloader.js';
 import { Transform } from 'node:stream';
-import { openParallelStream, descargarBufferConReintento } from './providers.js';
+import { descargarBufferConReintento } from './providers.js';
 import { registrarControladorDescarga } from './descargas.js';
 import { paginaProbar, probarComando, listaComandos, comandosBloqueados } from './probar.js';
 import { ALL_COMMANDS } from './commands.js';
@@ -281,9 +281,14 @@ document.getElementById('guardar').addEventListener('click', async () => {
       // fuente estancada (≤20 MB, RAM acotada). Streamear a ciegas hacía
       // que un ganador lento colgara el /play sin poder reintentar.
       // Video: stream directo con vigilancia anti-estancamiento.
-      const carrera = type === 'audio'
-        ? descargarBufferConReintento(url, { type, signal: cancelacion.signal, maxBytes })
-        : openParallelStream(url, { type, signal: cancelacion.signal, maxBytes });
+      // Audio y video: descarga completa a buffer con reintento
+      // excluyendo la fuente que se estancó/entregó página. Antes el
+      // video streameaba a ciegas: si el ganador caía a mitad, el
+      // usuario recibía el error sin reintento entre proveedores.
+      const excluir = new Set(String(req.query.excluir || '').split(',').filter(Boolean));
+      const carrera = descargarBufferConReintento(url, {
+        type, signal: cancelacion.signal, maxBytes, excluir,
+      });
       carrera.catch(() => {});
 
       let info = null;
@@ -317,7 +322,7 @@ document.getElementById('guardar').addEventListener('click', async () => {
         winner?.kill?.();
         return undefined;
       }
-      if (!winner || (type === 'audio' && !resultado.buffer)) {
+      if (!winner || !resultado.buffer) {
         return res.status(502).json({
           ok: false,
           error: `Ninguna fuente entregó el ${type === 'audio' ? 'audio' : 'video'} tras probar todas en paralelo (yt-dlp, Cobalt, proveedores, Invidious…). Prueba de nuevo en un momento o con otro enlace.`,
@@ -337,18 +342,8 @@ document.getElementById('guardar').addEventListener('click', async () => {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Title', encodeURIComponent(titulo));
       res.setHeader('X-Provider', winner.provider || '?');
-      if (type === 'audio') {
-        res.setHeader('Content-Length', resultado.buffer.length);
-        return res.end(resultado.buffer);
-      }
-      if (winner.contentLength) res.setHeader('Content-Length', winner.contentLength);
-
-      req.on('close', () => winner.kill());
-      winner.stream.on('error', () => res.destroy());
-      const tope = crearTope(() => winner.kill());
-      tope.on('error', () => res.destroy());
-      winner.stream.pipe(tope).pipe(res);
-      return undefined;
+      res.setHeader('Content-Length', resultado.buffer.length);
+      return res.end(resultado.buffer);
     } catch (error) {
       if (res.headersSent) { res.destroy(); return undefined; }
       return res.status(error.status || 400).json({ ok: false, error: error.message });

@@ -48,6 +48,7 @@ import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
 import { BAILEYS_COMMANDS } from './commands-baileys.js';
 import { CANAL_COMMANDS } from './commands-canal.js';
+import { esChunkMediaValido } from './providers.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
@@ -580,8 +581,9 @@ async function convertirVideoPin(r, signal) {
 
 // Pide el archivo a la API propia (localhost) y devuelve el stream listo
 // para que Baileys lo suba a WhatsApp sin guardarlo en disco.
-async function fetchStreamFromApi({ url, type, document = false, fast = false, signal, descargaId }) {
+async function fetchStreamFromApi({ url, type, document = false, fast = false, signal, descargaId, excluir }) {
   const params = new URLSearchParams({ url, type });
+  if (excluir?.size) params.set('excluir', [...excluir].join(','));
   if (fast) params.set('fast', '1');
   if (document) params.set('document', '1');
   const response = await fetch(`http://127.0.0.1:${config.port}/api/stream?${params}`, {
@@ -602,6 +604,7 @@ async function fetchStreamFromApi({ url, type, document = false, fast = false, s
     bytesEsperados: Number(response.headers.get('content-length')) || 0,
     filename: nameMatch ? decodeURIComponent(nameMatch[1]) : 'descarga',
     title: (() => { try { return decodeURIComponent(response.headers.get('x-title') || ''); } catch { return ''; } })(),
+    provider: response.headers.get('x-provider') || '',
   };
 }
 
@@ -1172,7 +1175,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   // Video sin tarjeta: no se manda nada antes; el video llega con
   // la información en su caption.
 
-  const { stream, filename, title, bytesEsperados } = await descargaPromise;
+  const { stream, filename, title, bytesEsperados, provider: providerDescarga } = await descargaPromise;
   registrarDescarga(title || knownTitle || filename, target, type);
   const segundos = Math.max(1, Math.round((Date.now() - inicioDescarga) / 1000));
   let caption = sinTarjeta ? '✅ ¡Listo! 🌴' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
@@ -1226,45 +1229,40 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   }
 
   if (type === 'video' && !asDocument) {
-    // Video: streaming con tee a caché (sin cambios de fondo). La
-    // caché solo se guarda si llegaron todos los bytes anunciados,
-    // para no envenenarla con un video cortado.
-    const iterador = stream[Symbol.asyncIterator]();
-    const primero = await iterador.next();
-    const primerChunk = primero.value || Buffer.alloc(0);
-    // Un proveedor caído a veces devuelve HTML/JSON con HTTP 200.
-    const inicio = primerChunk.subarray(0, 64).toString('utf8').trimStart();
-    if (primerChunk.length < 64 || inicio.startsWith('<') || inicio.startsWith('{')) {
-      stream.destroy?.();
-      throw new Error('La plataforma devolvió una página en vez del archivo. Prueba de nuevo o con otro enlace.');
-    }
-    const limiteBytes = 50 * 1024 * 1024;
-    let total = 0;
-    // Sin caché de video: solo el tope de tamaño en streaming.
-    const tee = new Transform({
-      transform(chunk, _enc, cb) {
-        total += chunk.length;
-        if (total > limiteBytes) {
-          cb(new Error('Ese archivo es demasiado pesado.'));
-          return;
+    // Video completo a buffer con reintento entre proveedores.
+    // Antes: se miraba SOLO el primer chunk y si medía <64 B se
+    // rechazaba como "página" — pero el prefijo validado en
+    // providers podía ser de ~12 B y el pipe local lo partía según
+    // el TCP: el mismo enlace a veces salía rápido, a veces lento
+    // y a veces rebotaba con ese error. Ahora se acumula, se valida
+    // el magic real (ftyp/EBML/AVI, nunca HTML/JSON), se verifica
+    // que llegó completo y si la fuente entregó página o se cortó
+    // se reintenta excluyéndola, sin que el usuario vea el fallo.
+    let intentoVideo = { stream, bytesEsperados, provider: providerDescarga };
+    const excluirVideo = new Set();
+    for (let vez = 0; vez < 3; vez += 1) {
+      try {
+        const bufferVideo = await bufferizarStream(
+          intentoVideo.stream, 50 * 1024 * 1024, intentoVideo.bytesEsperados, signal,
+        );
+        if (!esChunkMediaValido(bufferVideo, 'video')) {
+          throw new Error('La plataforma devolvió una página en vez del archivo.');
         }
-        cb(null, chunk);
-      },
-    });
-    const salida = new PassThrough({ highWaterMark: 256 * 1024 });
-    const fuente = Readable.from((async function* () {
-      yield primerChunk;
-      let paso;
-      while (!(paso = await iterador.next()).done) yield paso.value;
-    })());
-    fuente.pipe(tee).pipe(salida);
-    tee.on('error', (e) => salida.destroy(e));
-    const alAbortarVideo = () => { try { stream.destroy?.(); } catch {} salida.destroy(errorCancelacionReload()); };
-    if (signal?.aborted) alAbortarVideo();
-    else signal?.addEventListener('abort', alAbortarVideo, { once: true });
-    return sock.sendMessage(jid, {
-      video: { stream: salida }, mimetype: 'video/mp4', caption,
-    }, { quoted: message });
+        return sock.sendMessage(jid, {
+          video: bufferVideo, mimetype: 'video/mp4', caption,
+        }, { quoted: message });
+      } catch (error) {
+        if (signal?.aborted || esCancelacionReload(error)) throw errorCancelacionReload();
+        if (vez >= 2 || /supera los 20 MB|demasiado pesado/i.test(error.message)) throw error;
+        if (intentoVideo.provider) excluirVideo.add(intentoVideo.provider);
+        console.log(`↻ Video: ${intentoVideo.provider || 'fuente'} falló (${error.message}), reintento ${vez + 2} sin esa fuente`);
+        intentoVideo = await fetchStreamFromApi({
+          url: target, type, document: false, fast: Boolean(knownTitle),
+          signal, descargaId, excluir: excluirVideo,
+        });
+      }
+    }
+    throw new Error('La plataforma devolvió una página en vez del archivo. Prueba de nuevo o con otro enlace.');
   }
 
   if (asDocument) {

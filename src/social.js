@@ -303,27 +303,51 @@ export async function pinterestPin(urlOriginal) {
   throw new Error('Demasiados redirects en ese enlace de Pinterest.');
 }
 
-/** Descarga un archivo público con tope de tamaño (para enviarlo). */
+/** Descarga un archivo público con tope de tamaño (para enviarlo).
+ *  Las CDN de TikTok/IG/Pinterest a veces devuelven una página HTML
+ *  de login/bloqueo con HTTP 200 según el UA/IP del momento: se
+ *  detecta por content-type + magic de texto y se reintenta con otro
+ *  UA antes de fallarle al usuario. */
 export async function descargarArchivo(url, maxBytes = 30 * 1024 * 1024, signal) {
-  const res = await fetchPublico(url, {
-    headers: { 'user-agent': UA_MOVIL, referer: 'https://www.tiktok.com/' },
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
-  });
-  if (!res.ok || !res.body) throw new Error(`No se pudo descargar (${res.status}).`);
-  const chunks = [];
-  let total = 0;
-  for await (const chunk of res.body) {
-    total += chunk.length;
-    if (total > maxBytes) throw new Error('El archivo es demasiado grande para WhatsApp.');
-    chunks.push(Buffer.from(chunk));
+  const agentes = [
+    UA_MOVIL,
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  ];
+  let ultimoError = null;
+  for (const ua of agentes) {
+    try {
+      const res = await fetchPublico(url, {
+        headers: { 'user-agent': ua, referer: 'https://www.tiktok.com/' },
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
+      });
+      if (!res.ok || !res.body) throw new Error(`No se pudo descargar (${res.status}).`);
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of res.body) {
+        total += chunk.length;
+        if (total > maxBytes) throw new Error('El archivo es demasiado grande para WhatsApp.');
+        chunks.push(Buffer.from(chunk));
+      }
+      const buffer = Buffer.concat(chunks, total);
+      const tipo = res.headers.get('content-type') || '';
+      const inicio = buffer.subarray(0, 64).toString('utf8').trimStart().toLowerCase();
+      const esPagina = /text\/html/.test(tipo)
+        || inicio.startsWith('<!doctype') || inicio.startsWith('<html');
+      if (esPagina) throw new Error('La plataforma devolvió una página en vez del archivo.');
+      const disposicion = res.headers.get('content-disposition') || '';
+      const nombre = disposicion.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i)?.[1];
+      return {
+        buffer,
+        contentType: tipo,
+        nombre: nombre ? decodeURIComponent(nombre) : '',
+      };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      ultimoError = error;
+      if (/demasiado grande/.test(error.message)) throw error;
+    }
   }
-  const disposicion = res.headers.get('content-disposition') || '';
-  const nombre = disposicion.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i)?.[1];
-  return {
-    buffer: Buffer.concat(chunks),
-    contentType: res.headers.get('content-type') || '',
-    nombre: nombre ? decodeURIComponent(nombre) : '',
-  };
+  throw ultimoError || new Error('No se pudo descargar el archivo.');
 }
 
 /** Metadata de Spotify: link (embed) o nombre (Deezer). */
