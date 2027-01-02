@@ -21,7 +21,7 @@ function uptime() {
 // es [comandos con alias, descripción]. Se listan los comandos
 // principales; el resto (conversores, reacciones, juegos HTML) se
 // busca con ayuda <comando> y se avisa explícito al final.
-const CATEGORIAS = [
+export const CATEGORIAS = [
   ['Info-Bot', 'Comandos para ver estado e información del Bot.', [
     ['help • menu', 'Ver la lista de comandos del Bot.'],
     ['creador • owner', 'Contacto del creador del Bot.'],

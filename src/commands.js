@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
+import { menuInteractivoHtml } from './menu-interactivo.js';
 import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
@@ -2234,6 +2235,23 @@ export async function handleCommand(sock, message, getState) {
       case 'menu':
       case 'help':
       case 'comandos': {
+        // Menú interactivo: documento HTML que WhatsApp abre en su
+        // visor interno (como los juegos). El menú clásico de texto
+        // sigue con "menu texto".
+        if (!/^(texto|clasico|clásico)$/i.test(input.trim())) {
+          const html = menuInteractivoHtml({
+            total: ALL_COMMANDS().length,
+            comandos: ALL_COMMANDS(),
+            prefijo: usado || config.prefix,
+          });
+          await reply({
+            document: Buffer.from(html),
+            mimetype: 'text/html',
+            fileName: '🎲 Menú Cocardo.html',
+            caption: '🎲 Click aquí para abrir el menú',
+          });
+          break;
+        }
         // Banner + menú completo en UN solo mensaje: el menú (5514
         // caracteres) no cabe en el caption de un GIF (máx. 1024), así
         // que va como texto con el banner en vista previa grande.
