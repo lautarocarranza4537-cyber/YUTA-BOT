@@ -702,6 +702,59 @@ function instanciasInvidiousConfiguradas() {
     .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
 }
 
+// Puntaje por instancia (EWMA de latencia hasta primer byte válido):
+// la que viene entregando rápido arranca primera; fallos la castigan.
+// Medido 2027-01-02: solo 1 instancia pública con API abierta
+// (yt.chocolatemoo53.com); nerdvpn/tiekoetter devuelven 403.
+const invPuntaje = new Map(); // host -> { ms, fallos }
+export function registrarInvidious(host, ok, ms) {
+  const e = invPuntaje.get(host) || { ms: 3000, fallos: 0 };
+  if (ok) { e.ms = e.ms * 0.6 + Math.min(ms, 30_000) * 0.4; e.fallos = 0; }
+  else { e.fallos += 1; e.ms = Math.min(e.ms * 1.8 + 1000, 60_000); }
+  invPuntaje.set(host, e);
+}
+export function ordenarInvidious(bases) {
+  return [...bases].sort((a, b) => {
+    const pa = invPuntaje.get(new URL(a).hostname)?.ms ?? 3000;
+    const pb = invPuntaje.get(new URL(b).hostname)?.ms ?? 3000;
+    return pa - pb;
+  });
+}
+export function _puntajeInvidious() { return Object.fromEntries(invPuntaje); }
+
+// Metadata cacheada 10 min por video+instancia: reintentos y repeticiones
+// no vuelven a pagar el fetch (0,4-1,5 s medidos). Las URLs de formato
+// viven horas; 10 min es seguro.
+const invMetaCache = new Map();
+async function invMetadata(base, videoId, signal) {
+  const clave = `${base}|${videoId}`;
+  const hit = invMetaCache.get(clave);
+  if (hit && Date.now() - hit.at < 600_000) return hit.datos;
+  const res = await fetch(`${base}/api/v1/videos/${videoId}`, {
+    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', accept: 'application/json' },
+    signal: combinar(signal, INVIDIOUS_META_MS),
+  });
+  if (!res.ok) throw new Error(`metadata HTTP ${res.status}`);
+  const datos = await res.json().catch(() => null);
+  if (datos) {
+    if (invMetaCache.size > 100) invMetaCache.delete(invMetaCache.keys().next().value);
+    invMetaCache.set(clave, { at: Date.now(), datos });
+  }
+  return datos;
+}
+
+// Hedge: arranca tras `ms` si la carrera sigue viva; si la señal ya
+// abortó (otra variante ganó) ni siquiera dispara el fetch.
+const conRetraso = (ms, fn) => async (signal) => {
+  await new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new Error('cancelado')); return; }
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('cancelado')); }, { once: true });
+  });
+  return fn(signal);
+};
+
 let invDescubiertasCache = { at: 0, lista: [] };
 async function instanciasInvidiousDescubiertas(signal) {
   // Antes se pedía la lista en CADA descarga: un fetch extra y decenas
@@ -727,29 +780,56 @@ async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes }
     videoId = u.searchParams.get('v') || u.pathname.split('/').filter(Boolean).pop() || '';
   } catch { throw new Error('URL inválida'); }
   if (!/^[\w-]{6,20}$/.test(videoId)) throw new Error('sin videoId');
-  const res = await fetch(`${base}/api/v1/videos/${videoId}`, {
-    headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', accept: 'application/json' },
-    signal: combinar(signal, INVIDIOUS_META_MS),
-  });
-  if (!res.ok) throw new Error(`metadata HTTP ${res.status}`);
-  const datos = await res.json().catch(() => null);
+  const host = new URL(base).hostname;
+  const urlProxy = (itag) => `${base}/latest_version?id=${videoId}&itag=${itag}&local=true`;
+  const t0 = Date.now();
+  try {
+    let winner = null;
+    let failures = [];
+    if (type === 'audio') {
+      // Atajo sin metadata: itag 140 (m4a 128k) existe en casi todo
+      // video musical y el proxy lo entrega sin pedir /api/v1/videos
+      // (0,4-1,5 s en serie ahorrados, medido 2027-01-02: proxy solo
+      // 1,9 s total vs metadata+proxy 2,3-3,8 s). La ruta con metadata
+      // entra en hedge a los 700 ms por si no hay 140 o el proxy cae.
+      ({ winner, failures } = await raceMediaSources([
+        {
+          name: `invidious-proxy:${host}`,
+          run: (s2) => abrirMediaValidada(urlProxy(140), {
+            type, maxBytes, provider: `invidious-proxy:${host}`, title: '', signal: s2,
+          }),
+        },
+        {
+          name: `invidious-meta:${host}`,
+          run: conRetraso(700, (s2) => invidiousConMetadata(base, videoId, { type, signal: s2, maxBytes })),
+        },
+      ], { signal, etiqueta: 'audio invidious', silencioso: true }));
+    } else {
+      winner = await invidiousConMetadata(base, videoId, { type, signal, maxBytes });
+    }
+    if (!winner) {
+      throw new Error(failures.map((f) => `${f.name}: ${f.error}`).join(' · ') || 'sin media');
+    }
+    registrarInvidious(host, true, Date.now() - t0);
+    return winner;
+  } catch (error) {
+    if (!signal?.aborted) registrarInvidious(host, false, Date.now() - t0);
+    throw error;
+  }
+}
+
+async function invidiousConMetadata(base, videoId, { type, signal, maxBytes } = {}) {
+  const datos = await invMetadata(base, videoId, signal);
   let elegido = null;
   let pistaAudio = null;
   if (type === 'audio') {
     const candidatos = (datos?.adaptiveFormats || [])
       .filter((f) => f.url && /^audio\//.test(f.type || ''));
-    // Preferir m4a (itag 140), después audio/mp4, después mayor bitrate.
     candidatos.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
     elegido = candidatos.find((f) => String(f.itag) === '140')
       || candidatos.find((f) => /mp4/.test(f.type || ''))
       || candidatos[0];
   } else {
-    // Video: formatStreams (audio+video juntos) viene vacío en la era
-    // SABR (verificado 2027-01-01); quedan las pistas adaptativas
-    // separadas. Antes se tomaba la primera pista de video sola
-    // (144p, sin audio) y encima el proxy devolvía 403: *mp4 nunca
-    // entregaba. Ahora: video avc1/mp4 ≤480p + audio m4a unidos con
-    // ffmpeg (remux copy a MP4 fragmentado).
     const progresivos = (datos?.formatStreams || [])
       .filter((f) => f.url && /mp4/.test(f.type || ''))
       .sort((a, b) => (parseInt(b.resolution) || 0) - (parseInt(a.resolution) || 0));
@@ -771,30 +851,30 @@ async function openInvidiousInstanceStream(base, url, { type, signal, maxBytes }
   }
   if (!elegido?.url) throw new Error('sin formato usable');
   const host = new URL(base).hostname;
-  // Directo a googlevideo suele dar 403 desde IPs de datacenter; el
-  // proxy de la instancia (latest_version?local=true) pasa por su
-  // companion. Se prueban los dos.
   const urlProxy = (itag) => `${base}/latest_version?id=${videoId}&itag=${itag}&local=true`;
+  // Proxy primero, directo en hedge a 1,2 s: directo a googlevideo
+  // desde datacenter cuelga/403 (medido: timeout 15 s) y si ganaba el
+  // primer byte podía estancarse; el proxy entrega completo en ~2 s.
   const variantes = pistaAudio
     ? [
-      { name: `invidious:${host}`, video: elegido.url, audio: pistaAudio.url },
       ...(elegido.itag && pistaAudio.itag ? [{
-        name: `invidious-proxy:${host}`,
+        name: `invidious-proxy:${host}`, retraso: 0,
         video: urlProxy(elegido.itag), audio: urlProxy(pistaAudio.itag),
       }] : []),
+      { name: `invidious:${host}`, retraso: 1200, video: elegido.url, audio: pistaAudio.url },
     ]
     : [
-      { name: `invidious:${host}`, url: elegido.url },
-      ...(elegido.itag ? [{ name: `invidious-proxy:${host}`, url: urlProxy(elegido.itag) }] : []),
+      ...(elegido.itag ? [{ name: `invidious-proxy:${host}`, retraso: 0, url: urlProxy(elegido.itag) }] : []),
+      { name: `invidious:${host}`, retraso: elegido.itag ? 1200 : 0, url: elegido.url },
     ];
   const { winner, failures } = await raceMediaSources(
     variantes.map((v) => ({
       name: v.name,
-      run: (s) => (v.video
-        ? abrirMergeInvidious(v, { maxBytes, title: datos.title || '', signal: s })
+      run: conRetraso(v.retraso, (s2) => (v.video
+        ? abrirMergeInvidious(v, { maxBytes, title: datos.title || '', signal: s2 })
         : abrirMediaValidada(v.url, {
-          type, maxBytes, provider: v.name, title: datos.title || '', signal: s,
-        })),
+          type, maxBytes, provider: v.name, title: datos.title || '', signal: s2,
+        }))),
     })),
     { signal, etiqueta: `${type} invidious`, silencioso: true },
   );
@@ -844,7 +924,7 @@ async function abrirMergeInvidious({ name, video, audio }, { maxBytes, title, si
 /** Invidious: instancias configuradas + descubiertas, todas en paralelo. */
 export async function openInvidiousStream(url, { type, signal, maxBytes } = {}) {
   if (!isYouTube(url)) return null;
-  const configuradas = instanciasInvidiousConfiguradas();
+  const configuradas = ordenarInvidious(instanciasInvidiousConfiguradas());
   const { winner } = await raceMediaSources(
     configuradas.map((base) => ({
       name: `invidious:${new URL(base).hostname}`,
@@ -855,7 +935,7 @@ export async function openInvidiousStream(url, { type, signal, maxBytes } = {}) 
       etiqueta: `${type} invidious`,
       silencioso: true,
       expand: async (agregar) => {
-        for (const base of await instanciasInvidiousDescubiertas(signal)) {
+        for (const base of ordenarInvidious(await instanciasInvidiousDescubiertas(signal))) {
           if (!configuradas.includes(base)) {
             agregar(`invidious:${new URL(base).hostname}`,
               (s) => openInvidiousInstanceStream(base, url, { type, signal: s, maxBytes }));
@@ -1001,7 +1081,7 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
       });
     }
   }
-  const invidiousConfiguradas = youtube ? instanciasInvidiousConfiguradas() : [];
+  const invidiousConfiguradas = youtube ? ordenarInvidious(instanciasInvidiousConfiguradas()) : [];
   for (const base of invidiousConfiguradas) {
     fuentes.push({
       name: `invidious:${new URL(base).hostname}`,
@@ -1059,7 +1139,7 @@ export function openParallelStream(url, { type = 'audio', signal, maxBytes, dead
     etiqueta: type,
     // Invidious dinámico: se suma en caliente, sin frenar el arranque.
     expand: youtube ? async (agregar) => {
-      for (const base of await instanciasInvidiousDescubiertas(signal)) {
+      for (const base of ordenarInvidious(await instanciasInvidiousDescubiertas(signal))) {
         if (!invidiousConfiguradas.includes(base)) {
           agregar(`invidious:${new URL(base).hostname}`,
             (s) => openInvidiousInstanceStream(base, url, { ...opts, signal: s }));
