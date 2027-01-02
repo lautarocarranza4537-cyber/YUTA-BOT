@@ -651,30 +651,56 @@ function prepararPortada(thumbUrl) {
 // tamaño/calidad; si nada válido
 // sale, se devuelve null y la tarjeta va sin banner, nunca en blanco.
 const bannerTarjetaCache = new Map();
-function prepararBannerTarjeta(thumbUrl) {
-  if (!thumbUrl) return Promise.resolve(null);
-  if (bannerTarjetaCache.has(thumbUrl)) return bannerTarjetaCache.get(thumbUrl);
+// Descarga momentánea de la miniatura DE LA CANCIÓN (nunca la imagen
+// del menú: esa solo va en el menú). Prueba candidatos en orden
+// (info.thumbnail, maxres, hqdefault) con UA de navegador; convierte
+// a JPEG <100 KB perfil menú. Devuelve { buffer, url } o null.
+// Diagnóstico en /health (bannerTarjeta) para saber qué rama se tomó.
+function prepararBannerTarjeta(candidatos) {
+  const urls = [...new Set((Array.isArray(candidatos) ? candidatos : [candidatos]).filter(Boolean))];
+  if (!urls.length) {
+    globalThis.__cocardoBannerDiag = { fuente: 'ninguna', ok: false, error: 'sin-url', at: new Date().toISOString() };
+    return Promise.resolve(null);
+  }
+  const clave = urls.join('|');
+  if (bannerTarjetaCache.has(clave)) return bannerTarjetaCache.get(clave);
   const promesa = (async () => {
-    try {
-      const res = await fetch(thumbUrl, { signal: AbortSignal.timeout(8_000) });
-      if (!res.ok) return null;
-      const raw = Buffer.from(await res.arrayBuffer());
-      if (!raw.length || raw.length > 5 * 1024 * 1024) return null;
-      for (const [ancho, calidad] of [[1280, 7], [1024, 6], [854, 5], [640, 5], [480, 8]]) {
-        const jpg = await ffmpegPipe(raw, [
-          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
-          '-frames:v', '1', '-vf', `scale=${ancho}:-2`, '-q:v', String(calidad),
-          '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
-        ], 15_000).catch(() => null);
-        // JPEG válido (SOI FF D8) y bajo el tope que el cliente acepta.
-        if (jpg?.length > 1_000 && jpg.length < 100_000
-          && jpg[0] === 0xff && jpg[1] === 0xd8) return jpg;
-      }
-      return null;
-    } catch { return null; }
+    let ultimoError = '';
+    for (const thumbUrl of urls) {
+      try {
+        const res = await fetch(thumbUrl, {
+          signal: AbortSignal.timeout(8_000),
+          headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', accept: 'image/*' },
+        });
+        if (!res.ok) { ultimoError = `http-${res.status}`; continue; }
+        const raw = Buffer.from(await res.arrayBuffer());
+        if (!raw.length || raw.length > 5 * 1024 * 1024) { ultimoError = 'tamano'; continue; }
+        for (const [ancho, calidad] of [[1280, 7], [1024, 6], [854, 5], [640, 5], [480, 8]]) {
+          const jpg = await ffmpegPipe(raw, [
+            '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+            '-frames:v', '1', '-vf', `scale=${ancho}:-2`, '-q:v', String(calidad),
+            '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
+          ], 15_000).catch((e) => { ultimoError = `ffmpeg:${e.message}`; return null; });
+          if (jpg?.length > 1_000 && jpg.length < 100_000
+            && jpg[0] === 0xff && jpg[1] === 0xd8) {
+            globalThis.__cocardoBannerDiag = {
+              fuente: 'cancion', ok: true, bytes: jpg.length,
+              host: (() => { try { return new URL(thumbUrl).host; } catch { return ''; } })(),
+              at: new Date().toISOString(),
+            };
+            console.log(`[banner-play] miniatura de la canción ok (${jpg.length} B, ${thumbUrl.slice(0, 80)})`);
+            return { buffer: jpg, url: thumbUrl };
+          }
+          ultimoError = ultimoError || 'conversion';
+        }
+      } catch (e) { ultimoError = e.name === 'TimeoutError' ? 'timeout' : String(e.message || e).slice(0, 80); }
+    }
+    globalThis.__cocardoBannerDiag = { fuente: 'ninguna', ok: false, error: ultimoError || 'desconocido', at: new Date().toISOString() };
+    console.log(`[banner-play] sin miniatura de canción (${ultimoError}); tarjeta sin banner`);
+    return null;
   })();
   while (bannerTarjetaCache.size > 20) bannerTarjetaCache.delete(bannerTarjetaCache.keys().next().value);
-  bannerTarjetaCache.set(thumbUrl, promesa);
+  bannerTarjetaCache.set(clave, promesa);
   return promesa;
 }
 // Metadatos de la descarga cacheada (título/artista/miniatura) para
@@ -1035,9 +1061,13 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     const ytId = String(target || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/);
     // Miniatura convertida a JPEG liviano; la cruda (WebP o maxres
     // pesado) WhatsApp la descarta y el banner queda en blanco.
-    const thumbBanner = await prepararBannerTarjeta(
-      info?.thumbnail || (ytId ? `https://i.ytimg.com/vi/${ytId[1]}/hqdefault.jpg` : ''),
-    ).catch(() => null);
+    // Solo miniatura de la canción; jamás la imagen del menú.
+    const bannerCancion = await prepararBannerTarjeta([
+      info?.thumbnail,
+      ytId ? `https://i.ytimg.com/vi/${ytId[1]}/maxresdefault.jpg` : '',
+      ytId ? `https://i.ytimg.com/vi/${ytId[1]}/hqdefault.jpg` : '',
+    ]).catch(() => null);
+    const thumbBanner = bannerCancion?.buffer || null;
     if (thumbBanner) {
       try {
         {
@@ -1056,6 +1086,9 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
                 renderLargerThumbnail: true,
                 showAdAttribution: false,
                 thumbnail: thumb,
+                // thumbnailUrl de la canción además del buffer: si el
+                // cliente ignora/cachea el buffer, baja esta imagen.
+                ...(bannerCancion?.url ? { thumbnailUrl: bannerCancion.url } : {}),
                 sourceUrl: yt ? `https://youtu.be/${yt[1]}` : target,
               },
             },
