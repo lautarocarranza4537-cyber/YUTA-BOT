@@ -1678,8 +1678,8 @@ export async function handleCommand(sock, message, getState) {
       return true;
     }
 
-    // ¢pin <búsqueda|link>: 4 imágenes de Pinterest en álbum.
-    // ¢pinvideo <búsqueda|link>: 4 videos de Pinterest en álbum.
+    // ¢pin <búsqueda|link>: 4 imágenes de Pinterest en carrusel.
+    // ¢pinvideo <búsqueda|link>: 4 videos de Pinterest en carrusel.
     if (command === 'pin' || command === 'pinterest' || command === 'pinvideo') {
       const soloVideo = command === 'pinvideo';
       if (!input) throw new Error(`Escribe qué buscar o pega un link. Ejemplo: *${p}${command}* 67 hd`);
@@ -1704,7 +1704,7 @@ export async function handleCommand(sock, message, getState) {
         }
         return true;
       }
-      await reply({ text: `📌 Descargando ${soloVideo ? 'videos' : 'imágenes'} de Pinterest: *${input}*…` });
+      await reply({ text: `✧ Descargando ${soloVideo ? 'videos' : 'imágenes'}, espere un momento...` });
       // pin: 4 imágenes. pinvideo: se piden 12 candidatos y se prueban
       // hasta juntar 4 videos que sí bajen (algunos MP4 derivados dan
       // 403 y se cae al HLS; otros pueden fallar igual).
@@ -1714,25 +1714,40 @@ export async function handleCommand(sock, message, getState) {
       if (!candidatos.length) {
         throw new Error(`Pinterest no devolvió ${soloVideo ? 'videos' : 'imágenes'} para eso. Prueba con otra búsqueda.`);
       }
-      const mediasPin = [];
+      // Carrusel estilo bots grandes: tarjetas deslizables con botón
+      // "Ver en Pinterest" al pin real. Si el carrusel falla,
+      // enviarCarousel cae a envío seguido: nunca se pierden resultados.
+      const cardsPin = [];
       for (const r of candidatos) {
-        if (mediasPin.length >= 4) break;
+        if (cardsPin.length >= 4) break;
+        const n = cardsPin.length + 1;
+        const botones = r.pinUrl ? [{ texto: 'Ver en Pinterest', url: r.pinUrl }] : [];
         if (!soloVideo) {
-          mediasPin.push({ tipo: 'image', url: r.mediaUrl });
+          cardsPin.push({
+            imageUrl: r.mediaUrl,
+            titulo: `Imagen - ${n}`,
+            descripcion: `Imagen - ${n}`,
+            footer: config.botName,
+            botones,
+          });
           continue;
         }
         const mp4 = await convertirVideoPin(r).catch(() => null);
         if (mp4) {
-          mediasPin.push({ tipo: 'video', buffer: mp4, caption: `📌 *${r.titulo.slice(0, 80)}*` });
+          cardsPin.push({
+            videoBuffer: mp4,
+            titulo: `Video - ${n}`,
+            descripcion: `Video - ${n}`,
+            footer: config.botName,
+            botones,
+          });
         }
       }
-      if (mediasPin.length) {
-        await reply({
-          text: `📌 Resultado de: *${input}*\n${soloVideo ? '🎬' : '🖼️'} ${mediasPin.length} ${soloVideo ? 'videos' : 'imágenes'} en álbum. Toca uno para verlo en grande.`,
-        });
-      }
-      if (!mediasPin.length) throw new Error('No pude descargar esos videos de Pinterest. Prueba de nuevo.');
-      await enviarAlbum(sock, jid, mediasPin, `📌 *${input}* · ${mediasPin.length} archivos`);
+      if (!cardsPin.length) throw new Error('No pude descargar esos videos de Pinterest. Prueba de nuevo.');
+      await enviarCarousel(sock, jid, {
+        texto: `✦ Resultado de: ${input}\n☆ Pinterest HD - Búsquedas ☆`,
+        cards: cardsPin,
+      });
       return true;
     }
 

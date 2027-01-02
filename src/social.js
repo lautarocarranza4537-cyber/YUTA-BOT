@@ -176,6 +176,8 @@ async function pinterestResource(query, scope, bookmarks = ['']) {
 // con ffmpeg) y, si existe, la URL MP4 derivada del HLS
 // (.../hls/.../hash.m3u8 -> .../720p/.../hash.mp4), que a veces existe
 // y ahorra la conversión; si da 403 se cae al HLS.
+const pinUrlDe = (pin) => (pin?.id ? `https://www.pinterest.com/pin/${pin.id}/` : null);
+
 function videoDePin(pin, query) {
   const lista = pin.videos?.video_list || {};
   const entradas = Object.entries(lista);
@@ -194,6 +196,7 @@ function videoDePin(pin, query) {
     duracionSeg: Math.round(((mp4Nativo || hls)?.duration || 0) / 1000),
     cover: pin.images?.['474x']?.url || pin.images?.orig?.url || '',
     titulo: pin.grid_title || pin.title || query,
+    pinUrl: pinUrlDe(pin),
   };
 }
 
@@ -217,6 +220,7 @@ export async function pinterestBuscar(query, limite = 10) {
       mediaUrl: orig,
       cover: pin.images?.['474x']?.url || orig,
       titulo: pin.grid_title || pin.title || pin.description?.trim() || query,
+      pinUrl: pinUrlDe(pin),
     });
     if (resultados.length >= limite) break;
   }
@@ -278,9 +282,9 @@ export async function pinterestPin(urlOriginal) {
         const pin = json?.resource_response?.data;
         const titulo = pin?.grid_title || pin?.title || 'Pinterest';
         const video = pin ? videoDePin(pin, titulo) : null;
-        if (video) return { ...video, cover: pin.images?.orig?.url || video.cover, titulo, url };
+        if (video) return { ...video, cover: pin.images?.orig?.url || video.cover, titulo, url, pinUrl: pinUrlDe(pin) || url };
         const orig = pin?.images?.orig?.url || pin?.images?.['736x']?.url;
-        if (orig) return { tipo: 'imagen', mediaUrl: orig, cover: orig, titulo, url };
+        if (orig) return { tipo: 'imagen', mediaUrl: orig, cover: orig, titulo, url, pinUrl: pinUrlDe(pin) || url };
       }
       throw new Error('Pinterest no entregó ese pin (puede ser privado o borrado).');
     }

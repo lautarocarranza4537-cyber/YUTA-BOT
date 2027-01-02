@@ -13,14 +13,22 @@ async function subirImagen(sock, prepareWAMessageMedia, imageUrl) {
   return media.imageMessage;
 }
 
+async function subirVideo(sock, prepareWAMessageMedia, card) {
+  const contenido = card.videoBuffer
+    ? { video: card.videoBuffer, mimetype: 'video/mp4' }
+    : { video: { url: card.videoUrl } };
+  const media = await prepareWAMessageMedia(contenido, { upload: sock.waUploadToServer });
+  return media.videoMessage;
+}
+
 /**
- * cards: [{ imageUrl, titulo, descripcion, footer,
+ * cards: [{ imageUrl|videoBuffer|videoUrl, titulo, descripcion, footer,
  *           botones: [{ texto, url } | { texto, id }] }]
  * El id de botón respuesta es un comando sin prefijo (ej "dl <url>"),
  * que commands.js ejecuta al tocarlo.
  */
 export async function enviarCarousel(sock, jid, { texto, cards }) {
-  const validas = cards.filter((c) => c.imageUrl).slice(0, 10);
+  const validas = cards.filter((c) => c.imageUrl || c.videoBuffer || c.videoUrl).slice(0, 10);
   if (!validas.length) throw new Error('Sin tarjetas para enviar.');
   try {
     const {
@@ -28,12 +36,15 @@ export async function enviarCarousel(sock, jid, { texto, cards }) {
     } = await import('@whiskeysockets/baileys');
     const tarjetas = [];
     for (const card of validas) {
-      const imageMessage = await subirImagen(sock, prepareWAMessageMedia, card.imageUrl);
+      const esVideo = Boolean(card.videoBuffer || card.videoUrl);
+      const mediaMessage = esVideo
+        ? await subirVideo(sock, prepareWAMessageMedia, card)
+        : await subirImagen(sock, prepareWAMessageMedia, card.imageUrl);
       tarjetas.push({
         header: {
           title: (card.titulo || '').slice(0, 60),
           hasMediaAttachment: true,
-          imageMessage,
+          ...(esVideo ? { videoMessage: mediaMessage } : { imageMessage: mediaMessage }),
         },
         body: { text: (card.descripcion || card.titulo || ' ').slice(0, 200) },
         footer: { text: card.footer || config.botName },
@@ -83,10 +94,15 @@ export async function enviarCarousel(sock, jid, { texto, cards }) {
       const botones = (card.botones || [])
         .map((b) => (b.url ? `🔗 ${b.texto}: ${b.url}` : `👉 ${b.texto}: escribe *${config.prefix}${b.id}*`))
         .join('\n');
-      await sock.sendMessage(jid, {
-        image: { url: card.imageUrl },
-        caption: `*${card.titulo || ''}*\n${card.descripcion || ''}${botones ? `\n${botones}` : ''}`,
-      });
+      const caption = `*${card.titulo || ''}*\n${card.descripcion || ''}${botones ? `\n${botones}` : ''}`;
+      if (card.videoBuffer || card.videoUrl) {
+        await sock.sendMessage(jid, {
+          video: card.videoBuffer || { url: card.videoUrl },
+          mimetype: 'video/mp4', caption,
+        });
+      } else {
+        await sock.sendMessage(jid, { image: { url: card.imageUrl }, caption });
+      }
       await new Promise((r) => setTimeout(r, 300));
     }
     return 'album';
