@@ -3,6 +3,7 @@
 // Canal predeterminado de Jonathan (link público que él pasó).
 // canal: muestra el canal predeterminado.
 // enviar (citando media) / enviar <texto>: publica en el canal.
+// subirvoz (citando un audio): nota de voz a Estados de WhatsApp.
 //
 // Todo owner-only estricto (gate en commands.js): publicar en el
 // canal es personal de Jonathan, nadie más puede dispararlo.
@@ -41,6 +42,17 @@ export const TOPES_ENVIAR_CANAL = {
     image: 32 * MB_CANAL, sticker: 8 * MB_CANAL,
   },
 };
+
+export const TOPES_SUBIRVOZ = {
+  maxSecondsByKind: { audio: 600 },
+  maxBytesByKind: { audio: 64 * MB_CANAL },
+};
+// Bitrate Opus de estado: música audible, sin filtros de voz.
+export function bitrateVozEstado(segundos) {
+  if (!segundos || segundos <= 180) return '96k';
+  if (segundos <= 360) return '80k';
+  return '64k';
+}
 
 // Bitrate Opus según duración: corto suena mejor, largo pesa poco.
 export function bitrateVozCanal(segundos) {
@@ -236,7 +248,7 @@ function mensajeConCitada(message, citada) {
   };
 }
 
-async function audioComoVoz(ctx, media) {
+async function audioComoVoz(ctx, media, bitrate = null) {
   // Nota de voz de canal: Ogg/Opus mono 48 kHz con ptt:true, igual
   // que sendvoice. Si ffmpeg falla y el original ya es Ogg, va ese.
   const ext = { 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/webm': 'webm' }[
@@ -247,7 +259,7 @@ async function audioComoVoz(ctx, media) {
     const ogg = await ctx.ffmpegFromBuffer(media.buffer, ext, (input) => [
       '-hide_banner', '-loglevel', 'error', '-i', input, '-vn',
       '-ac', '1', '-ar', '48000',
-      '-codec:a', 'libopus', '-b:a', bitrateVozCanal(segundos),
+      '-codec:a', 'libopus', '-b:a', bitrate || bitrateVozCanal(segundos),
       '-compression_level', '0', '-f', 'ogg', 'pipe:1',
     ], {
       // 30 min de audio en 0,5 vCPU necesita más que 90 s.
@@ -257,7 +269,7 @@ async function audioComoVoz(ctx, media) {
     if (ogg?.length) return ogg;
   } catch {}
   if (media.buffer.subarray(0, 4).toString() === 'OggS') return media.buffer;
-  throw new Error('No pude convertir ese audio a nota de voz para el canal.');
+  throw new Error('No pude convertir ese audio a nota de voz.');
 }
 
 async function publicarEnCanal(ctx, canal, contenido) {
@@ -266,6 +278,82 @@ async function publicarEnCanal(ctx, canal, contenido) {
   } catch (e) {
     throw new Error(`WhatsApp no dejó publicar en el canal *${canal.nombre || 'predeterminado'}*. Revisá que sigas siendo admin del canal y probá de nuevo. (${String(e?.message || e).slice(0, 120)})`);
   }
+}
+
+
+// Audiencia de Estados: Baileys exige statusJidList (a quién se le
+// cifra/entrega el estado); sin lista, WhatsApp puede no mostrarlo
+// a nadie. No hay store de contactos en el bot, así que se juntan
+// los JID conocidos: participantes de todos los grupos, chats
+// privados con bot on, usuarios con XP y el propio owner. Es una
+// aproximación: contactos que nunca interactuaron con el bot o no
+// comparten grupo pueden no verlo. Tope 512 para no saturar el
+// fanout de cifrado en 0,5 vCPU.
+export async function audienciaEstado(sock, ctx = {}) {
+  const jids = new Set();
+  const agregar = (jid) => {
+    const limpio = String(jid || '').split(':')[0];
+    if (/^\d+@(s\.whatsapp\.net|lid)$/.test(limpio)) jids.add(limpio);
+  };
+  agregar(sock?.user?.id);
+  if (config.ownerNumber) agregar(`${config.ownerNumber}@s.whatsapp.net`);
+  agregar(ctx.jid);
+  agregar(ctx.message?.key?.participantAlt || ctx.message?.key?.participant);
+  for (const archivo of ['bot-chats.json', 'teto-estado.json']) {
+    try {
+      const datos = JSON.parse(readFileSync(join(config.dataDir, archivo), 'utf8'));
+      for (const jid of Object.keys(datos || {})) agregar(jid);
+      for (const jid of Object.keys(datos?.xp || {})) agregar(jid);
+    } catch {}
+  }
+  try {
+    const grupos = await Promise.race([
+      sock.groupFetchAllParticipating(),
+      new Promise((_, rechazar) => setTimeout(() => rechazar(new Error('timeout')), 8000)),
+    ]);
+    for (const grupo of Object.values(grupos || {})) {
+      for (const participante of grupo?.participants || []) {
+        agregar(participante.phoneNumber || participante.id || participante.lid);
+      }
+    }
+  } catch {}
+  return [...jids].slice(0, 512);
+}
+
+async function subirVozEstado(ctx) {
+  const citadaCruda = contextoDe(ctx.message).quotedMessage || null;
+  const citada = citadaCruda ? desenvolver(citadaCruda) : null;
+  if (!citada?.audioMessage) {
+    throw new Error(`Citá un audio y escribí *${p}subirvoz* para subirlo a tu estado como nota de voz.`);
+  }
+  const media = await ctx.downloadQuotedMedia(ctx.sock, ctx.message, TOPES_SUBIRVOZ);
+  if (!media || media.kind !== 'audio') {
+    throw new Error(`Citá un audio y escribí *${p}subirvoz* para subirlo a tu estado como nota de voz.`);
+  }
+  const segundos = Number(media.data?.seconds) || 0;
+  const voz = await audioComoVoz(ctx, media, bitrateVozEstado(segundos));
+  const statusJidList = await audienciaEstado(ctx.sock, ctx);
+  const contenido = {
+    audio: voz,
+    mimetype: 'audio/ogg; codecs=opus',
+    ptt: true,
+    seconds: segundos || undefined,
+  };
+  if (media.data?.waveform?.length) contenido.waveform = media.data.waveform;
+  try {
+    await ctx.sock.sendMessage('status@broadcast', contenido, {
+      statusJidList,
+      backgroundColor: '#075E54',
+    });
+  } catch (e) {
+    throw new Error(`WhatsApp no dejó subir la nota de voz a tu estado. Probá de nuevo en un rato. (${String(e?.message || e).slice(0, 120)})`);
+  }
+  await ctx.reply({
+    text: `✅ Nota de voz subida a tu estado 🎙️`
+      + (statusJidList.length > 1
+        ? `\nAudiencia armada con ${statusJidList.length} contactos conocidos del bot.`
+        : '\nOjo: solo pude armar audiencia con tu propio número; puede que tus contactos no lo vean.'),
+  });
 }
 
 export const CANAL_COMMANDS = {
@@ -371,4 +459,8 @@ export const CANAL_COMMANDS = {
     }
     await ctx.reply({ text: `✅ Publicado en el canal *${canal.nombre}*.` });
   },
+  // Estado de WhatsApp como nota de voz (solo owner).
+  subirvoz: subirVozEstado,
+  subirviz: subirVozEstado,
+  estadovoz: subirVozEstado,
 };

@@ -37,6 +37,7 @@ export const CATEGORIAS = [
     ['copiar <texto>', 'Botón para copiar texto o link.'],
     ['canal', 'Ver tu canal de WhatsApp predeterminado (solo owner).'],
     ['enviar', 'Publica en tu canal la media citada o texto (solo owner).'],
+    ['subirvoz', 'Sube el audio citado a tu estado como nota de voz (solo owner).'],
   ]],
   ['Buscadores', 'Comandos para realizar búsquedas en distintas plataformas.', [
     ['tiktoksearch • tiktoks', 'Buscador de videos de TikTok.'],

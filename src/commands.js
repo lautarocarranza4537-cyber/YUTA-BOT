@@ -1490,7 +1490,7 @@ const OWNER_ONLY = new Set([
   'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe',
   'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto',
   // Canal de WhatsApp: personal de Jonathan, solo su número/ID.
-  'canal', 'enviar',
+  'canal', 'enviar', 'subirvoz', 'subirviz', 'estadovoz',
 ]);
 function senderJidDe(message) {
   // fromMe: el remitente es la cuenta vinculada, no el interlocutor
@@ -2230,7 +2230,7 @@ export async function handleCommand(sock, message, getState) {
     switch (command) {
       case 'ayuda': {
         let buscado = sinAcentos(prefijosCfg.reduce((t, x) => (t.startsWith(x) ? t.slice(x.length) : t), input.trim()).trim().toLowerCase().split(/\s+/)[0] || '');
-        const ALIAS_AYUDA = { ...ALIAS_TETO, s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu', misrecordatorios: 'recordatorios' };
+        const ALIAS_AYUDA = { ...ALIAS_TETO, subirviz: 'subirvoz', estadovoz: 'subirvoz', s: 'sticker', ttstickers: 'ttsticker', pinterest: 'pin', creador: 'owner', status: 'botinfo', infobot: 'botinfo', tt: 'tiktok', ig: 'instagram', fb: 'facebook', mf: 'mediafire', ai: 'ia', gpt: 'ia', help: 'menu', comandos: 'menu', extras: 'menu', misrecordatorios: 'recordatorios' };
         if (ALIAS_AYUDA[buscado]) buscado = ALIAS_AYUDA[buscado];
         if (!buscado) {
           await reply({ text: `📋 Escribe *${p}menu* para ver el menú.\nEjemplo: *${p}ayuda* play` });
@@ -2284,6 +2284,7 @@ export async function handleCommand(sock, message, getState) {
           encuesta: 'Encuesta en el grupo. Ej: *' + p + 'encuesta* ¿Pizza o empanadas? | Pizza | Empanadas',
           canal: 'Ver el canal de WhatsApp predeterminado (solo owner).',
           enviar: 'Publica en tu canal (solo owner): citá un audio/sticker/imagen/video y escribí *' + p + 'enviar*, o *' + p + 'enviar* <texto>. El audio va como nota de voz.',
+          subirvoz: 'Sube el audio citado a tu estado de WhatsApp como nota de voz, con la música audible (solo owner). Ej: citá un audio y escribí *' + p + 'subirvoz*',
         };
         const existe = ALL_SET().has(buscado);
         await reply({ text: DESCRIPCIONES[buscado]
