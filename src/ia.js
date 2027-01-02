@@ -9,13 +9,15 @@ import { config } from './config.js';
 import { limpiarRespuestaIA } from './commands-v4.js';
 
 const archivo = join(config.dataDir, 'ia-mega.json');
-let estado = { chats: {}, usuarios: {}, vozChats: {} };
+let estado = { chats: {}, usuarios: {}, vozChats: {}, resumenes: { chats: {}, usuarios: {} } };
 try {
   if (existsSync(archivo)) estado = { ...estado, ...JSON.parse(readFileSync(archivo, 'utf8')) };
 } catch {}
 if (!estado.chats || typeof estado.chats !== 'object') estado.chats = {};
 if (!estado.usuarios || typeof estado.usuarios !== 'object') estado.usuarios = {};
 if (!estado.vozChats || typeof estado.vozChats !== 'object') estado.vozChats = {};
+if (!estado.resumenes || typeof estado.resumenes !== 'object') estado.resumenes = { chats: {}, usuarios: {} };
+estado.resumenes.chats ||= {}; estado.resumenes.usuarios ||= {};
 let guardarTimer = null;
 function guardar() {
   if (guardarTimer) return;
@@ -35,23 +37,83 @@ const recortar = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 
 // Historial reciente por chat: solo mensajes que el bot ya ve en
 // chats ON (o del owner), acotado y persistido. Privacidad: el
 // owner puede borrarlo con "ia reset" en ese chat.
-export function registrarMensajeChat(jid, nombre, texto, { propio = false } = {}) {
-  const limpio = recortar(texto, 240);
+const SENSIBLE = /contrase|password|clave|token|cookie|api.?key|tarjeta|cuenta bancaria|cbu|cvu/i;
+// Privacidad del contexto: nunca números, JIDs ni claves al prompt
+// ni a la memoria persistida. Se redacta antes de guardar/usar.
+export function sanitizarContexto(texto) {
+  return String(texto || '')
+    .replace(/\b\d{7,}@(s\.whatsapp\.net|lid|g\.us|newsletter)\b/g, '[id]')
+    .replace(/\b(?:bearer\s+)?[A-Za-z0-9_-]{28,}\b/g, '[clave]')
+    .replace(/(?:\+?\d[\s().-]?){8,}\d/g, '[número]')
+    .replace(/\s+/g, ' ').trim();
+}
+const horaArgentina = (cuando = Date.now()) => new Date(cuando)
+  .toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false });
+
+// Memoria automática SOLO de hechos/preferencias explícitos en
+// primera persona. Nada sensible, números ni inferencias.
+const PATRONES_MEMORIA_AUTO = [
+  /\bme gusta(?:n)?\s+([^.!?\n]{3,80})/i,
+  /\bprefiero\s+([^.!?\n]{3,80})/i,
+  /\bmi\s+(?:comida|musica|música|cancion|canción|anime|juego|color|equipo)\s+ favorit[oa]\s+es\s+([^.!?\n]{2,80})/i,
+  /\bsoy\s+(?:de|fan de|hincha de)\s+([^.!?\n]{2,80})/i,
+  /\bvivo en\s+([^.!?\n]{2,60})/i,
+  /\bme llamo\s+([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,30})\b/i,
+];
+export function extraerMemoriaAutomatica(texto) {
+  const limpio = sanitizarContexto(texto);
+  if (!limpio || SENSIBLE.test(limpio)) return [];
+  const datos = [];
+  for (const patron of PATRONES_MEMORIA_AUTO) {
+    const m = limpio.match(patron);
+    if (m) datos.push(recortar(m[0].split(/\[(?:número|clave|id)\]/)[0].replace(/[,;]+\s*$/, ''), 120));
+  }
+  return [...new Set(datos)];
+}
+function actualizarResumenUsuario(id) {
+  const datos = estado.usuarios[id]?.datos || [];
+  if (datos.length) estado.resumenes.usuarios[id] = recortar(datos.slice(0, 8).join('; '), 500);
+  else delete estado.resumenes.usuarios[id];
+}
+function actualizarResumenChat(jid) {
+  const turnos = estado.chats[jid]?.turnos || [];
+  if (turnos.length >= 6) {
+    estado.resumenes.chats[jid] = recortar(turnos.slice(-8).join(' | '), 700);
+  }
+}
+export function resumenUsuario(id) { return estado.resumenes.usuarios[id] || ''; }
+export function resumenChat(jid) { return estado.resumenes.chats[jid] || ''; }
+
+export function registrarMensajeChat(jid, nombre, texto, { propio = false, usuarioId = '', cuando = Date.now() } = {}) {
+  const limpio = recortar(sanitizarContexto(texto), 240);
   if (!jid || !limpio || /^(bot (on|off)|\S?ia\b)/i.test(limpio)) return;
+  const autor = propio ? 'Cocardo' : recortar(sanitizarContexto(nombre), 30) || 'Alguien';
   const chat = estado.chats[jid] || { turnos: [], actualizado: 0 };
-  chat.turnos.push(`${propio ? 'Cocardo' : recortar(nombre, 30) || 'Alguien'}: ${limpio}`);
-  chat.turnos = chat.turnos.slice(-20);
+  const linea = `[${horaArgentina(cuando)}] ${autor}: ${limpio}`;
+  if (chat.turnos.at(-1) !== linea) chat.turnos.push(linea);
+  chat.turnos = chat.turnos.slice(-30);
   chat.actualizado = Date.now();
   estado.chats[jid] = chat;
   const jids = Object.keys(estado.chats).sort((a, b) => estado.chats[a].actualizado - estado.chats[b].actualizado);
-  while (jids.length > 100) delete estado.chats[jids.shift()];
+  while (jids.length > 100) { const viejo = jids.shift(); delete estado.chats[viejo]; delete estado.resumenes.chats[viejo]; }
+  if (!propio && usuarioId) {
+    const nuevos = extraerMemoriaAutomatica(limpio);
+    if (nuevos.length) {
+      const u = estado.usuarios[usuarioId] || { datos: [] };
+      u.datos = [...new Set([...nuevos, ...u.datos])].slice(0, 20);
+      estado.usuarios[usuarioId] = u;
+      actualizarResumenUsuario(usuarioId);
+    }
+  }
+  actualizarResumenChat(jid);
   guardar();
 }
-export function historialChat(jid, max = 12) {
+export function historialChat(jid, max = 20) {
   return (estado.chats[jid]?.turnos || []).slice(-max);
 }
 export function resetIaChat(jid) {
   delete estado.chats[jid];
+  delete estado.resumenes.chats[jid];
   guardar();
 }
 
@@ -84,7 +146,6 @@ export function textoParaVoz(texto, max = 600) {
 
 // Memoria explícita por usuario: solo lo que pide guardar con
 // "ia recuerda ...". Nada sensible (claves/tokens/cookies).
-const SENSIBLE = /contrase|password|clave|token|cookie|api.?key|tarjeta|cuenta bancaria|cbu|cvu/i;
 export function memoriaUsuario(id) {
   return estado.usuarios[id]?.datos || [];
 }
@@ -95,6 +156,7 @@ export function recordarDato(id, dato) {
   const u = estado.usuarios[id] || { datos: [] };
   if (!u.datos.includes(limpio)) u.datos = [limpio, ...u.datos].slice(0, 20);
   estado.usuarios[id] = u;
+  actualizarResumenUsuario(id);
   guardar();
   return `🧠 Guardado: ${limpio}`;
 }
@@ -103,11 +165,13 @@ export function olvidarDato(id, dato) {
   if (!u?.datos?.length) return '🧠 No tengo nada guardado de vos.';
   if (!dato || /^(todo|toda|todos)$/i.test(dato.trim())) {
     delete estado.usuarios[id];
+    delete estado.resumenes.usuarios[id];
     guardar();
     return '🧠 Borré toda tu memoria de la IA.';
   }
   const antes = u.datos.length;
   u.datos = u.datos.filter((d) => !sinAcentos(d).includes(sinAcentos(dato)));
+  actualizarResumenUsuario(id);
   guardar();
   return u.datos.length < antes ? '🧠 Olvidado.' : '🧠 No encontré eso en tu memoria.';
 }
@@ -118,27 +182,51 @@ function desenvolver(m) {
   return m?.ephemeralMessage?.message || m?.viewOnceMessage?.message
     || m?.viewOnceMessageV2?.message || m?.documentWithCaptionMessage?.message || m || {};
 }
-export function extraerCitado(message) {
-  const m = desenvolver(message?.message);
-  const ctx = m.extendedTextMessage?.contextInfo || m.imageMessage?.contextInfo
-    || m.videoMessage?.contextInfo || m.documentMessage?.contextInfo
-    || m.audioMessage?.contextInfo || m.stickerMessage?.contextInfo || {};
-  if (!ctx.quotedMessage) return null;
-  const q = desenvolver(ctx.quotedMessage);
+function contextoDeMensaje(m) {
+  const d = desenvolver(m);
+  return d.extendedTextMessage?.contextInfo || d.imageMessage?.contextInfo
+    || d.videoMessage?.contextInfo || d.documentMessage?.contextInfo
+    || d.audioMessage?.contextInfo || d.stickerMessage?.contextInfo
+    || d.buttonsMessage?.contextInfo || d.templateMessage?.contextInfo
+    || d.interactiveMessage?.contextInfo || d.listMessage?.contextInfo
+    || d.contactMessage?.contextInfo || d.locationMessage?.contextInfo || {};
+}
+function describirMensaje(m) {
+  const q = desenvolver(m);
   const media = q.imageMessage ? ['imagen', q.imageMessage]
     : q.videoMessage ? ['video', q.videoMessage]
       : q.audioMessage ? ['audio', q.audioMessage]
         : q.stickerMessage ? ['sticker', q.stickerMessage]
           : q.documentMessage ? ['documento', q.documentMessage] : null;
-  const texto = recortar(q.conversation || q.extendedTextMessage?.text
-    || media?.[1]?.caption || '', 600);
   return {
-    texto,
+    texto: recortar(sanitizarContexto(q.conversation || q.extendedTextMessage?.text
+      || media?.[1]?.caption || ''), 600),
     tipo: media ? media[0] : 'texto',
-    autor: ctx.participant || '',
     segundos: Number(media?.[1]?.seconds?.toString?.() ?? media?.[1]?.seconds) || 0,
-    nombreArchivo: media?.[1]?.fileName || '',
+    nombreArchivo: recortar(sanitizarContexto(media?.[1]?.fileName || ''), 80),
     miniatura: media?.[1]?.jpegThumbnail || null,
+    mimetype: media?.[1]?.mimetype || '',
+  };
+}
+export function extraerCitado(message) {
+  const ctx = contextoDeMensaje(message?.message);
+  if (!ctx.quotedMessage) return null;
+  const cadena = [];
+  let actual = ctx;
+  while (actual?.quotedMessage && cadena.length < 3) {
+    const d = describirMensaje(actual.quotedMessage);
+    cadena.push({ texto: d.texto, tipo: d.tipo, id: actual.stanzaId || '' });
+    actual = contextoDeMensaje(actual.quotedMessage);
+  }
+  const principal = describirMensaje(ctx.quotedMessage);
+  return {
+    ...principal,
+    autor: ctx.participant || '',
+    autorAlt: ctx.participantAlt || ctx.participantPn || '',
+    id: ctx.stanzaId || '',
+    cadena,
+    reenviadoCanal: Boolean(ctx.forwardedNewsletterMessageInfo)
+      || Boolean(contextoDeMensaje(ctx.quotedMessage)?.forwardedNewsletterMessageInfo),
   };
 }
 
@@ -323,46 +411,121 @@ export async function transcribirAudio(buffer, mimetype = 'audio/ogg') {
   return null;
 }
 
-// Visión del citado (imagen o miniatura de video/sticker) y
-// transcripción de audio citado si hay clave. Honesto si no hay.
-async function analizarMediaCitada({ citado, pregunta, downloadQuotedMedia, sock, message }) {
-  if (!citado || citado.tipo === 'texto') return null;
-  if (citado.tipo === 'audio') {
-    if (!downloadQuotedMedia) return null;
-    try {
-      const media = await downloadQuotedMedia(sock, message, { maxBytes: 16 * 1024 * 1024, maxSeconds: 300 });
-      const texto = media?.buffer ? await transcribirAudio(media.buffer, media.data?.mimetype || 'audio/ogg') : null;
-      return texto ? `Transcripción del audio citado: ${texto}` : null;
-    } catch { return null; }
-  }
-  let buffer = null;
-  if (citado.tipo === 'imagen' && downloadQuotedMedia) {
-    buffer = await downloadQuotedMedia(sock, message, { maxBytes: 8 * 1024 * 1024 })
-      .then((m) => m?.buffer).catch(() => null);
-  }
-  if (!buffer && citado.miniatura) buffer = Buffer.from(citado.miniatura);
+// Visión multimodal: imagen citada/directa y miniatura de
+// sticker/video con Gemini, Mistral Vision o Pollinations según
+// claves. Audio citado/directo se transcribe. La descripción entra
+// como contexto de la IA (no respuesta suelta), así combina media,
+// historial, memoria y pregunta en una sola respuesta.
+async function describirImagen(buffer, pregunta, mimetype = 'image/jpeg') {
   if (!buffer?.length) return null;
+  const instruccion = `Describí en español breve y concreto lo que se ve, texto visible incluido. Contexto de la pregunta: ${recortar(pregunta, 200) || 'describir la imagen'}`;
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-2.5-flash'}:generateContent`,
+        { method: 'POST', signal: AbortSignal.timeout(45_000),
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+          body: JSON.stringify({ contents: [{ parts: [
+            { text: instruccion },
+            { inline_data: { mime_type: mimetype, data: buffer.toString('base64') } },
+          ] }] }) });
+      const d = await r.json().catch(() => null);
+      const t = d?.candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('');
+      if (r.ok && t) return recortar(sanitizarContexto(t), 700);
+    } catch {}
+  }
+  if (process.env.MISTRAL_API_KEY) {
+    try {
+      const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+        method: 'POST', signal: AbortSignal.timeout(45_000),
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.MISTRAL_API_KEY}` },
+        body: JSON.stringify({
+          model: process.env.MISTRAL_VISION_MODEL || 'pixtral-12b-2409', max_tokens: 300,
+          messages: [{ role: 'user', content: [
+            { type: 'text', text: instruccion },
+            { type: 'image_url', image_url: `data:${mimetype};base64,${buffer.toString('base64')}` },
+          ] }],
+        }) });
+      const d = await r.json().catch(() => null);
+      const t = d?.choices?.[0]?.message?.content;
+      if (r.ok && t) return recortar(sanitizarContexto(Array.isArray(t) ? t.map((x) => x.text || '').join('') : t), 700);
+    } catch {}
+  }
   try {
     const headers = { 'content-type': 'application/json' };
     if (process.env.POLLINATIONS_API_KEY) headers.authorization = `Bearer ${process.env.POLLINATIONS_API_KEY}`;
     const r = await fetch('https://text.pollinations.ai/openai', {
       method: 'POST', headers, signal: AbortSignal.timeout(45_000),
-      body: JSON.stringify({
-        model: 'openai',
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'text', text: `Sos Cocardo, bot de WhatsApp. En español breve: ${pregunta || 'describí esta imagen'}` },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${buffer.toString('base64')}` } },
-          ],
-        }],
-      }),
-    });
+      body: JSON.stringify({ model: 'openai', messages: [{ role: 'user', content: [
+        { type: 'text', text: instruccion },
+        { type: 'image_url', image_url: { url: `data:${mimetype};base64,${buffer.toString('base64')}` } },
+      ] }] }) });
     const t = limpiarRespuestaIA(await r.text(), pregunta);
-    return r.ok && t ? t : null;
+    return r.ok && t ? recortar(sanitizarContexto(t), 700) : null;
   } catch { return null; }
 }
+async function analizarMedia({ mediaInfo, pregunta, downloadQuotedMedia, sock, message }) {
+  if (!mediaInfo || mediaInfo.tipo === 'texto') return null;
+  if (mediaInfo.tipo === 'audio') {
+    if (!downloadQuotedMedia) return null;
+    try {
+      const media = await downloadQuotedMedia(sock, message, { maxBytes: 16 * 1024 * 1024, maxSeconds: 300 });
+      const texto = media?.buffer ? await transcribirAudio(media.buffer, media.data?.mimetype || 'audio/ogg') : null;
+      return texto ? `Transcripción del audio: ${sanitizarContexto(texto)}` : null;
+    } catch { return null; }
+  }
+  let buffer = null; let mimetype = 'image/jpeg';
+  if (['imagen', 'sticker'].includes(mediaInfo.tipo) && downloadQuotedMedia) {
+    const media = await downloadQuotedMedia(sock, message, { maxBytes: 8 * 1024 * 1024 }).catch(() => null);
+    buffer = media?.buffer || null;
+    mimetype = media?.data?.mimetype || (mediaInfo.tipo === 'sticker' ? 'image/webp' : 'image/jpeg');
+  }
+  if (!buffer && mediaInfo.miniatura) { buffer = Buffer.from(mediaInfo.miniatura); mimetype = 'image/jpeg'; }
+  if (!buffer?.length) return null;
+  const descripcion = await describirImagen(buffer, pregunta, mimetype);
+  return descripcion ? `Descripción de la ${mediaInfo.tipo}: ${descripcion}` : null;
+}
 
+// Contexto seguro con presupuesto (~6500 caracteres ≈ 1600 tokens):
+// prioridad a citado/media y estado; historial se recorta desde lo
+// más viejo. Sin números, JIDs ni claves (sanitizarContexto).
+export function construirContextoIA({
+  historial = [], citado = null, media = '', memoria = [], resumenes = {},
+  grupo = null, perfil = null, canalNombre = '', botOn = true, iavoz = false,
+  esOwner = false, esGrupo = false, nombre = '',
+} = {}) {
+  const secciones = [];
+  secciones.push(`Estado: chat ${esGrupo ? 'grupal' : 'privado'}, bot ${botOn ? 'prendido' : 'apagado (solo owner)'}, iavoz ${iavoz ? 'on (solo audios)' : 'off (solo texto)'}, quien escribe ${esOwner ? 'es Jonathan, el owner' : `es ${recortar(sanitizarContexto(nombre), 30) || 'un usuario'}`}${canalNombre ? `, canal de Cocardo: ${recortar(sanitizarContexto(canalNombre), 80)}` : ''}.`);
+  if (grupo) {
+    secciones.push(`Grupo: ${recortar(sanitizarContexto(grupo.nombre), 80) || 'sin nombre'}`
+      + `${grupo.descripcion ? ` — ${recortar(sanitizarContexto(grupo.descripcion), 240)}` : ''}`
+      + ` · ${grupo.miembros || '?'} miembros · ${grupo.admins || 0} admins`
+      + `${grupo.rolRemitente ? ` · rol de quien escribe: ${grupo.rolRemitente}` : ''}.`);
+  }
+  if (perfil) {
+    secciones.push(`Perfil de quien escribe: nivel ${perfil.nivel || 1}, ${perfil.xp || 0} XP`
+      + `${perfil.descripcion ? `, descripción: ${recortar(sanitizarContexto(perfil.descripcion), 140)}` : ''}`
+      + `${perfil.favorito ? `, favorito: ${recortar(sanitizarContexto(perfil.favorito), 60)}` : ''}.`);
+  }
+  if (memoria.length) secciones.push(`Memoria de este usuario: ${memoria.map((d) => sanitizarContexto(d)).join('; ')}`);
+  if (resumenes.usuario) secciones.push(`Resumen del usuario: ${sanitizarContexto(resumenes.usuario)}`);
+  if (resumenes.chat) secciones.push(`Resumen reciente del chat: ${sanitizarContexto(resumenes.chat)}`);
+  if (citado) {
+    const cadena = (citado.cadena || []).slice(1)
+      .map((c, i) => `  ${i + 2}. (${c.tipo}) ${sanitizarContexto(c.texto) || '(sin texto)'}`).join('\n');
+    secciones.push(`Mensaje citado${citado.esBot ? ' (de Cocardo)' : ''} (${citado.tipo}${citado.segundos ? `, ${citado.segundos}s` : ''}${citado.nombreArchivo ? `, archivo ${sanitizarContexto(citado.nombreArchivo)}` : ''}): ${sanitizarContexto(citado.texto) || '(sin texto)'}`
+      + (cadena ? `\nCadena citada anterior:\n${cadena}` : ''));
+  }
+  if (media) secciones.push(sanitizarContexto(media));
+  let contexto = secciones.filter(Boolean).join('\n');
+  const PRESUPUESTO = 6500;
+  if (historial.length) {
+    const lineas = historial.map((l) => recortar(sanitizarContexto(l), 200));
+    while (lineas.length && contexto.length + lineas.join('\n').length + 30 > PRESUPUESTO) lineas.shift();
+    if (lineas.length) contexto += `\nÚltimos mensajes del chat:\n${lineas.join('\n')}`;
+  }
+  return contexto.slice(0, PRESUPUESTO);
+}
 
 // Tabla de proveedores gratis (clave por env, modelo configurable
 // por env *_MODEL). Sin clave, el proveedor se salta solo.
@@ -458,15 +621,15 @@ export const PROVEEDORES_IA = [
 
 export async function preguntarIAv2({
   pregunta, jid, usuarioId, nombre, esGrupo, prefijo, comandos = [],
-  citado = null, sock, message, downloadQuotedMedia,
+  citado = null, mediaDirecta = null, contextoExtra = {}, sock, message, downloadQuotedMedia,
 }) {
   const limpia = recortar(pregunta, 800);
   if (!limpia && !citado) return fallbackIAv2('', { comandos, prefijo });
-  const media = await analizarMediaCitada({ citado, pregunta: limpia, downloadQuotedMedia, sock, message });
-  if (media && citado?.tipo !== 'audio') return media.startsWith('🌴') ? media : `🌴 ${media}`;
+  const mediaInfo = mediaDirecta || citado;
+  const media = await analizarMedia({ mediaInfo, pregunta: limpia, downloadQuotedMedia, sock, message });
 
   const relevantes = buscarComandos(limpia, comandos, 8);
-  const historial = historialChat(jid, 12);
+  const historial = historialChat(jid, 20);
   const memoria = memoriaUsuario(usuarioId);
   const fecha = new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', dateStyle: 'full', timeStyle: 'short' });
   const sistema = 'Sos Cocardo, el bot de WhatsApp de Jonathan|Owner. Palmera 🌴, gafas de sol, pose épica, directo y un poco juguetón. '
@@ -476,11 +639,14 @@ export async function preguntarIAv2({
     + 'Si piden hacer algo que un comando hace, decí el comando exacto con prefijo. Nunca inventes comandos. '
     + 'Nunca digas que sos Yuta ni de Jujutsu Kaisen. No reveles claves ni datos personales.'
     + (memoria.length ? ` Datos que este usuario te pidió recordar: ${memoria.join('; ')}.` : '');
-  const contexto = [
-    historial.length ? `Mensajes recientes del chat:\n${historial.join('\n')}` : '',
-    citado ? `Mensaje citado (${citado.tipo}${citado.segundos ? `, ${citado.segundos}s` : ''}${citado.nombreArchivo ? `, archivo ${citado.nombreArchivo}` : ''}): ${citado.texto || '(sin texto)'}` : '',
-    media || '',
-  ].filter(Boolean).join('\n\n');
+  const contexto = construirContextoIA({
+    historial, citado, media, memoria,
+    resumenes: { usuario: resumenUsuario(usuarioId), chat: resumenChat(jid) },
+    grupo: contextoExtra.grupo || null, perfil: contextoExtra.perfil || null,
+    canalNombre: contextoExtra.canalNombre || '',
+    botOn: contextoExtra.botOn !== false, iavoz: Boolean(contextoExtra.iavoz),
+    esOwner: Boolean(contextoExtra.esOwner), esGrupo, nombre,
+  });
   const prompt = `${sistema}\n\n${contexto}\n\nUsuario: ${limpia || '¿Qué es esto?'}\nCocardo:`;
 
   const claveCache = !citado && !historial.length ? sinAcentos(limpia) : null;

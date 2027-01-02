@@ -44,15 +44,16 @@ import {
   descargasActivas, esCancelacionReload, conCancelacionReload, esperarConCancelacion,
   registrarProcesoDescarga, errorCancelacionReload,
 } from './descargas.js';
-import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
+import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp, perfilXpUsuario } from './commands-teto.js';
 import { BAILEYS_COMMANDS } from './commands-baileys.js';
 import { CANAL_COMMANDS, contextoDescargaCanal } from './commands-canal.js';
 import { camposNotaVoz } from './ondas.js';
+import { esMensajeBot } from './mensajes-bot.js';
 import { esChunkMediaValido } from './providers.js';
 import {
   registrarMensajeChat, extraerCitado, detectarAccion, esAccionSegura,
   preguntarIAv2, recordarDato, olvidarDato, memoriaUsuario, resetIaChat,
-  iaVozActiva, setIaVoz, textoParaVoz, transcribirAudio,
+  iaVozActiva, setIaVoz, textoParaVoz, transcribirAudio, resumenUsuario,
 } from './ia.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
@@ -111,6 +112,12 @@ function getContext(message) {
     m.documentMessage?.contextInfo ||
     m.audioMessage?.contextInfo ||
     m.stickerMessage?.contextInfo ||
+    m.buttonsMessage?.contextInfo ||
+    m.templateMessage?.contextInfo ||
+    m.interactiveMessage?.contextInfo ||
+    m.listMessage?.contextInfo ||
+    m.contactMessage?.contextInfo ||
+    m.locationMessage?.contextInfo ||
     {}
   );
   _contextoCache.set(message, contexto);
@@ -1600,6 +1607,10 @@ async function conDescargaRegistrada(fn) {
 export async function handleCommand(sock, message, getState) {
   // Entradas gigantes se recortan antes de procesar (anti cuelgues).
   const jid = message.key.remoteJid;
+  // Loop: el envío del propio bot vuelve como fromMe. Jonathan
+  // escribiendo a mano también es fromMe, pero su ID no está en el
+  // registro de mensajes del bot y sigue pudiendo usar comandos.
+  if (esMensajeBot(jid, message.key.id)) return false;
   const text = getText(message).slice(0, 4000);
   let interpretado = null;
   // Acceso bot on/off (pedido de Jonathan): solo el owner prende/
@@ -1608,6 +1619,20 @@ export async function handleCommand(sock, message, getState) {
   // chequeo estricto (LID resuelto a número) se hace una sola vez
   // por mensaje y solo cuando hace falta.
   const chatOn = isBotOn(jid);
+  // Historial IA: últimos mensajes reales del chat (autor/hora en
+  // ia.js), solo chats ON o mensajes del owner; OFF ajeno no se guarda.
+  if (!message.__iaNatural && !message.__iaAccion && (chatOn || message.key.fromMe)) {
+    const mediaHist = mediaOf(message);
+    const textoHist = text || (mediaHist ? `[${mediaHist.kind}]` : '');
+    if (textoHist) {
+      try {
+        registrarMensajeChat(jid, message.pushName || '', textoHist, {
+          propio: false, usuarioId: senderJidDe(message).split('@')[0].split(':')[0],
+          cuando: Number(message.messageTimestamp?.toString?.() ?? message.messageTimestamp) * 1000 || Date.now(),
+        });
+      } catch {}
+    }
+  }
   let ownerPromise = null;
   const esOwnerUnaVez = () => (ownerPromise ??= esOwnerEstricto(sock, message));
   // Elección por número tras ¢ytsearch (sin prefijo).
@@ -1659,27 +1684,61 @@ export async function handleCommand(sock, message, getState) {
       : '`Como lo supuse, sabores inutiles`' });
     return true;
   }
-  // Conversación natural sin comando (pedido de Jonathan): citar un
-  // mensaje del bot, mencionar al bot/owner, o mandar audio en chat
-  // ON con modo voz / citando al bot -> IA, respuesta en voz si
-  // corresponde. En OFF, no-owner silencio absoluto como siempre.
+  // Conversación natural sin comando (pedido de Jonathan): responder
+  // a un mensaje de Cocardo alcanza, sin decir "Cocardo" ni usar
+  // comando. La señal confiable es el stanzaId citado contra el
+  // registro persistente de envíos del bot (en grupos el autor puede
+  // venir @lid y en privado puede faltar participant). Fallback para
+  // mensajes anteriores al registro: autor citado resuelto a número
+  // del bot/owner + forma típica de salida del bot. Mencionar al bot
+  // o mandar audio en modo voz también dirige la conversación.
+  // En OFF, no-owner silencio absoluto como siempre.
   if (!message.__iaNatural) {
     const ctxNat = getContext(message);
     const citadoNat = extraerCitado(message);
-    const autorCitado = String(citadoNat?.autor || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+    const digitosJid = (valor) => String(valor || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+    const autorTelefono = citadoNat
+      ? await resolverJidTelefono(citadoNat.autor, {
+        alt: citadoNat.autorAlt, sock, message,
+      }).catch(() => null)
+      : null;
+    const autorCitado = digitosJid(autorTelefono || citadoNat?.autor);
+    const formaBot = Boolean(citadoNat) && (
+      /^🌴/.test(citadoNat.texto || '')
+      || citadoNat.reenviadoCanal
+      || /^Click aquí para abrir el menú$/i.test(citadoNat.nombreArchivo || '')
+      || /^「✦」/.test(citadoNat.texto || '')
+      || /^✰ ¡Pong!/.test(citadoNat.texto || '')
+      || /^`Pensé que habían mejores sabores/.test(citadoNat.texto || '')
+      || /^`Como lo supuse, sabores inutiles`/.test(citadoNat.texto || ''));
     const citaAlBot = Boolean(citadoNat) && (
-      autorCitado === config.pairingNumber || autorCitado === config.ownerNumber
-      || /^🌴/.test(citadoNat.texto || ''));
-    const mencionados = [...(ctxNat.mentionedJid || []), ...(ctxNat.mentionedJidAlt || [])]
-      .map((x) => String(x).split('@')[0].split(':')[0].replace(/\D/g, ''));
+      esMensajeBot(jid, citadoNat.id)
+      || ((autorCitado === config.pairingNumber || autorCitado === config.ownerNumber) && formaBot));
+    const mencionadosCrudos = [...(ctxNat.mentionedJid || []), ...(ctxNat.mentionedJidAlt || [])];
+    const mencionados = [];
+    for (const [i, mencionado] of mencionadosCrudos.entries()) {
+      const alt = (ctxNat.mentionedJidAlt || [])[i] || '';
+      const telefono = await resolverJidTelefono(mencionado, { alt, sock, message }).catch(() => null);
+      mencionados.push(digitosJid(telefono || mencionado));
+    }
     const mencionaBot = mencionados.includes(config.pairingNumber) || mencionados.includes(config.ownerNumber);
     const mediaNat = mediaOf(message);
     const esAudio = mediaNat?.kind === 'audio';
     const modoVoz = iaVozActiva(jid);
     const textoNat = text.replace(/@\d{5,}/g, '').trim();
     const pideHablar = /^(cocardo[\s,:-]*)?(habla|hablá|hablar|modo voz|ia voz)\b/i.test(textoNat);
-    const dirigido = citaAlBot || mencionaBot || pideHablar
-      || (esAudio && (modoVoz || citaAlBot || /cocardo/i.test(textoNat)));
+    // Responder al bot con un comando sigue siendo comando, no IA:
+    // ".s", ".play ...", "bot off", "cocardo descarga ..." etc.
+    const prefijoUsadoNat = prefijosCfg.find((x) => textoNat.startsWith(x));
+    const primeraNat = prefijoUsadoNat
+      ? (textoNat.slice(prefijoUsadoNat.length).trimStart().split(/\s+/)[0] || '').toLowerCase()
+      : '';
+    const esComando = Boolean(primeraNat && (ALL_SET().has(primeraNat) || ALIAS_TETO[primeraNat]
+      || ['ver', 'bot'].includes(primeraNat)))
+      || /^(bot\s+(on|off)|ver)$/i.test(textoNat)
+      || Boolean(/^cocardo\b/i.test(textoNat) && interpretarCocardo(textoNat)?.command !== 'ia');
+    const dirigido = !esComando && (citaAlBot || mencionaBot || pideHablar
+      || (esAudio && (modoVoz || citaAlBot || /cocardo/i.test(textoNat))));
     if (dirigido && (chatOn || await esOwnerUnaVez())) {
       if (!iaNaturalPermitida(jid, senderJidDe(message))) return true;
       let preguntaNat = textoNat.replace(/^cocardo[\s,:-]*/i, '').trim();
@@ -1695,11 +1754,18 @@ export async function handleCommand(sock, message, getState) {
           return true;
         }
         preguntaNat = transcripcion;
+      } else if (!preguntaNat) {
+        preguntaNat = mediaNat
+          ? `Te respondí con un ${mediaNat.kind === 'image' ? 'imagen' : mediaNat.kind}. Reaccioná y seguí la conversación.`
+          : 'Seguí la conversación respondiendo a tu mensaje anterior.';
       }
       const clonNat = {
-        ...message, __iaNatural: true, __iaVoz: esAudio || modoVoz || pideHablar,
+        ...message, __iaNatural: true,
+        // iavoz manda: on = solo audios, off = solo texto, también
+        // cuando la respuesta al bot llega en audio.
+        __iaVoz: modoVoz || pideHablar,
         message: { conversation: `${p}ia ${preguntaNat}`.trim() },
-        __iaCitadoOriginal: citadoNat,
+        __iaCitadoOriginal: citadoNat, __iaMensajeOriginal: message,
       };
       return handleCommand(sock, clonNat, getState);
     }
@@ -1742,9 +1808,6 @@ export async function handleCommand(sock, message, getState) {
   // owner, sin excepciones (ni .ver, ni UNO, ni órdenes naturales).
   if (!chatOn && !(await esOwnerUnaVez())) return false;
   try { registrarActividadXp(jid, senderJidDe(message)); } catch {}
-  if (!['ia', 'ai', 'gpt', 'iavoz'].includes(command)) {
-    try { registrarMensajeChat(jid, message.pushName || '', text, { propio: Boolean(message.key.fromMe) }); } catch {}
-  }
   if (OWNER_ONLY.has(command) && !(await esOwnerUnaVez())) {
     await reply({ text: '🔒 Ese comando es solo del owner.' });
     return true;
@@ -1764,9 +1827,10 @@ export async function handleCommand(sock, message, getState) {
       const sub = input.trim();
       if (command === 'iamemoria' || /^memoria$/i.test(sub)) {
         const datos = memoriaUsuario(usuarioId);
+        const resumen = resumenUsuario(usuarioId);
         await reply({ text: datos.length
-          ? `🧠 *Lo que recuerdo de vos:*\n${datos.map((d) => `• ${d}`).join('\n')}\n\nBorrar: *${p}ia olvida todo*`
-          : `🧠 No tengo nada guardado de vos. Guardá con *${p}ia recuerda* <dato>.` });
+          ? `🧠 *Lo que recuerdo de vos:*\n${datos.map((d) => `• ${d}`).join('\n')}${resumen ? `\n\nResumen: ${resumen}` : ''}\n\nBorrar: *${p}ia olvida todo*`
+          : `🧠 No tengo nada guardado de vos. Guardá con *${p}ia recuerda* <dato> o contame tus gustos y lo recuerdo.` });
         return true;
       }
       if (/^reset$/i.test(sub)) {
@@ -1820,15 +1884,49 @@ export async function handleCommand(sock, message, getState) {
       }
       // Respuesta progresiva: placeholder y edición con la final.
       let placeholder = null;
+      if (citado) citado.esBot = esMensajeBot(jid, citado.id);
+      const mensajeOriginal = message.__iaMensajeOriginal || message;
+      const mediaMsg = mediaOf(mensajeOriginal);
+      const mediaDirecta = mediaMsg ? {
+        tipo: { image: 'imagen', video: 'video', audio: 'audio', sticker: 'sticker', document: 'documento' }[mediaMsg.kind],
+        texto: text, segundos: Number(mediaMsg.data.seconds?.toString?.() ?? mediaMsg.data.seconds) || 0,
+        nombreArchivo: mediaMsg.data.fileName || '', miniatura: mediaMsg.data.jpegThumbnail || null,
+        mimetype: mediaMsg.data.mimetype || '',
+      } : null;
+      let grupoCtx = null;
+      if (isGroup && sock.groupMetadata) {
+        const meta = await Promise.race([
+          sock.groupMetadata(jid).catch(() => null),
+          new Promise((r) => setTimeout(() => r(null), 2500)),
+        ]);
+        if (meta) {
+          const remitente = senderJidDe(message);
+          const yo = (meta.participants || []).find((x) => [x.id, x.lid, x.phoneNumber].includes(remitente)
+            || [x.id, x.lid, x.phoneNumber].includes(message.key.participant));
+          grupoCtx = {
+            nombre: meta.subject || '', descripcion: meta.desc || '',
+            miembros: meta.participants?.length || 0,
+            admins: (meta.participants || []).filter((x) => x.admin).length,
+            rolRemitente: yo?.admin === 'superadmin' ? 'creador/admin' : yo?.admin ? 'admin' : 'miembro',
+          };
+        }
+      }
       const promesa = preguntarIAv2({
         pregunta: sub, jid, usuarioId, nombre: message.pushName || '',
         esGrupo: isGroup, prefijo: String(p), comandos: ALL_COMMANDS(),
-        citado, sock, message, downloadQuotedMedia,
+        citado, mediaDirecta,
+        contextoExtra: {
+          grupo: grupoCtx,
+          perfil: perfilXpUsuario([senderJidDe(message), message.key.participant, message.key.remoteJid]),
+          canalNombre: contextoDescargaCanal(sock)?.forwardedNewsletterMessageInfo?.newsletterName || '',
+          botOn: chatOn, iavoz: iaVozActiva(jid), esOwner: await esOwnerUnaVez(),
+        },
+        sock, message: mensajeOriginal, downloadQuotedMedia,
       });
       const rapido = await Promise.race([
         promesa.then((t) => ({ t })), new Promise((r) => setTimeout(() => r(null), 2500)),
       ]);
-      const quiereVoz = iaVozActiva(jid);
+      const quiereVoz = iaVozActiva(jid) || Boolean(message.__iaVoz);
       if (rapido) {
         if (quiereVoz) await responderIaConVoz(sock, jid, message, rapido.t);
         else await reply({ text: rapido.t });

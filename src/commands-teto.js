@@ -745,3 +745,14 @@ TETO_COMMANDS.setgenero = TETO_COMMANDS.setgenre;
 TETO_COMMANDS.delgenero = TETO_COMMANDS.delgenre;
 TETO_COMMANDS.setnacimiento = TETO_COMMANDS.setbirth;
 TETO_COMMANDS.delnacimiento = TETO_COMMANDS.delbirth;
+
+// Perfil seguro para contexto IA: XP/nivel y datos que el usuario
+// cargó en su perfil Cocardo. Sin números ni fecha de nacimiento.
+export function perfilXpUsuario(senderJids = []) {
+  const e = cargar();
+  const candidatos = (Array.isArray(senderJids) ? senderJids : [senderJids]).filter(Boolean);
+  const clave = candidatos.find((j) => e.xp[j] || e.perfil[j]) || candidatos[0] || '';
+  const xp = e.xp[clave] || 0;
+  const perfil = e.perfil[clave] || {};
+  return { xp, nivel: nivelDe(xp), descripcion: perfil.descripcion || '', favorito: perfil.favorito || '' };
+}

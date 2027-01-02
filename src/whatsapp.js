@@ -18,6 +18,7 @@ import pino from 'pino';
 import { config } from './config.js';
 import { handleCommand } from './commands.js';
 import { registrarContactoConocido } from './commands-canal.js';
+import { envolverSockMensajesBot } from './mensajes-bot.js';
 import { iniciarRecordatorios } from './commands-v3.js';
 import { rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
@@ -191,6 +192,7 @@ export async function startWhatsApp() {
     generateHighQualityLinkPreview: false,
   });
 
+  envolverSockMensajesBot(sock);
   currentSock = sock;
   let pairingRequested = false;
   let openedOnce = false;
