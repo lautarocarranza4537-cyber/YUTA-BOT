@@ -122,18 +122,32 @@ ${c('encuesta <pregunta>', 'encuesta con opciones en el grupo')}
 ✿ Ej: *${p}play* lofi · o sin prefijo: *cocardo descarga lofi*`;
 }
 
-export function botInfoText(state) {
+export function botInfoText(state, prefijoUsado) {
   const mem = process.memoryUsage();
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
   const total = totalmem();
   const libre = freemem();
   const usoPct = ((total - libre) / total * 100).toFixed(0);
-  const barra = '█'.repeat(Math.round(usoPct / 10)) + '░'.repeat(10 - Math.round(usoPct / 10));
-  return `• :･ﾟ⊹˚• \`『 Servidor en vivo 』\` •˚⊹:･ﾟ•
+  const prefijos = config.prefixes?.length ? config.prefixes : [config.prefix];
+  const usado = prefijoUsado || config.prefix;
+  const nombreCorto = String(config.botName || 'Cocardo').split(/\s+/)[0];
+  const dueno = String(config.ownerName || 'Jonathan').split('|')[0].trim();
+  const sufijo = String(config.pairingNumber || '').slice(-4);
+  return `✿  Informacion del Bot *${nombreCorto}*
+
+✿ *Nombre corto:* ${nombreCorto}
+✿ *Nombre largo:* ${config.botName}
+✎ *Prefijo usado:* ${usado}
+✎ *Prefijos disponibles:* ${prefijos.join(' , ')}
+
+❒ *Host:* Cloady
+❒ *Conectado a:* WhatsApp${sufijo ? ` ····${sufijo}` : ''} · ${state || 'conectado'}
+❒ *Tipo:* Bot personal
+❒ *Dueño:* ${dueno}
+
 ᰔᩚ *RAM del bot:* ${mb(mem.rss)}
 > ✦ Heap: ${mb(mem.heapUsed)} / ${mb(mem.heapTotal)}
 ᰔᩚ *RAM del servidor:* ${mb(total - libre)} / ${mb(total)} (${usoPct}%)
-> ✦ ${barra}
 ᰔᩚ *CPU:* ${cpus().length} núcleo(s) · carga ${loadavg()[0].toFixed(2)}
-> ✦ Node ${process.version}`;
+> ✦ Node ${process.version} · activo ${uptime()}`;
 }

@@ -2042,7 +2042,7 @@ export async function handleCommand(sock, message, getState) {
           backup: 'Te manda un documento con el respaldo del estado (historial, notas, recordatorios, IA, banner). Guárdalo en el chat.',
           restaurar: 'Cita el documento de *' + p + 'backup* y escribe *' + p + 'restaurar* para recuperar el estado.',
           ping: 'Velocidad de respuesta del bot.',
-          botinfo: 'RAM y CPU del servidor en vivo.',
+          botinfo: 'Información del bot y del servidor en vivo.',
           owner: 'Tarjeta de contacto del owner.',
           tagall: 'Menciona a todos en el grupo (solo grupos).',
           encuesta: 'Encuesta en el grupo. Ej: *' + p + 'encuesta* ¿Pizza o empanadas? | Pizza | Empanadas',
@@ -2183,7 +2183,7 @@ export async function handleCommand(sock, message, getState) {
       case 'status':
       case 'botinfo':
       case 'infobot':
-        await reply({ text: botInfoText(getState()) });
+        await reply({ text: botInfoText(getState(), usado) });
         break;
 
       case 'owner':
