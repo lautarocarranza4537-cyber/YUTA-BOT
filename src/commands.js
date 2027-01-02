@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
-import { menuInteractivoHtml } from './menu-interactivo.js';
+import { menuInteractivoHtml, menuInteractivoThumbnail } from './menu-interactivo.js';
 import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
@@ -2244,10 +2244,18 @@ export async function handleCommand(sock, message, getState) {
             comandos: ALL_COMMANDS(),
             prefijo: usado || config.prefix,
           });
+          const documento = Buffer.from(html);
+          const miniatura = menuInteractivoThumbnail();
           await reply({
-            document: Buffer.from(html),
+            document: documento,
+            // text/html exacto (sin charset): es el tipo que el
+            // teléfono receptor usa para elegir visor/navegador.
             mimetype: 'text/html',
-            fileName: '🎲 Menú Cocardo.html',
+            // Nombre simple, sin emoji ni acentos: algunos gestores
+            // de archivos/visores viejos fallan con nombres raros.
+            fileName: 'Cocardo.html',
+            fileLength: documento.length,
+            ...(miniatura ? { jpegThumbnail: miniatura } : {}),
             caption: '🎲 Click aquí para abrir el menú',
           });
           break;

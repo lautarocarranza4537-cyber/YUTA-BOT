@@ -52,6 +52,29 @@ const ICONOS = {
   Anime: '🌸', 'Colección': '🃏',
 };
 
+// Miniatura JPEG chica (192px/~5 KB) de la misma foto, para el
+// jpegThumbnail del documento: algunos WhatsApp muestran mejor la
+// tarjeta del archivo con vista previa. No afecta cómo se abre el
+// HTML (eso depende del visor/app del teléfono receptor).
+const thumbPath = join(
+  dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'banners',
+  'menu-cocardo-thumb.jpg.b64',
+);
+let thumbCache;
+export function menuInteractivoThumbnail() {
+  if (thumbCache !== undefined) return thumbCache;
+  thumbCache = null;
+  try {
+    if (existsSync(thumbPath)) {
+      const buf = Buffer.from(readFileSync(thumbPath, 'utf8').replace(/\s+/g, ''), 'base64');
+      if (buf.length > 100 && buf.length < 30000 && buf[0] === 0xff && buf[1] === 0xd8) {
+        thumbCache = buf;
+      }
+    }
+  } catch { /* sin miniatura: documento común */ }
+  return thumbCache;
+}
+
 let cache = { clave: '', html: '' };
 
 export function menuInteractivoHtml({ total = 0, comandos = [], prefijo = '' } = {}) {
@@ -81,8 +104,9 @@ export function menuInteractivoHtml({ total = 0, comandos = [], prefijo = '' } =
 
   const html = `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>🎲 Menú ${esc(config.botName)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Cocardo</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html{scroll-behavior:smooth}
@@ -249,6 +273,16 @@ background-size:240% 100%;animation:oro 5.5s linear infinite}
 @keyframes entraCard{from{opacity:0;transform:translateY(30px) scale(.96)}to{opacity:1;transform:none}}
 @keyframes progreso{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes heroParallax{from{transform:scale(1.10) translateY(0)}to{transform:scale(1.16) translateY(56px)}}
+/* Respaldo para visores WebView viejos sin grid/sticky modernos:
+   el menú se sigue viendo y tocando, solo más simple. */
+@supports not (display:grid){
+  .grid{display:block}
+  details.card{margin:0 0 11px}
+  details.card[open]{grid-column:auto}
+}
+@supports not (position:sticky){
+  .pills{position:relative}
+}
 /* Respeto a quien prefiere menos movimiento */
 @media (prefers-reduced-motion: reduce){
   *,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;
@@ -258,7 +292,7 @@ background-size:240% 100%;animation:oro 5.5s linear infinite}
 </style></head><body>
 <header id="top"${foto ? '' : ' class="sin-foto"'}>${foto ? `<img class="foto" src="${foto}" alt="Cocardo"><div class="tinte"></div><div class="marco"></div><span class="flota a">🍨</span><span class="flota b">🍦</span><span class="flota c">✦</span>` : ''}<div class="velo">
 <span class="badge">✦ LA HELADERÍA OFICIAL ✦</span>
-<h1>${esc(nombreCorto)}<span class="oro">Menú Interactivo</span></h1>
+<h1>${esc(nombreCorto)}</h1>
 <div class="sub">🍨 <b>${esc(config.botName)}</b> · todos los sabores, un solo lugar</div>
 <div class="chips"><span class="chip">✧ ${totalReal} comandos</span><span class="chip verde">Prefijo&nbsp; ${esc(p)}</span><span class="chip">👆 Tocá y descubrí</span></div>
 </div></header>
