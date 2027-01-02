@@ -74,7 +74,7 @@ ${code ? `<p>🔑 CÓDIGO DE VINCULACIÓN</p><p style="font-size:44px;font-weigh
   });
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState(), pairing: globalThis.__yutaPairingDiag?.() || null, reacciones: globalThis.__cocardoReactionDiag?.() || null, cookies: config.cookiesCount || 0, cookiesEstado: config.cookiesEstado || null, descargas: globalThis.__cocardoDescargaDiag || null, bannerTarjeta: globalThis.__cocardoBannerDiag || null, carousel: globalThis.__cocardoCarouselDiag || null, build: 'pin-carousel-diag-2' });
+    res.json({ ok: true, bot: config.botName, whatsapp: getWhatsAppState(), pairing: globalThis.__yutaPairingDiag?.() || null, reacciones: globalThis.__cocardoReactionDiag?.() || null, cookies: config.cookiesCount || 0, cookiesEstado: config.cookiesEstado || null, descargas: globalThis.__cocardoDescargaDiag || null, bannerTarjeta: globalThis.__cocardoBannerDiag || null, carousel: globalThis.__cocardoCarouselDiag || null, ia: globalThis.__cocardoIaDiag?.() || null, build: 'pin-carousel-diag-2' });
   });
 
   // API_KEY opcional por env: si no está, la API queda abierta (como hoy).

@@ -186,15 +186,48 @@ export function detectarAccion(texto) {
 }
 export const esAccionSegura = (c) => ACCIONES_SEGURAS.has(c);
 
-const circuitos = new Map();
+// Router unificado multi-proveedor: una sola persona/contexto/
+// memoria/acciones; por debajo, proveedores gratis con clave por
+// env, puntaje por latencia+éxito, breaker por proveedor y
+// fallback en serie (no carrera: quemaría varias cuotas gratis).
+const salud = new Map();
 const cache = new Map();
-function circuitoAbierto(f) { const c = circuitos.get(f); return Boolean(c && c.hasta > Date.now()); }
-function fallo(f) {
-  const c = circuitos.get(f) || { fallos: 0, hasta: 0 };
-  c.fallos += 1;
-  if (c.fallos >= 3) { c.hasta = Date.now() + 10 * 60_000; c.fallos = 0; }
-  circuitos.set(f, c);
+const diagIA = { ganador: null, ms: null, fallos: [], at: null };
+function estadoProv(nombre) {
+  if (!salud.has(nombre)) salud.set(nombre, { ok: 0, fallos: 0, seguidos: 0, msProm: null, hasta: 0, ultimoError: null });
+  return salud.get(nombre);
 }
+function circuitoAbierto(f) { return estadoProv(f).hasta > Date.now(); }
+function fallo(f, error) {
+  const c = estadoProv(f);
+  c.fallos += 1; c.seguidos += 1;
+  c.ultimoError = String(error?.message || error || 'error').slice(0, 80);
+  if (c.seguidos >= 3) { c.hasta = Date.now() + 10 * 60_000; c.seguidos = 0; }
+}
+function exito(f, ms) {
+  const c = estadoProv(f);
+  c.ok += 1; c.seguidos = 0; c.hasta = 0; c.ultimoError = null;
+  c.msProm = c.msProm == null ? ms : Math.round(c.msProm * 0.7 + ms * 0.3);
+}
+// Orden: prioridad base (calidad/velocidad gratis) ajustada por
+// salud medida. Sin historial manda la prioridad; el que viene
+// rápido y sin fallos sube, el que falla baja.
+function puntajeProv(p) {
+  const c = estadoProv(p.nombre);
+  let score = p.prioridad;
+  if (c.msProm != null) score += Math.min(30, c.msProm / 400);
+  score += c.seguidos * 25 + Math.min(20, c.fallos * 2) - Math.min(10, c.ok);
+  if (circuitoAbierto(p.nombre)) score += 1000;
+  return score;
+}
+// Diagnóstico seguro para /health: solo booleanos y nombres.
+export function diagProveedoresIA() {
+  return {
+    proveedores: PROVEEDORES_IA.map((p) => ({ nombre: p.nombre, configurado: p.configurado(), modelo: p.modelo() })),
+    ganador: diagIA.ganador, ms: diagIA.ms, fallos: diagIA.fallos, at: diagIA.at,
+  };
+}
+globalThis.__cocardoIaDiag = diagProveedoresIA;
 
 export function fallbackIAv2(pregunta, { citado = null, comandos = [], prefijo = '¢' } = {}) {
   const q = sinAcentos(pregunta);
@@ -266,6 +299,89 @@ async function analizarMediaCitada({ citado, pregunta, downloadQuotedMedia, sock
   } catch { return null; }
 }
 
+
+// Tabla de proveedores gratis (clave por env, modelo configurable
+// por env *_MODEL). Sin clave, el proveedor se salta solo.
+const env = (n) => process.env[n] || '';
+const openaiCompat = (url, clave, modelo, extra = {}) => async ({ sistema, usuario, pedir }) => {
+  const t = await pedir(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${clave}`, ...extra },
+    body: JSON.stringify({
+      model: modelo, max_tokens: 350, temperature: 0.7,
+      messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }],
+    }),
+  });
+  const d = JSON.parse(t);
+  const c = d.choices?.[0]?.message?.content;
+  return Array.isArray(c) ? c.map((x) => x.text || '').join('') : c || '';
+};
+export const PROVEEDORES_IA = [
+  { nombre: 'groq', prioridad: 10, envClave: 'GROQ_API_KEY', configurado: () => Boolean(env('GROQ_API_KEY')),
+    modelo: () => env('GROQ_MODEL') || 'llama-3.3-70b-versatile',
+    llamar: (ctx) => openaiCompat('https://api.groq.com/openai/v1/chat/completions', env('GROQ_API_KEY'), env('GROQ_MODEL') || 'llama-3.3-70b-versatile')(ctx) },
+  { nombre: 'cerebras', prioridad: 15, envClave: 'CEREBRAS_API_KEY', configurado: () => Boolean(env('CEREBRAS_API_KEY')),
+    modelo: () => env('CEREBRAS_MODEL') || 'gpt-oss-120b',
+    llamar: (ctx) => openaiCompat('https://api.cerebras.ai/v1/chat/completions', env('CEREBRAS_API_KEY'), env('CEREBRAS_MODEL') || 'gpt-oss-120b')(ctx) },
+  { nombre: 'gemini', prioridad: 20, envClave: 'GEMINI_API_KEY', configurado: () => Boolean(env('GEMINI_API_KEY')),
+    modelo: () => env('GEMINI_MODEL') || 'gemini-2.5-flash',
+    llamar: async ({ prompt, pedir }) => {
+      const t = await pedir(
+        `https://generativelanguage.googleapis.com/v1beta/models/${env('GEMINI_MODEL') || 'gemini-2.5-flash'}:generateContent`,
+        { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env('GEMINI_API_KEY') },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
+      return JSON.parse(t).candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('') || '';
+    } },
+  { nombre: 'openrouter', prioridad: 30, envClave: 'OPENROUTER_API_KEY', configurado: () => Boolean(env('OPENROUTER_API_KEY')),
+    modelo: () => env('OPENROUTER_MODEL') || 'openrouter/free',
+    llamar: (ctx) => openaiCompat('https://openrouter.ai/api/v1/chat/completions', env('OPENROUTER_API_KEY'), env('OPENROUTER_MODEL') || 'openrouter/free',
+      { 'http-referer': 'https://yuta-bot-kndgcj7k-bold-otter-16.cloady.io', 'x-title': 'Cocardo Bot' })(ctx) },
+  { nombre: 'mistral', prioridad: 35, envClave: 'MISTRAL_API_KEY', configurado: () => Boolean(env('MISTRAL_API_KEY')),
+    modelo: () => env('MISTRAL_MODEL') || 'mistral-small-latest',
+    llamar: (ctx) => openaiCompat('https://api.mistral.ai/v1/chat/completions', env('MISTRAL_API_KEY'), env('MISTRAL_MODEL') || 'mistral-small-latest')(ctx) },
+  { nombre: 'cloudflare', prioridad: 40, envClave: 'CLOUDFLARE_API_TOKEN+CLOUDFLARE_ACCOUNT_ID',
+    configurado: () => Boolean(env('CLOUDFLARE_API_TOKEN') && env('CLOUDFLARE_ACCOUNT_ID')),
+    modelo: () => env('CLOUDFLARE_MODEL') || '@cf/meta/llama-3.1-8b-instruct',
+    llamar: async ({ sistema, usuario, pedir }) => {
+      const modelo = env('CLOUDFLARE_MODEL') || '@cf/meta/llama-3.1-8b-instruct';
+      const t = await pedir(
+        `https://api.cloudflare.com/client/v4/accounts/${env('CLOUDFLARE_ACCOUNT_ID')}/ai/run/${modelo}`,
+        { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env('CLOUDFLARE_API_TOKEN')}` },
+          body: JSON.stringify({ messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }], max_tokens: 350 }) });
+      const d = JSON.parse(t);
+      return d.result?.response || d.result?.choices?.[0]?.message?.content || '';
+    } },
+  { nombre: 'sambanova', prioridad: 45, envClave: 'SAMBANOVA_API_KEY', configurado: () => Boolean(env('SAMBANOVA_API_KEY')),
+    modelo: () => env('SAMBANOVA_MODEL') || 'Meta-Llama-3.3-70B-Instruct',
+    llamar: (ctx) => openaiCompat('https://api.sambanova.ai/v1/chat/completions', env('SAMBANOVA_API_KEY'), env('SAMBANOVA_MODEL') || 'Meta-Llama-3.3-70B-Instruct')(ctx) },
+  { nombre: 'cohere', prioridad: 50, envClave: 'COHERE_API_KEY', configurado: () => Boolean(env('COHERE_API_KEY')),
+    modelo: () => env('COHERE_MODEL') || 'command-r7b-12-2024',
+    llamar: async ({ sistema, usuario, pedir }) => {
+      const t = await pedir('https://api.cohere.com/v2/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env('COHERE_API_KEY')}` },
+        body: JSON.stringify({ model: env('COHERE_MODEL') || 'command-r7b-12-2024', max_tokens: 350,
+          messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }] }) });
+      const d = JSON.parse(t);
+      return d.message?.content?.map((x) => x.text || '').join('') || '';
+    } },
+  { nombre: 'together', prioridad: 55, envClave: 'TOGETHER_API_KEY', configurado: () => Boolean(env('TOGETHER_API_KEY')),
+    modelo: () => env('TOGETHER_MODEL') || 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    llamar: (ctx) => openaiCompat('https://api.together.xyz/v1/chat/completions', env('TOGETHER_API_KEY'), env('TOGETHER_MODEL') || 'meta-llama/Llama-3.3-70B-Instruct-Turbo')(ctx) },
+  { nombre: 'huggingface', prioridad: 60, envClave: 'HF_TOKEN', configurado: () => Boolean(env('HF_TOKEN')),
+    modelo: () => env('HF_MODEL') || 'meta-llama/Llama-3.3-70B-Instruct',
+    llamar: (ctx) => openaiCompat('https://router.huggingface.co/v1/chat/completions', env('HF_TOKEN'), env('HF_MODEL') || 'meta-llama/Llama-3.3-70B-Instruct')(ctx) },
+  { nombre: 'pollinations-key', prioridad: 70, envClave: 'POLLINATIONS_API_KEY', configurado: () => Boolean(env('POLLINATIONS_API_KEY')),
+    modelo: () => 'openai-fast',
+    llamar: ({ prompt, pedir }) => pedir(
+      `https://text.pollinations.ai/${encodeURIComponent(prompt.slice(0, 3500))}?model=openai-fast&referrer=cocardo-bot`,
+      { headers: { authorization: `Bearer ${env('POLLINATIONS_API_KEY')}` } }) },
+  { nombre: 'pollinations', prioridad: 80, envClave: null, configurado: () => true,
+    modelo: () => 'openai-fast',
+    llamar: ({ prompt, pedir }) => pedir(
+      `https://text.pollinations.ai/${encodeURIComponent(prompt.slice(0, 3500))}?model=openai-fast&referrer=cocardo-bot`, {}) },
+];
+
 export async function preguntarIAv2({
   pregunta, jid, usuarioId, nombre, esGrupo, prefijo, comandos = [],
   citado = null, sock, message, downloadQuotedMedia,
@@ -302,51 +418,31 @@ export async function preguntarIAv2({
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return t;
   };
-  const fuentes = [];
-  if (process.env.GROQ_API_KEY) {
-    fuentes.push(['groq', async () => {
-      const t = await pedir('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.GROQ_API_KEY}` },
-        body: JSON.stringify({
-          model: 'llama-3.3-70b-versatile', max_tokens: 350, temperature: 0.7,
-          messages: [{ role: 'system', content: sistema }, { role: 'user', content: `${contexto}\n\n${limpia || '¿Qué es esto?'}` }],
-        }),
-      });
-      return JSON.parse(t).choices?.[0]?.message?.content || '';
-    }]);
-  }
-  if (process.env.GEMINI_API_KEY) {
-    fuentes.push(['gemini', async () => {
-      const t = await pedir(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) },
-      );
-      return JSON.parse(t).candidates?.[0]?.content?.parts?.[0]?.text || '';
-    }]);
-  }
-  const polli = (conClave) => () => pedir(
-    `https://text.pollinations.ai/${encodeURIComponent(prompt.slice(0, 3500))}?model=openai-fast&referrer=cocardo-bot`,
-    conClave ? { headers: { authorization: `Bearer ${process.env.POLLINATIONS_API_KEY}` } } : {},
-  );
-  if (process.env.POLLINATIONS_API_KEY) fuentes.push(['pollinations-key', polli(true)]);
-  fuentes.push(['pollinations', polli(false)]);
-
+  const usuario = `${contexto}\n\n${limpia || '¿Qué es esto?'}`;
+  const fuentes = PROVEEDORES_IA.filter((p) => p.configurado())
+    .sort((a, b) => puntajeProv(a) - puntajeProv(b));
   const deadline = Date.now() + 40_000;
   let texto = '';
-  for (const [nombreFuente, fn] of fuentes) {
-    if (circuitoAbierto(nombreFuente) || Date.now() > deadline) continue;
+  diagIA.fallos = [];
+  for (const prov of fuentes) {
+    if (circuitoAbierto(prov.nombre) || Date.now() > deadline) continue;
     for (let intento = 0; intento < 2 && !texto; intento += 1) {
+      const t0 = Date.now();
       try {
-        texto = limpiarRespuestaIA(await fn(), limpia);
-        if (texto) circuitos.delete(nombreFuente); else fallo(nombreFuente);
-      } catch {
-        fallo(nombreFuente);
+        texto = limpiarRespuestaIA(await prov.llamar({ sistema, usuario, prompt, pedir }), limpia);
+        if (texto) {
+          exito(prov.nombre, Date.now() - t0);
+          diagIA.ganador = prov.nombre; diagIA.ms = Date.now() - t0; diagIA.at = new Date().toISOString();
+        } else { fallo(prov.nombre, 'respuesta vacía'); diagIA.fallos.push(`${prov.nombre}: vacía`); }
+      } catch (e) {
+        fallo(prov.nombre, e);
+        diagIA.fallos.push(`${prov.nombre}: ${String(e?.message || e).slice(0, 60)}`);
         if (intento === 0 && Date.now() < deadline - 6000) await new Promise((r) => setTimeout(r, 700));
       }
     }
     if (texto) break;
   }
+  if (!texto) { diagIA.ganador = 'fallback-local'; diagIA.ms = null; diagIA.at = new Date().toISOString(); }
   if (!texto) texto = fallbackIAv2(limpia, { citado, comandos, prefijo });
   else if (!texto.startsWith('🌴')) texto = `🌴 ${texto}`;
   registrarMensajeChat(jid, nombre, limpia);
