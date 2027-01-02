@@ -49,6 +49,10 @@ import { BAILEYS_COMMANDS } from './commands-baileys.js';
 import { CANAL_COMMANDS, contextoDescargaCanal } from './commands-canal.js';
 import { camposNotaVoz } from './ondas.js';
 import { esChunkMediaValido } from './providers.js';
+import {
+  registrarMensajeChat, extraerCitado, detectarAccion, esAccionSegura,
+  preguntarIAv2, recordarDato, olvidarDato, memoriaUsuario, resetIaChat,
+} from './ia.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
@@ -1393,7 +1397,7 @@ export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pinvideo', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
-  'ver', 'bot', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
+  'ver', 'bot', 'iamemoria', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
 ])];
@@ -1640,6 +1644,9 @@ export async function handleCommand(sock, message, getState) {
   // owner, sin excepciones (ni .ver, ni UNO, ni órdenes naturales).
   if (!chatOn && !(await esOwnerUnaVez())) return false;
   try { registrarActividadXp(jid, senderJidDe(message)); } catch {}
+  if (!['ia', 'ai', 'gpt'].includes(command)) {
+    try { registrarMensajeChat(jid, message.pushName || '', text, { propio: Boolean(message.key.fromMe) }); } catch {}
+  }
   if (OWNER_ONLY.has(command) && !(await esOwnerUnaVez())) {
     await reply({ text: '🔒 Ese comando es solo del owner.' });
     return true;
@@ -1654,6 +1661,62 @@ export async function handleCommand(sock, message, getState) {
     }
     // Reacción ⚔️ al mensaje que invocó al bot.
     sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
+    if (['ia', 'ai', 'gpt', 'iamemoria'].includes(command)) {
+      const usuarioId = senderJidDe(message).split('@')[0].split(':')[0];
+      const sub = input.trim();
+      if (command === 'iamemoria' || /^memoria$/i.test(sub)) {
+        const datos = memoriaUsuario(usuarioId);
+        await reply({ text: datos.length
+          ? `🧠 *Lo que recuerdo de vos:*\n${datos.map((d) => `• ${d}`).join('\n')}\n\nBorrar: *${p}ia olvida todo*`
+          : `🧠 No tengo nada guardado de vos. Guardá con *${p}ia recuerda* <dato>.` });
+        return true;
+      }
+      if (/^reset$/i.test(sub)) {
+        resetIaChat(jid);
+        await reply({ text: '🧠 Listo, borré el historial de la IA en este chat.' });
+        return true;
+      }
+      const rec = sub.match(/^recuerda\s+(.+)$/i);
+      if (rec) { await reply({ text: recordarDato(usuarioId, rec[1]) }); return true; }
+      const olv = sub.match(/^olvida\s*(.*)$/i);
+      if (olv) { await reply({ text: olvidarDato(usuarioId, olv[1]) }); return true; }
+      // Acción segura en lenguaje natural por el mismo dispatch
+      // (gates owner/bot on intactos); owner/admin nunca por IA.
+      const accion = message.__iaAccion ? null : detectarAccion(sub);
+      if (accion?.bloqueada) {
+        await reply({ text: '🔒 Eso es solo del owner y no lo ejecuto por la IA.' });
+        return true;
+      }
+      if (accion && esAccionSegura(accion.command)) {
+        const clon = {
+          ...message, __iaAccion: true,
+          message: { conversation: `${p}${accion.command} ${accion.input}`.trim() },
+        };
+        return handleCommand(sock, clon, getState);
+      }
+      const citado = extraerCitado(message);
+      if (!sub && !citado) {
+        await reply({ text: `🌴 Preguntame algo: *${p}ia* ¿quién sos? También citá un mensaje y preguntame por él, o *${p}ia recuerda* <dato>.` });
+        return true;
+      }
+      // Respuesta progresiva: placeholder y edición con la final.
+      let placeholder = null;
+      const promesa = preguntarIAv2({
+        pregunta: sub, jid, usuarioId, nombre: message.pushName || '',
+        esGrupo: isGroup, prefijo: String(p), comandos: ALL_COMMANDS(),
+        citado, sock, message, downloadQuotedMedia,
+      });
+      const rapido = await Promise.race([
+        promesa.then((t) => ({ t })), new Promise((r) => setTimeout(() => r(null), 2500)),
+      ]);
+      if (rapido) { await reply({ text: rapido.t }); return true; }
+      placeholder = await reply({ text: '🌴 Pensando…' }).catch(() => null);
+      const respuesta = await promesa;
+      if (placeholder?.key) {
+        await sock.sendMessage(jid, { text: respuesta, edit: placeholder.key }).catch(() => reply({ text: respuesta }));
+      } else await reply({ text: respuesta });
+      return true;
+    }
     if (BAILEYS_COMMANDS[command]) {
       await BAILEYS_COMMANDS[command]({ sock, jid, message, input, reply, isGroup });
       return true;
@@ -2283,7 +2346,7 @@ export async function handleCommand(sock, message, getState) {
           menu: 'Menú principal con foto y lista tocable.',
           menu2: 'Todos los comandos extra por categoría.',
           ayuda: 'Ayuda de un comando. Ej: *' + p + 'ayuda* play',
-          ia: 'Habla con la IA de Cocardo (recuerda tus gustos y canciones). Ej: *' + p + 'ia* ¿quién sos? También sin prefijo: *cocardo, hola*',
+          ia: 'IA de Cocardo: lee el mensaje citado, conoce los comandos y ejecuta acciones seguras. Ej: *' + p + 'ia* ¿qué comando descarga video? · *' + p + 'ia recuerda* <dato> · *' + p + 'ia reset*',
           clima: 'Ej: *' + p + 'clima* Córdoba (o: cocardo clima en Córdoba)',
           dolar: 'Cotización del dólar en Argentina.',
           noticias: 'Titulares del momento.',
