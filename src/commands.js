@@ -773,16 +773,30 @@ function encolarDescarga(sock, jid, message, fn) {
 // En audio va en la tarjeta con imagen; en video va como caption
 // debajo del video, sin imagen previa (pedido de Lautaro).
 function textoInfoDescarga(info, target, type, tituloFallback = '') {
+  // Estilo pedido por Jonathan (2027-01-01): tarjeta con > y símbolos.
   const titulo = info?.title || tituloFallback || 'Descarga';
-  const vistas = info?.views
-    ? info.views >= 1e6 ? `${(info.views / 1e6).toFixed(1)}M views`
-      : info.views >= 1e3 ? `${(info.views / 1e3).toFixed(1)}K views`
-      : `${info.views} views`
-    : '—';
+  const fmtVistas = (v) => {
+    const corta = (n, sufijo) => `${n.toFixed(1).replace(/\.0$/, '')}${sufijo} views`;
+    if (v >= 1e6) return corta(v / 1e6, 'M');
+    if (v >= 1e3) return corta(v / 1e3, 'K');
+    return `${v} views`;
+  };
+  // Link corto de YouTube cuando se puede; si no, el destino tal cual.
+  const yt = String(target || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/);
+  const link = yt ? `https://youtu.be/${yt[1]}` : target;
   const peso = info?.filesize
     ? `≈ ${(info.filesize / 1024 / 1024).toFixed(1)} MB`
-    : info?.duration ? `≈ ${(info.duration * (type === 'audio' ? 16 : 120) / 1024).toFixed(1)} MB` : '—';
-  return `「✦」 *${titulo}*\n\n┊✦ Canal: *${info?.uploader || '—'}*\n┊✰ Vistas: *${vistas}*\n┊⏳ Duración: *${formatDuration(info?.duration || 0)}*\n┊🎞️ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*\n┊⚖️ Peso: *${peso}*\n┊🔗 Link: ${target}`;
+    : info?.duration ? `≈ ${(info.duration * (type === 'audio' ? 16 : 120) / 1024).toFixed(1)} MB` : null;
+  const lineas = [
+    info?.uploader ? `> ✦ Canal: *${info.uploader}*` : null,
+    // Sin vistas reales no se inventa: la línea se omite.
+    info?.views ? `> ✰ Vistas: *${fmtVistas(info.views)}*` : null,
+    info?.duration ? `> ⴵ Duración: *${formatDuration(info.duration)}*` : null,
+    `> ❖ Calidad: *${type === 'audio' ? 'Audio 128 kbps' : 'Video 720p'}*`,
+    peso ? `> ❒ Peso: *${peso}*` : null,
+    link ? `> 🜸 Link: ${link}` : null,
+  ].filter(Boolean);
+  return `「✦」 *${titulo}*\n\n${lineas.join('\n')}`;
 }
 
 async function downloadCommand(sock, jid, message, opts) {
@@ -987,10 +1001,25 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
       try {
         const thumbRes = await fetch(info.thumbnail, { signal: AbortSignal.timeout(10_000) });
         if (thumbRes.ok) {
-          // Miniatura tal cual: escalarla con ffmpeg robaba CPU a
-          // la descarga en la 0.1 CPU de Render.
+          // Banner clicable (pedido de Jonathan): texto con
+          // externalAdReply, miniatura grande y sourceUrl al video;
+          // al tocar la foto abre el link. Mismo patrón que el menú.
           const thumb = Buffer.from(await thumbRes.arrayBuffer());
-          await sock.sendMessage(jid, { image: thumb, caption: tarjeta }, { quoted: message });
+          const yt = String(target || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/);
+          await sock.sendMessage(jid, {
+            text: tarjeta,
+            contextInfo: {
+              externalAdReply: {
+                title: (info.title || knownTitle || 'Cocardo Bot').slice(0, 100),
+                body: info.uploader || config.botName,
+                mediaType: 1,
+                renderLargerThumbnail: true,
+                showAdAttribution: false,
+                thumbnail: thumb,
+                sourceUrl: yt ? `https://youtu.be/${yt[1]}` : target,
+              },
+            },
+          }, { quoted: message });
           enviada = true;
         }
       } catch {}
@@ -1018,7 +1047,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
       new Promise((r) => setTimeout(() => r(null), 12_000)),
     ]).catch(() => null);
     tituloAudio = tituloAudio || infoDescarga?.title || '';
-    caption = `${textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename)}\n┊🤖 ${config.botName} · ⏱️ ${segundos}s`;
+    caption = `${textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename)}\n> 🤖 ${config.botName} · ⏱️ ${segundos}s`;
   }
 
   if (type === 'audio' && !asDocument) {
