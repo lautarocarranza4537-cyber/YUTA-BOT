@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { config } from './config.js';
 import { menuText, botInfoText } from './menu.js';
-import { menuInteractivoHtml, menuInteractivoThumbnail } from './menu-interactivo.js';
+import { menuInteractivoHtml } from './menu-interactivo.js';
 import { getBanner, getBannerAudio, getBannerThumbnail, setBanner, clearBanner } from './banner.js';
 import { EXTRA_COMMANDS } from './commands-extra.js';
 import { V3_COMMANDS, recargarEstadoV3, iniciarRecordatorios } from './commands-v3.js';
@@ -2245,18 +2245,21 @@ export async function handleCommand(sock, message, getState) {
             prefijo: usado || config.prefix,
           });
           const documento = Buffer.from(html);
-          const miniatura = menuInteractivoThumbnail();
-          await reply({
+          // Estilo exacto del video que pasó Jonathan: solo el
+          // documento "Click aquí para abrir el menú", marcado
+          // Reenviado, sin caption y sin citar el comando.
+          // El título visible va en `title` (sin .html); el
+          // fileName conserva la extensión para que al tocarlo
+          // WhatsApp lo abra como contenido web.
+          await sock.sendMessage(jid, {
             document: documento,
             // text/html exacto (sin charset): es el tipo que el
             // teléfono receptor usa para elegir visor/navegador.
             mimetype: 'text/html',
-            // Nombre simple, sin emoji ni acentos: algunos gestores
-            // de archivos/visores viejos fallan con nombres raros.
-            fileName: 'Cocardo.html',
+            title: 'Click aquí para abrir el menú',
+            fileName: 'Click aquí para abrir el menú.html',
             fileLength: documento.length,
-            ...(miniatura ? { jpegThumbnail: miniatura } : {}),
-            caption: '🎲 Click aquí para abrir el menú',
+            contextInfo: { forwardingScore: 1, isForwarded: true },
           });
           break;
         }
