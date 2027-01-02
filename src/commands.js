@@ -1448,7 +1448,7 @@ export async function handleCommand(sock, message, getState) {
     const on = botMatch[1] === 'on';
     setBotOn(jid, on);
     await replyEspecial({ text: on
-      ? `✅ *${config.botName}* encendido en este chat. Escribe *${p}menu* para ver comandos. Apágalo con *bot off*.`
+      ? '`Pensé que habían mejores sabores para mí heladería, pero bueno que va`'
       : `🌙 *${config.botName}* apagado en este chat. Enciéndelo con *bot on*.` });
     return true;
   }
