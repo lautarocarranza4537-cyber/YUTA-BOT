@@ -307,6 +307,114 @@ async function conMetadataSticker(webp) {
   }
 }
 
+// --- Stickers animados -------------------------------------------------
+// WhatsApp exige: 512x512, WebP animado (VP8X con bit de animación),
+// <= ~500 KB y metadata EXIF de pack/autor. Sin EXIF el sticker llega
+// en blanco y WhatsApp dice "No se puede ver la información sobre el
+// sticker" (reporte de Jonathan 2027-01-01, video de 16 s). Antes se
+// evitaba wa-sticker-formatter porque su sharp mata la animación, pero
+// eso dejaba el sticker sin metadata: acá el EXIF se inyecta a mano
+// sobre el WebP ya animado, sin re-codificar.
+function exifSticker() {
+  const json = Buffer.from(JSON.stringify({
+    'sticker-pack-id': 'cocardo-bot',
+    'sticker-pack-name': config.botName,
+    'sticker-pack-publisher': config.ownerName,
+    emojis: ['🌴'],
+  }), 'utf8');
+  // TIFF little-endian mínimo con el tag 0x5741 que usa WhatsApp.
+  const exif = Buffer.alloc(22 + json.length);
+  exif.write('II*\0', 0, 'latin1');
+  exif.writeUInt32LE(8, 4);
+  exif.writeUInt16LE(1, 8);
+  exif.writeUInt16LE(0x5741, 10);
+  exif.writeUInt16LE(7, 12);
+  exif.writeUInt32LE(json.length, 14);
+  exif.writeUInt32LE(22, 18);
+  json.copy(exif, 22);
+  return exif;
+}
+
+function conExifSticker(webp) {
+  if (!Buffer.isBuffer(webp) || webp.length < 21
+    || webp.toString('latin1', 0, 4) !== 'RIFF'
+    || webp.toString('latin1', 8, 12) !== 'WEBP'
+    || webp.toString('latin1', 12, 16) !== 'VP8X') return webp;
+  // ¿Ya trae EXIF? No duplicar.
+  let offset = 12;
+  while (offset + 8 <= webp.length) {
+    const tag = webp.toString('latin1', offset, offset + 4);
+    const size = webp.readUInt32LE(offset + 4);
+    if (tag === 'EXIF') return webp;
+    offset += 8 + size + (size % 2);
+  }
+  const exif = exifSticker();
+  const chunk = Buffer.alloc(8 + exif.length + (exif.length % 2));
+  chunk.write('EXIF', 0, 'latin1');
+  chunk.writeUInt32LE(exif.length, 4);
+  exif.copy(chunk, 8);
+  const salida = Buffer.concat([webp, chunk]);
+  salida[20] |= 0x08; // bit EXIF en VP8X
+  salida.writeUInt32LE(salida.length - 8, 4); // tamaño RIFF
+  return salida;
+}
+
+// Valida el WebP animado contra lo que WhatsApp acepta. Devuelve
+// { frames, duracionMs } o null si no sirve (nunca mandar en blanco).
+function validarStickerAnimado(webp) {
+  if (!Buffer.isBuffer(webp) || webp.length < 21 || webp.length > 500_000) return null;
+  if (webp.toString('latin1', 0, 4) !== 'RIFF'
+    || webp.toString('latin1', 8, 12) !== 'WEBP'
+    || webp.toString('latin1', 12, 16) !== 'VP8X'
+    || (webp[20] & 0x02) === 0) return null;
+  const ancho = webp.readUIntLE(24, 3) + 1;
+  const alto = webp.readUIntLE(27, 3) + 1;
+  if (ancho !== 512 || alto !== 512) return null;
+  let offset = 12;
+  let frames = 0;
+  let duracionMs = 0;
+  let tieneExif = false;
+  while (offset + 8 <= webp.length) {
+    const tag = webp.toString('latin1', offset, offset + 4);
+    const size = webp.readUInt32LE(offset + 4);
+    if (tag === 'ANMF' && size >= 16) {
+      frames += 1;
+      duracionMs += webp.readUIntLE(offset + 8 + 12, 3);
+    }
+    if (tag === 'EXIF') tieneExif = true;
+    offset += 8 + size + (size % 2);
+  }
+  if (frames < 2 || duracionMs <= 0 || duracionMs > 10_000 || !tieneExif) return null;
+  return { frames, duracionMs };
+}
+
+// Video -> sticker animado válido o error claro. Recorta a 6 s máx,
+// baja fps/calidad hasta entrar en 450 KB y valida antes de devolver.
+async function crearStickerAnimado(bufferVideo) {
+  const escalera = [
+    [12, 55, 6], [10, 45, 6], [10, 35, 5], [8, 30, 5],
+    [8, 22, 4], [6, 18, 4], [5, 12, 3],
+  ];
+  for (const [fps, quality, dur] of escalera) {
+    for (const codec of ['libwebp_anim', 'libwebp']) {
+      const webp = await ffmpegFromBuffer(bufferVideo, 'mp4', (input) => [
+        '-hide_banner', '-loglevel', 'error', '-i', input,
+        '-t', String(dur),
+        '-vf', `crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=${fps},format=yuv420p`,
+        '-vcodec', codec, '-lossless', '0', '-q:v', String(quality),
+        '-loop', '0', '-an', '-f', 'webp', 'pipe:1',
+      ]).catch(() => null);
+      if (!webp?.length) continue; // encoder ausente: probar el otro
+      if (webp.length > 450_000) break; // bajar un escalón
+      const conExif = conExifSticker(webp);
+      const valido = validarStickerAnimado(conExif);
+      if (valido) return { webp: conExif, duracion: dur, ...valido };
+      break;
+    }
+  }
+  throw new Error('No pude crear un sticker animado válido de ese video (quedaba demasiado pesado). Prueba con un video más corto o con menos movimiento.');
+}
+
 async function ffmpegFromBuffer(buffer, ext, buildArgs, opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'yuta-'));
   const input = join(dir, `input.${ext}`);
@@ -2044,9 +2152,14 @@ export async function handleCommand(sock, message, getState) {
               ]).catch(() => null);
             }
             if (!webp?.length) continue;
-            // Sin wa-sticker-formatter: su sharp nativo suma mucha
-            // RAM en Render free; el sticker va igual de bien.
-            await sock.sendMessage(jid, { sticker: webp });
+            // Sin wa-sticker-formatter (sharp mata la animación),
+            // pero con EXIF inyectado a mano: sin metadata WhatsApp
+            // muestra el sticker en blanco.
+            const conExif = conExifSticker(webp);
+            await sock.sendMessage(jid, {
+              sticker: conExif,
+              isAnimated: Boolean(validarStickerAnimado(conExif)),
+            });
             enviados += 1;
             await new Promise((r) => setTimeout(r, 350));
           } catch (error) {
@@ -2074,7 +2187,7 @@ export async function handleCommand(sock, message, getState) {
                 '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba',
                 '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '80', '-f', 'webp', 'pipe:1',
               ]);
-              if (webp?.length) { await reply({ sticker: webp }); hechos++; }
+              if (webp?.length) { await reply({ sticker: conExifSticker(webp) }); hechos++; }
             } catch {}
           }
           await reply({ text: `✅ ${hechos} stickers del álbum listos.` });
@@ -2086,23 +2199,8 @@ export async function handleCommand(sock, message, getState) {
         }
         let webp;
         if (media.kind === 'video') {
-          // Escalera de calidad hasta entrar en ~480 KB y SIN
-          // wa-sticker-formatter: re-codifica con sharp y mata la
-          // animación (quedaba estático/en blanco).
-          webp = null;
-          for (const [fps, quality, dur] of [[12, 55, 10], [10, 40, 8], [8, 30, 6], [6, 20, 5], [5, 12, 4]]) {
-            webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
-              '-hide_banner', '-loglevel', 'error', '-i', input,
-              '-t', String(dur),
-              '-vf', `crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=${fps},format=rgba`,
-              '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
-              '-loop', '0', '-preset', 'default', '-an',
-              '-f', 'webp', 'pipe:1',
-            ]).catch(() => null);
-            if (webp?.length && webp.length <= 450_000) break;
-          }
-          if (!webp?.length) throw new Error('No se pudo crear el sticker de ese video.');
-          await reply({ sticker: webp, isAnimated: true });
+          const stickerAnim = await crearStickerAnimado(media.buffer);
+          await reply({ sticker: stickerAnim.webp, isAnimated: true });
         } else {
           webp = await ffmpegFromBuffer(media.buffer, 'jpg', (input) => [
             '-hide_banner', '-loglevel', 'error', '-i', input,
@@ -2126,27 +2224,10 @@ export async function handleCommand(sock, message, getState) {
         if (!media || media.kind !== 'video') {
           throw new Error(`Cita un video con sonido y escribe *${p}saud*.`);
         }
-        // WhatsApp: sticker animado máx ~500 KB; si pasa, se ve en
-        // blanco. Recorte cuadrado (sin bordes transparentes) y
-        // reintentos bajando fps/calidad/duración hasta entrar.
-        let webp = null;
-        let duracion = 15;
-        for (const [fps, quality, dur] of [[12, 55, 15], [10, 40, 12], [8, 30, 10], [6, 20, 8], [5, 15, 6], [5, 10, 4]]) {
-          duracion = dur;
-          webp = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
-            '-hide_banner', '-loglevel', 'error', '-i', input,
-            '-t', String(dur),
-            '-vf', `crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=${fps},format=rgba`,
-            '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(quality),
-            '-loop', '0', '-preset', 'default', '-an',
-            '-f', 'webp', 'pipe:1',
-          ]);
-          if (webp.length && webp.length <= 480_000) break;
-        }
-        console.log('[saud] sticker', webp?.length || 0, 'bytes, video', media.buffer.length);
-        if (!webp?.length) {
-          throw new Error('No se pudo crear el sticker de ese video. Prueba con otro.');
-        }
+        const stickerAnim = await crearStickerAnimado(media.buffer);
+        const webp = stickerAnim.webp;
+        const duracion = stickerAnim.duracion;
+        console.log('[saud] sticker', webp.length, 'bytes,', stickerAnim.frames, 'frames, video', media.buffer.length);
         // Audio en Ogg/Opus, misma duración que el sticker.
         const sound = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
           '-hide_banner', '-loglevel', 'error', '-i', input,
@@ -2155,7 +2236,7 @@ export async function handleCommand(sock, message, getState) {
           '-f', 'ogg', 'pipe:1',
         ]).catch(() => null);
         if (!sound?.length) {
-          await reply({ sticker: webp });
+          await reply({ sticker: webp, isAnimated: true });
           await reply({ text: '⚠️ Ese video no tiene audio, te lo dejé como sticker normal.' });
           break;
         }
