@@ -65,32 +65,67 @@ function guardarCanal(datos) {
   writeFileSync(archivoCanal(), JSON.stringify(datos, null, 2));
 }
 
+// La caché guarda JID/nombre/rol, pero el canal puede cambiar de
+// nombre: si la caché tiene más de 15 min se refresca la metadata
+// antes de publicar (y el comando canal siempre refresca), así la
+// confirmación dice el nombre actual y no el viejo. Si el refresco
+// falla se usa la caché tal cual, sin frenar la publicación.
+export const REFRESCO_CANAL_MS = 15 * 60 * 1000;
+const TIMEOUT_METADATA_MS = 6000;
+
+function cacheVencida(canal) {
+  const marca = Date.parse(canal?.actualizadoEn || canal?.guardadoEn || '');
+  return !Number.isFinite(marca) || Date.now() - marca > REFRESCO_CANAL_MS;
+}
+
+async function pedirMetadataCanal(sock) {
+  let temporizador;
+  try {
+    return await Promise.race([
+      sock.newsletterMetadata('invite', CANAL_PREDETERMINADO.invite),
+      new Promise((_, rechazar) => {
+        temporizador = setTimeout(() => rechazar(new Error('metadata timeout')), TIMEOUT_METADATA_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
 // Resuelve el JID del canal predeterminado la primera vez y lo
-// cachea en DATA_DIR/canal.json; después usa la caché.
-export async function resolverCanal(sock) {
+// cachea en DATA_DIR/canal.json; después usa la caché, refrescando
+// nombre/rol cuando venció o cuando se fuerza (comando canal).
+export async function resolverCanal(sock, { forzar = false } = {}) {
   const cacheado = cargarCanal();
-  if (cacheado) return cacheado;
+  if (cacheado && !forzar && !cacheVencida(cacheado)) return cacheado;
   if (typeof sock?.newsletterMetadata !== 'function') {
+    if (cacheado) return cacheado;
     throw new Error('Esta versión de Baileys no expone la API de canales.');
   }
   let meta = null;
   try {
-    meta = await sock.newsletterMetadata('invite', CANAL_PREDETERMINADO.invite);
+    meta = await pedirMetadataCanal(sock);
   } catch {}
   const jid = jidDeMetadata(meta);
   if (!meta || !jid.endsWith('@newsletter')) {
+    // Refresco fallido con caché: se sigue con lo guardado (nombre
+    // viejo incluido) y se reintenta en el próximo uso, porque no
+    // se toca actualizadoEn.
+    if (cacheado) return cacheado;
     throw new Error('No pude resolver el canal predeterminado. Probá de nuevo en un rato.');
   }
-  const rol = meta.viewer_metadata?.role || null;
-  if (rol && !['ADMIN', 'OWNER'].includes(rol)) {
+  const rol = meta.viewer_metadata?.role || cacheado?.rol || null;
+  if (!cacheado && rol && !['ADMIN', 'OWNER'].includes(rol)) {
     throw new Error(`En el canal predeterminado tu rol es ${rol}, no admin. Solo se puede publicar donde sos admin o dueño.`);
   }
+  const ahora = new Date().toISOString();
   const canal = {
     jid,
-    nombre: nombreDeMetadata(meta) || 'Canal de Cocardo',
+    nombre: nombreDeMetadata(meta) || cacheado?.nombre || 'Canal de Cocardo',
     invite: CANAL_PREDETERMINADO.invite,
     rol,
-    guardadoEn: new Date().toISOString(),
+    guardadoEn: cacheado?.guardadoEn || ahora,
+    actualizadoEn: ahora,
   };
   guardarCanal(canal);
   return canal;
@@ -190,7 +225,9 @@ async function publicarEnCanal(ctx, canal, contenido) {
 export const CANAL_COMMANDS = {
   // Info del canal predeterminado.
   canal: async (ctx) => {
-    const canal = await resolverCanal(ctx.sock);
+    // Siempre refresca: si Jonathan renombró el canal, se ve el
+    // nombre nuevo acá y queda guardado para enviar.
+    const canal = await resolverCanal(ctx.sock, { forzar: true });
     await ctx.reply({
       text: `📣 Canal predeterminado: *${canal.nombre || 'Canal de Cocardo'}*`
         + `${canal.rol ? `\nRol: ${canal.rol}` : ''}`
