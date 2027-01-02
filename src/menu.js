@@ -91,7 +91,7 @@ export const CATEGORIAS = [
     ['setbanner', 'Cambia la foto del menú (cita imagen/GIF).'],
   ]],
   ['Herramientas', 'Comandos de herramientas con muchas funciones.', [
-    ['ia • iamemoria', 'IA que lee citados, conoce comandos y recuerda datos.'],
+    ['ia • iamemoria • iavoz on/off', 'IA que lee citados/audios y conoce comandos. iavoz on = solo audios, iavoz off = solo texto.'],
     ['imagina', 'Genera una imagen con IA.'],
     ['editar • aibanana', 'Edita la imagen citada con IA.'],
     ['hd • enhance • remini', 'Mejora la calidad de una imagen o video.'],

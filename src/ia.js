@@ -9,12 +9,13 @@ import { config } from './config.js';
 import { limpiarRespuestaIA } from './commands-v4.js';
 
 const archivo = join(config.dataDir, 'ia-mega.json');
-let estado = { chats: {}, usuarios: {} };
+let estado = { chats: {}, usuarios: {}, vozChats: {} };
 try {
   if (existsSync(archivo)) estado = { ...estado, ...JSON.parse(readFileSync(archivo, 'utf8')) };
 } catch {}
 if (!estado.chats || typeof estado.chats !== 'object') estado.chats = {};
 if (!estado.usuarios || typeof estado.usuarios !== 'object') estado.usuarios = {};
+if (!estado.vozChats || typeof estado.vozChats !== 'object') estado.vozChats = {};
 let guardarTimer = null;
 function guardar() {
   if (guardarTimer) return;
@@ -52,6 +53,33 @@ export function historialChat(jid, max = 12) {
 export function resetIaChat(jid) {
   delete estado.chats[jid];
   guardar();
+}
+
+// Modo voz por chat: lo prende/apaga solo el owner (gate en
+// commands.js). Persistido junto al historial/memoria de la IA.
+export function iaVozActiva(jid) { return Boolean(estado.vozChats[jid]); }
+export function setIaVoz(jid, activa) {
+  if (activa) estado.vozChats[jid] = true; else delete estado.vozChats[jid];
+  guardar();
+  return Boolean(activa);
+}
+// Texto hablable: sin markdown/emojis/links; si es largo, resumen
+// de las primeras oraciones para la nota de voz (el texto completo
+// va aparte cuando supera el tope).
+export function textoParaVoz(texto, max = 600) {
+  const limpio = String(texto || '')
+    .replace(/https?:\/\/\S+/g, 'un enlace')
+    .replace(/[*_`~>#]/g, '')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/\s+/g, ' ').trim();
+  if (limpio.length <= max) return limpio;
+  const oraciones = limpio.match(/[^.!?]+[.!?]?/g) || [limpio];
+  let salida = '';
+  for (const o of oraciones) {
+    if ((salida + o).length > max - 40) break;
+    salida += o;
+  }
+  return `${(salida || limpio.slice(0, max - 40)).trim()} Te dejo el resto por texto.`;
 }
 
 // Memoria explícita por usuario: solo lo que pide guardar con
@@ -248,27 +276,57 @@ export function fallbackIAv2(pregunta, { citado = null, comandos = [], prefijo =
   return '🌴 Mi IA está sin cuota gratuita por ahora. Igual sigo firme: *' + prefijo + 'menu*, *cocardo descarga <nombre>* y comandos funcionan sin IA.';
 }
 
+// Transcripción de un audio de WhatsApp: Groq Whisper, Gemini
+// (entiende audio directo) o Pollinations, según claves cargadas.
+// Devuelve texto o null honesto si no hay clave/cuota.
+export async function transcribirAudio(buffer, mimetype = 'audio/ogg') {
+  if (!buffer?.length) return null;
+  const intentos = [];
+  if (process.env.GROQ_API_KEY) intentos.push(['https://api.groq.com/openai/v1/audio/transcriptions', process.env.GROQ_API_KEY, 'whisper-large-v3-turbo']);
+  if (process.env.MISTRAL_API_KEY) intentos.push(['https://api.mistral.ai/v1/audio/transcriptions', process.env.MISTRAL_API_KEY, process.env.MISTRAL_TRANSCRIBE_MODEL || 'voxtral-mini-latest']);
+  if (process.env.POLLINATIONS_API_KEY) intentos.push(['https://gen.pollinations.ai/v1/audio/transcriptions', process.env.POLLINATIONS_API_KEY, 'whisper-large-v3']);
+  for (const [url, clave, modelo] of intentos) {
+    try {
+      const form = new FormData();
+      form.append('file', new Blob([buffer], { type: mimetype }), 'audio.ogg');
+      form.append('model', modelo);
+      const r = await fetch(url, {
+        method: 'POST', headers: { authorization: `Bearer ${clave}` }, body: form,
+        signal: AbortSignal.timeout(45_000),
+      });
+      const d = await r.json().catch(() => null);
+      if (r.ok && d?.text) return recortar(d.text, 1200);
+    } catch {}
+  }
+  if (process.env.GEMINI_API_KEY && buffer.length <= 16 * 1024 * 1024) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-2.5-flash'}:generateContent`,
+        { method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+          signal: AbortSignal.timeout(45_000),
+          body: JSON.stringify({ contents: [{ parts: [
+            { text: 'Transcribí este audio de WhatsApp en español, solo el texto dicho, sin comentarios.' },
+            { inline_data: { mime_type: mimetype, data: buffer.toString('base64') } },
+          ] }] }) });
+      const d = await r.json().catch(() => null);
+      const t = d?.candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('');
+      if (r.ok && t) return recortar(t, 1200);
+    } catch {}
+  }
+  return null;
+}
+
 // Visión del citado (imagen o miniatura de video/sticker) y
 // transcripción de audio citado si hay clave. Honesto si no hay.
 async function analizarMediaCitada({ citado, pregunta, downloadQuotedMedia, sock, message }) {
   if (!citado || citado.tipo === 'texto') return null;
   if (citado.tipo === 'audio') {
-    const clave = process.env.GROQ_API_KEY || process.env.POLLINATIONS_API_KEY;
-    if (!clave || !downloadQuotedMedia) return null;
+    if (!downloadQuotedMedia) return null;
     try {
       const media = await downloadQuotedMedia(sock, message, { maxBytes: 16 * 1024 * 1024, maxSeconds: 300 });
-      if (!media?.buffer) return null;
-      const form = new FormData();
-      form.append('file', new Blob([media.buffer], { type: 'audio/ogg' }), 'audio.ogg');
-      form.append('model', process.env.GROQ_API_KEY ? 'whisper-large-v3-turbo' : 'whisper-large-v3');
-      const r = await fetch(process.env.GROQ_API_KEY
-        ? 'https://api.groq.com/openai/v1/audio/transcriptions'
-        : 'https://gen.pollinations.ai/v1/audio/transcriptions', {
-        method: 'POST', headers: { authorization: `Bearer ${clave}` }, body: form,
-        signal: AbortSignal.timeout(45_000),
-      });
-      const d = await r.json().catch(() => null);
-      return d?.text ? `Transcripción del audio citado: ${recortar(d.text, 600)}` : null;
+      const texto = media?.buffer ? await transcribirAudio(media.buffer, media.data?.mimetype || 'audio/ogg') : null;
+      return texto ? `Transcripción del audio citado: ${texto}` : null;
     } catch { return null; }
   }
   let buffer = null;

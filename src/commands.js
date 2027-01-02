@@ -52,6 +52,7 @@ import { esChunkMediaValido } from './providers.js';
 import {
   registrarMensajeChat, extraerCitado, detectarAccion, esAccionSegura,
   preguntarIAv2, recordarDato, olvidarDato, memoriaUsuario, resetIaChat,
+  iaVozActiva, setIaVoz, textoParaVoz, transcribirAudio,
 } from './ia.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
@@ -931,6 +932,57 @@ function marcaCanal(sock) {
   return contexto ? { contextInfo: contexto } : {};
 }
 
+// Voz de Cocardo (misma TTS que el comando voz): Google Translate
+// TTS en trozos -> Ogg/Opus mono 48 kHz, nota de voz con ondas y
+// marca de canal. Texto largo: nota resumida + texto completo.
+async function sintetizarNotaVoz(texto) {
+  const hablable = textoParaVoz(texto);
+  if (!hablable) return null;
+  const trozos = hablable.match(/[^.!?\n]{1,180}[.!?]?/g)?.map((t) => t.trim()).filter(Boolean) || [hablable];
+  const partes = [];
+  for (const trozo of trozos.slice(0, 4)) {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=es&q=${encodeURIComponent(trozo)}`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(30_000),
+      headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36' } }).catch(() => null);
+    if (!r?.ok) return null;
+    partes.push(Buffer.from(await r.arrayBuffer()));
+  }
+  const mp3 = Buffer.concat(partes);
+  if (mp3.length < 500) return null;
+  const ogg = await ffmpegFromBuffer(mp3, 'mp3', (input) => [
+    '-hide_banner', '-loglevel', 'error', '-i', input,
+    '-ac', '1', '-ar', '48000', '-codec:a', 'libopus', '-b:a', '64k',
+    '-compression_level', '0', '-f', 'ogg', 'pipe:1',
+  ]).catch(() => null);
+  const audio = ogg?.length ? ogg : mp3;
+  const { _ondas, ...nota } = await camposNotaVoz(audio);
+  return { audio, mimetype: ogg?.length ? 'audio/ogg; codecs=opus' : 'audio/mpeg', ...nota };
+}
+async function responderIaConVoz(sock, jid, message, respuesta) {
+  const nota = await sintetizarNotaVoz(respuesta).catch(() => null);
+  if (!nota) {
+    await sock.sendMessage(jid, { text: respuesta }, { quoted: message });
+    return false;
+  }
+  // iavoz on = SOLO audios: ni siquiera el texto completo en
+  // respuestas largas (la nota va resumida por textoParaVoz).
+  await sock.sendMessage(jid, conMarcaCanal(sock, nota), { quoted: message });
+  return true;
+}
+// Anti-spam conversación IA por voz/natural: 8 por 5 min por
+// persona y chat (la cuota gratis y el grupo se cuidan solos).
+const iaNaturalUsos = new Map();
+function iaNaturalPermitida(jid, sender) {
+  const clave = `${jid}|${sender}`;
+  const ahora = Date.now();
+  const usos = (iaNaturalUsos.get(clave) || []).filter((t) => ahora - t < 5 * 60_000);
+  if (usos.length >= 8) { iaNaturalUsos.set(clave, usos); return false; }
+  usos.push(ahora);
+  iaNaturalUsos.set(clave, usos);
+  while (iaNaturalUsos.size > 500) iaNaturalUsos.delete(iaNaturalUsos.keys().next().value);
+  return true;
+}
+
 async function downloadCommand(sock, jid, message, opts) {
   const registro = opts.signal ? null : registrarDescargaActiva();
   const signal = opts.signal || registro.signal;
@@ -1397,7 +1449,7 @@ export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
   's', 'saud', 'stickeraudio', 'sa', 'toaudio', 'tomp3', 'toimage', 'ttsticker', 'ttstickers', 'pin', 'pinterest', 'pinvideo', 'pindl', 'hd', 'cat', 'ttsearch', 'fbsearch', 'pfp', 'fotoperfil', 'reload', 'reiniciar', 'imagen', 'img', 'image', 'p', 'mega', 'mg', 'gdrive', 'drive', 'apk', 'modapk', 'mcpedl', 'salud', 'letra', 'play5', 'shazam', 'setprefix', 'prefix', 'setname',
-  'ver', 'bot', 'iamemoria', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
+  'ver', 'bot', 'iamemoria', 'iavoz', 'toimg', 'tagall', 'tag', 'hidetag', 'close', 'open', 'kick',
   'promote', 'demote', 'dado', 'moneda', 'coinflip', '8ball', 'ship',
   'del', 'delete', 'ayuda', 'cache', 'limpiarcache', 'ultimas', 'historial', 'otravez', 'backup', 'restaurar',
 ])];
@@ -1607,6 +1659,52 @@ export async function handleCommand(sock, message, getState) {
       : '`Como lo supuse, sabores inutiles`' });
     return true;
   }
+  // Conversación natural sin comando (pedido de Jonathan): citar un
+  // mensaje del bot, mencionar al bot/owner, o mandar audio en chat
+  // ON con modo voz / citando al bot -> IA, respuesta en voz si
+  // corresponde. En OFF, no-owner silencio absoluto como siempre.
+  if (!message.__iaNatural) {
+    const ctxNat = getContext(message);
+    const citadoNat = extraerCitado(message);
+    const autorCitado = String(citadoNat?.autor || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+    const citaAlBot = Boolean(citadoNat) && (
+      autorCitado === config.pairingNumber || autorCitado === config.ownerNumber
+      || /^🌴/.test(citadoNat.texto || ''));
+    const mencionados = [...(ctxNat.mentionedJid || []), ...(ctxNat.mentionedJidAlt || [])]
+      .map((x) => String(x).split('@')[0].split(':')[0].replace(/\D/g, ''));
+    const mencionaBot = mencionados.includes(config.pairingNumber) || mencionados.includes(config.ownerNumber);
+    const mediaNat = mediaOf(message);
+    const esAudio = mediaNat?.kind === 'audio';
+    const modoVoz = iaVozActiva(jid);
+    const textoNat = text.replace(/@\d{5,}/g, '').trim();
+    const pideHablar = /^(cocardo[\s,:-]*)?(habla|hablá|hablar|modo voz|ia voz)\b/i.test(textoNat);
+    const dirigido = citaAlBot || mencionaBot || pideHablar
+      || (esAudio && (modoVoz || citaAlBot || /cocardo/i.test(textoNat)));
+    if (dirigido && (chatOn || await esOwnerUnaVez())) {
+      if (!iaNaturalPermitida(jid, senderJidDe(message))) return true;
+      let preguntaNat = textoNat.replace(/^cocardo[\s,:-]*/i, '').trim();
+      if (esAudio) {
+        const media = await downloadQuotedMedia(sock, message, {
+          maxBytes: 16 * 1024 * 1024, maxSeconds: 300,
+        }).catch(() => null);
+        const transcripcion = media?.buffer
+          ? await transcribirAudio(media.buffer, media.data?.mimetype || 'audio/ogg').catch(() => null)
+          : null;
+        if (!transcripcion) {
+          await replyEspecial({ text: '🎙️ Te escuché, pero no pude transcribir ese audio ahora (cuota/clave de IA). Probá de nuevo en un rato o escribime.' });
+          return true;
+        }
+        preguntaNat = transcripcion;
+      }
+      const clonNat = {
+        ...message, __iaNatural: true, __iaVoz: esAudio || modoVoz || pideHablar,
+        message: { conversation: `${p}ia ${preguntaNat}`.trim() },
+        __iaCitadoOriginal: citadoNat,
+      };
+      return handleCommand(sock, clonNat, getState);
+    }
+    if (dirigido) return false;
+  }
   const prefijos = prefijosCfg;
   // Cualquier prefijo vale (símbolo €, emoji 🍨, letras, multi-char).
   // Se prueba el más largo primero. Si el prefijo es de letras, solo
@@ -1644,7 +1742,7 @@ export async function handleCommand(sock, message, getState) {
   // owner, sin excepciones (ni .ver, ni UNO, ni órdenes naturales).
   if (!chatOn && !(await esOwnerUnaVez())) return false;
   try { registrarActividadXp(jid, senderJidDe(message)); } catch {}
-  if (!['ia', 'ai', 'gpt'].includes(command)) {
+  if (!['ia', 'ai', 'gpt', 'iavoz'].includes(command)) {
     try { registrarMensajeChat(jid, message.pushName || '', text, { propio: Boolean(message.key.fromMe) }); } catch {}
   }
   if (OWNER_ONLY.has(command) && !(await esOwnerUnaVez())) {
@@ -1661,7 +1759,7 @@ export async function handleCommand(sock, message, getState) {
     }
     // Reacción ⚔️ al mensaje que invocó al bot.
     sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
-    if (['ia', 'ai', 'gpt', 'iamemoria'].includes(command)) {
+    if (['ia', 'ai', 'gpt', 'iamemoria', 'iavoz'].includes(command)) {
       const usuarioId = senderJidDe(message).split('@')[0].split(':')[0];
       const sub = input.trim();
       if (command === 'iamemoria' || /^memoria$/i.test(sub)) {
@@ -1674,6 +1772,27 @@ export async function handleCommand(sock, message, getState) {
       if (/^reset$/i.test(sub)) {
         resetIaChat(jid);
         await reply({ text: '🧠 Listo, borré el historial de la IA en este chat.' });
+        return true;
+      }
+      if (command === 'iavoz' && !/^(on|off|activar|desactivar|estado)?$/i.test(sub)) {
+        await reply({ text: `🎙️ Uso: *${p}iavoz on* = la IA responde solo con audios. *${p}iavoz off* = solo texto.` });
+        return true;
+      }
+      const vozToggle = command === 'iavoz'
+        ? [sub, sub || 'estado']
+        : sub.match(/^(?:voz|habla|hablá)(?:\s+(on|off|activar|desactivar))?$/i)
+        || sub.match(/^(deja|dejá)\s+de\s+hablar$/i);
+      if (vozToggle) {
+        if (!(await esOwnerUnaVez())) {
+          await reply({ text: '🔒 El modo voz de la IA lo prende/apaga solo el owner.' });
+          return true;
+        }
+        const apagar = /deja|dejá/i.test(sub) || /off|desactivar/i.test(vozToggle[1] || '');
+        const encender = /on|activar/i.test(vozToggle[1] || '') || (!vozToggle[1] && !apagar);
+        if (!/estado/i.test(vozToggle[1] || '')) setIaVoz(jid, encender && !apagar);
+        await reply({ text: iaVozActiva(jid)
+          ? '🎙️ *iavoz on*: la IA responde solo con audios en este chat. Apagar: *' + p + 'iavoz off*'
+          : '🔇 *iavoz off*: la IA responde solo con texto en este chat. Prender: *' + p + 'iavoz on*' });
         return true;
       }
       const rec = sub.match(/^recuerda\s+(.+)$/i);
@@ -1694,7 +1813,7 @@ export async function handleCommand(sock, message, getState) {
         };
         return handleCommand(sock, clon, getState);
       }
-      const citado = extraerCitado(message);
+      const citado = message.__iaCitadoOriginal || extraerCitado(message);
       if (!sub && !citado) {
         await reply({ text: `🌴 Preguntame algo: *${p}ia* ¿quién sos? También citá un mensaje y preguntame por él, o *${p}ia recuerda* <dato>.` });
         return true;
@@ -1709,10 +1828,18 @@ export async function handleCommand(sock, message, getState) {
       const rapido = await Promise.race([
         promesa.then((t) => ({ t })), new Promise((r) => setTimeout(() => r(null), 2500)),
       ]);
-      if (rapido) { await reply({ text: rapido.t }); return true; }
-      placeholder = await reply({ text: '🌴 Pensando…' }).catch(() => null);
+      const quiereVoz = iaVozActiva(jid);
+      if (rapido) {
+        if (quiereVoz) await responderIaConVoz(sock, jid, message, rapido.t);
+        else await reply({ text: rapido.t });
+        return true;
+      }
+      placeholder = quiereVoz ? null
+        : await reply({ text: '🌴 Pensando…' }).catch(() => null);
       const respuesta = await promesa;
-      if (placeholder?.key) {
+      if (quiereVoz) {
+        await responderIaConVoz(sock, jid, message, respuesta);
+      } else if (placeholder?.key) {
         await sock.sendMessage(jid, { text: respuesta, edit: placeholder.key }).catch(() => reply({ text: respuesta }));
       } else await reply({ text: respuesta });
       return true;
