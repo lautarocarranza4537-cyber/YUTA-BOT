@@ -106,7 +106,7 @@ export function menuInteractivoHtml({ total = 0, comandos = [], prefijo = '' } =
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Cocardo</title>
+<title>🎲 Menú</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html{scroll-behavior:smooth}

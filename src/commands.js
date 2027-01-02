@@ -2245,19 +2245,22 @@ export async function handleCommand(sock, message, getState) {
             prefijo: usado || config.prefix,
           });
           const documento = Buffer.from(html);
-          // Estilo exacto del video que pasó Jonathan: solo el
-          // documento "Click aquí para abrir el menú", marcado
-          // Reenviado, sin caption y sin citar el comando.
-          // El título visible va en `title` (sin .html); el
-          // fileName conserva la extensión para que al tocarlo
-          // WhatsApp lo abra como contenido web.
+          // Forma exacta del otro bot (video de Jonathan): burbuja
+          // compacta "Click aquí para abrir el menú", Reenviado, y
+          // al tocarla WhatsApp avisa que el archivo puede no ser
+          // compatible, con botón verde Descargar; tras descargar,
+          // abre la hoja HTML. Ese aviso solo sale cuando el tipo
+          // declarado NO es un tipo que WhatsApp previsualiza: con
+          // text/html + .html (lo anterior) su teléfono lo abría
+          // directo como "Contenido web" y se veía como archivo
+          // común. Por eso va como binario genérico sin extensión,
+          // igual que el otro bot; el contenido sigue siendo el
+          // HTML épico y WhatsApp lo abre en su visor web.
           await sock.sendMessage(jid, {
             document: documento,
-            // text/html exacto (sin charset): es el tipo que el
-            // teléfono receptor usa para elegir visor/navegador.
-            mimetype: 'text/html',
+            mimetype: 'application/octet-stream',
             title: 'Click aquí para abrir el menú',
-            fileName: 'Click aquí para abrir el menú.html',
+            fileName: 'Click aquí para abrir el menú',
             fileLength: documento.length,
             contextInfo: { forwardingScore: 1, isForwarded: true },
           });
