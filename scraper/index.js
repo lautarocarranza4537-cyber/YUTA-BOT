@@ -10,18 +10,55 @@ import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-const PORT = process.env.PORT || 8080;
+const PORT = process.env.PORT || process.env.SERVER_PORT || 8080;
 const KEY = process.env.SCRAPER_KEY || '';
 const COOKIES_KEY = process.env.COOKIES_KEY || KEY;
+const NOMBRE_HOST = process.env.SCRAPER_NAME || 'scraper';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-if (process.env.YT_COOKIES) { try { fs.writeFileSync('/tmp/cookies.txt', process.env.YT_COOKIES); process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt'; } catch {} }
+// Ruta de cookies: COOKIES_FILE explícita, o DATA_DIR si el host trae
+// volumen persistente, o /tmp (efímero: re-pegar tras reinicios).
+const RUTA_COOKIES = process.env.COOKIES_FILE
+  || (process.env.DATA_DIR ? `${process.env.DATA_DIR.replace(/\/$/, '')}/cookies.txt` : '/tmp/cookies.txt');
+const MARCA_PAGINA = `${RUTA_COOKIES}.pagina`;
+// Las cookies guardadas desde la página privada ganan sobre las variables
+// de entorno viejas al reiniciar (si el disco persiste).
+const cookiesDePagina = (() => { try { return fs.existsSync(MARCA_PAGINA) && fs.existsSync(RUTA_COOKIES); } catch { return false; } })();
+if (cookiesDePagina) process.env.YTDLP_COOKIES_FILE = RUTA_COOKIES;
+if (!cookiesDePagina && process.env.YT_COOKIES) { try { fs.writeFileSync(RUTA_COOKIES, process.env.YT_COOKIES, { mode: 0o600 }); process.env.YTDLP_COOKIES_FILE = RUTA_COOKIES; } catch {} }
 // Cookies en base64: sobreviven campos de una sola línea que truncan el
 // archivo multilínea (así se perdieron en Reverhost).
-if (process.env.YT_COOKIES_B64) { try { fs.writeFileSync('/tmp/cookies.txt', Buffer.from(process.env.YT_COOKIES_B64, 'base64')); process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt'; } catch {} }
+if (!cookiesDePagina && process.env.YT_COOKIES_B64) { try { fs.writeFileSync(RUTA_COOKIES, Buffer.from(process.env.YT_COOKIES_B64, 'base64'), { mode: 0o600 }); process.env.YTDLP_COOKIES_FILE = RUTA_COOKIES; } catch {} }
 if (!process.env.YTDLP_COOKIES_FILE && fs.existsSync(new URL('./cookies.txt', import.meta.url))) {
   process.env.YTDLP_COOKIES_FILE = new URL('./cookies.txt', import.meta.url).pathname;
 }
-const tieneYtDlp = spawnSync('yt-dlp', ['--version'], { timeout: 30000 }).status === 0;
+// yt-dlp: binario del sistema, YTDLP_BIN, o uno subido junto al scraper /
+// en /tmp (paneles Node sin Docker: HOKAS, Botkeep, Enzonic).
+let YTDLP_BIN = process.env.YTDLP_BIN || 'yt-dlp';
+for (const candidato of [process.env.YTDLP_BIN, './yt-dlp', '/tmp/yt-dlp'].filter(Boolean)) {
+  try { if (fs.existsSync(candidato)) { YTDLP_BIN = candidato; break; } } catch {}
+}
+let tieneYtDlp = spawnSync(YTDLP_BIN, ['--version'], { timeout: 30000 }).status === 0;
+// Bootstrap opcional (YTDLP_BOOTSTRAP=1): en paneles sin yt-dlp descarga
+// el binario oficial standalone a /tmp verificando su SHA-256 contra el
+// archivo de sumas de la misma release. Sin esto, las cookies guardadas
+// no tienen efecto en esos hosts (Invidious/SoundCloud no las usan).
+if (!tieneYtDlp && process.env.YTDLP_BOOTSTRAP === '1') {
+  (async () => {
+    try {
+      const base = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
+      const sumas = await fetch(`${base}/SHA2-256SUMS`, { signal: AbortSignal.timeout(30_000) }).then((r) => r.text());
+      const esperado = sumas.split('\n').find((l) => l.trim().endsWith('yt-dlp_linux'))?.trim().split(/\s+/)[0];
+      if (!esperado) return;
+      const binario = Buffer.from(await fetch(`${base}/yt-dlp_linux`, { signal: AbortSignal.timeout(180_000) }).then((r) => r.arrayBuffer()));
+      if (crypto.createHash('sha256').update(binario).digest('hex') !== esperado) return;
+      fs.writeFileSync('/tmp/yt-dlp', binario, { mode: 0o755 });
+      if (spawnSync('/tmp/yt-dlp', ['--version'], { timeout: 60000 }).status === 0) {
+        YTDLP_BIN = '/tmp/yt-dlp'; tieneYtDlp = true;
+        console.log('[yt-dlp] binario oficial descargado y verificado en /tmp.');
+      }
+    } catch {}
+  })();
+}
 
 // PO Token provider local (bgutil) si la imagen lo trae: se levanta solo
 // y yt-dlp lo usa por defecto, sin cargar variables en el host.
@@ -77,7 +114,7 @@ function ytDlpStream(url, type) {
       args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${process.env.POT_PROVIDER_URL}`,
         '--extractor-args', 'youtube:player_client=tv_embedded,mediaconnect,mweb,tv;fetch_pot=always');
     }
-    const child = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(YTDLP_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     child.stderr.resume(); // sin consumir, >64KB de stderr bloquea al hijo
     let listo = false;
     const timer = setTimeout(() => { if (!listo) { child.kill('SIGKILL'); resolve(null); } }, 45_000);
@@ -196,19 +233,19 @@ async function crearTrabajo(url, type) {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-  // Página privada de cookies (Render): pegar cookies.txt y actualizar.
+  // Página privada de cookies (todos los hosts): pegar cookies.txt.
   // Protegida por COOKIES_KEY (o SCRAPER_KEY); sin clave configurada no
   // acepta nada. Nunca loguea valores, solo cantidades.
   if (u.pathname === '/cookies' && req.method === 'GET') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     return res.end(`<!doctype html><html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookies Render · Cocardo</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookies ${NOMBRE_HOST} · Cocardo</title>
 <style>body{font-family:system-ui;background:#0b141a;color:#e9edef;margin:0;padding:18px}
 input,textarea{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #2a3942;background:#1f2c34;color:#e9edef;padding:12px;margin:8px 0;font-size:15px}
 textarea{min-height:180px;font-family:monospace;font-size:12px}
 button{width:100%;padding:15px;border:0;border-radius:10px;background:#00a884;color:#fff;font-size:17px;font-weight:700}
 #estado{font-weight:700;min-height:24px}</style></head><body>
-<h1>🍪 Cookies de Render</h1>
+<h1>🍪 Cookies de ${NOMBRE_HOST}</h1>
 <p>Página privada del scraper. Pegá tu <b>cookies.txt</b> completo y tocá actualizar.</p>
 <input id="clave" type="password" placeholder="Tu clave de cookies" autocomplete="off">
 <textarea id="cookies" placeholder="Pegá acá el contenido completo del cookies.txt"></textarea>
@@ -223,7 +260,7 @@ document.getElementById('guardar').addEventListener('click', async () => {
       headers: { 'content-type': 'application/json', 'x-cookies-key': document.getElementById('clave').value.trim() },
       body: JSON.stringify({ cookies: document.getElementById('cookies').value }) });
     const d = await r.json().catch(() => ({}));
-    estado.textContent = r.ok ? ('✅ Listo: ' + d.total + ' cookies actualizadas en Render (' + d.youtube + ' de YouTube/Google).')
+    estado.textContent = r.ok ? ('✅ Listo: ' + d.total + ' cookies actualizadas (' + d.youtube + ' de YouTube/Google).')
       : ('⚠️ ' + (d.error || 'No se pudo guardar. Revisá la clave.'));
     if (r.ok) document.getElementById('cookies').value = '';
   } catch { estado.textContent = '⚠️ Error de red, probá de nuevo.'; }
@@ -231,8 +268,10 @@ document.getElementById('guardar').addEventListener('click', async () => {
 </script></body></html>`);
   }
   if (u.pathname === '/api/cookies' && req.method === 'POST') {
-    if (!COOKIES_KEY) return json(503, { ok: false, error: 'Falta configurar COOKIES_KEY en Render.' });
-    if (req.headers['x-cookies-key'] !== COOKIES_KEY) return json(401, { ok: false, error: 'Clave inválida.' });
+    if (!COOKIES_KEY) return json(503, { ok: false, error: 'Falta configurar COOKIES_KEY en este host.' });
+    const claveRecibida = Buffer.from(String(req.headers['x-cookies-key'] || ''));
+    const claveEsperada = Buffer.from(COOKIES_KEY);
+    if (claveRecibida.length !== claveEsperada.length || !crypto.timingSafeEqual(claveRecibida, claveEsperada)) return json(401, { ok: false, error: 'Clave inválida.' });
     let cuerpo = '';
     for await (const chunk of req) { cuerpo += chunk; if (cuerpo.length > 262144) return json(413, { ok: false, error: 'Demasiado grande.' }); }
     let texto = '';
@@ -256,13 +295,15 @@ document.getElementById('guardar').addEventListener('click', async () => {
       return campos.slice(0, 6).concat(campos.slice(6).join(' ')).join('\t');
     }).join('\n');
     if (!total || !youtube) return json(400, { ok: false, error: `Eso no parece un cookies.txt de YouTube (líneas: ${total}, YouTube/Google: ${youtube}).` });
-    fs.writeFileSync('/tmp/cookies.txt', normalizado.endsWith('\n') ? normalizado : `${normalizado}\n`, { mode: 0o600 });
-    process.env.YTDLP_COOKIES_FILE = '/tmp/cookies.txt';
+    try { fs.mkdirSync(RUTA_COOKIES.replace(/\/[^/]*$/, ''), { recursive: true }); } catch {}
+    fs.writeFileSync(RUTA_COOKIES, normalizado.endsWith('\n') ? normalizado : `${normalizado}\n`, { mode: 0o600 });
+    try { fs.writeFileSync(MARCA_PAGINA, new Date().toISOString()); } catch {}
+    process.env.YTDLP_COOKIES_FILE = RUTA_COOKIES;
     console.log(`[cookies] ${total} cookies actualizadas desde la página privada (${youtube} de YouTube/Google).`);
-    return json(200, { ok: true, total, youtube });
+    return json(200, { ok: true, total, youtube, ytDlp: tieneYtDlp });
   }
   if (u.pathname === '/health') {
-    return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, pot: tienePot, instancias: (await instanciasInvidious()).length, cookies: (() => { try { const c = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt'; return fs.existsSync(c) ? fs.readFileSync(c, 'utf8').split('\n').filter((l) => l.includes('\t')).length : 0; } catch { return -1; } })(), uptimeSec: Math.floor(process.uptime()) });
+    return json(200, { ok: true, service: 'cocardo-scraper', ytDlp: tieneYtDlp, pot: tienePot, instancias: (await instanciasInvidious()).length, cookiesKey: Boolean(COOKIES_KEY), cookies: (() => { try { const c = process.env.YTDLP_COOKIES_FILE || '/etc/secrets/cookies.txt'; return fs.existsSync(c) ? fs.readFileSync(c, 'utf8').split('\n').filter((l) => l.includes('\t')).length : 0; } catch { return -1; } })(), uptimeSec: Math.floor(process.uptime()) });
   }
   if (KEY && req.headers['x-scraper-key'] !== KEY && u.searchParams.get('key') !== KEY) {
     return json(401, { ok: false, error: 'API key inválida' });

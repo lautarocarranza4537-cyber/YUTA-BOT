@@ -1,27 +1,42 @@
-# Scraper propio de Cocardo Bot
+# Cocardo scraper
 
-Microservicio Node sin dependencias. Fuentes en orden, streaming, timeouts cortos:
-1. yt-dlp local (PO token si defines POT_PROVIDER_URL)
-2. Instancias Invidious descubiertas dinamicamente (cache 10 min)
-3. SoundCloud por busqueda (solo audio)
+Microservicio Node sin dependencias: yt-dlp (si está), Invidious y
+SoundCloud en cadena. Endpoints: `/health`, `/job`, `/audio`, `/video`,
+`/info` y la página privada `/cookies`.
 
-## Endpoints
-- GET /health
-- GET /audio?url=<youtube>
-- GET /video?url=<youtube>
-- GET /info?url=<youtube>
-API key opcional: SCRAPER_KEY (header x-scraper-key o ?key=).
+## Cookies en todos los hosts
 
-## Desplegar desde el celular (Northflank/Railway/Cloady)
-1. Entra a northflank.com (o railway.app / cloady.com), inicia sesion con GitHub.
-2. New service/application desde el repo YUTA-BOT.
-3. Carpeta raiz / build context: scraper (ahi esta el Dockerfile).
-4. Variable SCRAPER_KEY = una clave larga inventada por ti.
-5. Despliega y copia la URL publica.
-6. En Cloady (el bot) anade SCRAPER_URL = esa URL y SCRAPER_KEY = la misma clave.
-7. Prueba <URL>/health y luego /play en WhatsApp.
+Cada scraper expone `GET /cookies`: página privada para pegar el
+`cookies.txt` completo (o en base64). Protegida por la variable
+`COOKIES_KEY` del host (o `SCRAPER_KEY` si no hay `COOKIES_KEY`); sin
+clave configurada no acepta nada. Nunca pegar cookies en el chat: se
+pegan solo en esa página.
 
-La gracia: IP distinta a la del bot; si YouTube bloquea una, la otra puede seguir viva.
+Variables:
 
-## Limites honestos
-Ningun scraper gratis garantiza YouTube para siempre: IPs datacenter se bloquean e instancias publicas caen. Por eso 3 fuentes en cadena + SoundCloud en el bot.
+- `COOKIES_KEY`: clave que Jonathan crea en cada host para su página.
+- `SCRAPER_NAME`: nombre que muestra la página (Reverhost, HOKAS, ...).
+- `COOKIES_FILE` o `DATA_DIR`: ruta persistente si el host la trae; si
+  no, `/tmp/cookies.txt` (efímero: re-pegar tras reinicios).
+- `YTDLP_BOOTSTRAP=1`: en paneles Node sin yt-dlp (HOKAS, Botkeep,
+  Enzonic) descarga el binario oficial standalone a `/tmp` verificando
+  SHA-256. Sin yt-dlp las cookies quedan guardadas pero sin efecto:
+  Invidious y SoundCloud no las usan.
+- `YT_COOKIES_B64` / `YT_COOKIES`: alternativa por variable; las
+  cookies guardadas desde la página ganan al reiniciar si el disco
+  persiste.
+
+`/health` reporta `ytDlp`, `pot`, `cookiesKey` (si la clave está
+configurada, nunca su valor) y `cookies` (cantidad).
+
+## Deploy por host
+
+- **Render** (Docker, root `scraper`): push a GitHub redeploya solo.
+  Ya tiene `COOKIES_KEY` y cookies cargadas.
+- **Reverhost** (repo, contexto `scraper`, auto-deploy on push): ojo,
+  su Build tab usa un Dockerfile Alpine distinto al del repo; un push
+  que redeploye con el Dockerfile del repo puede romper la imagen
+  (límite 1024 MB). Verificar el build antes de pushear `scraper/`.
+- **HOKAS / Botkeep / Enzonic** (paneles Node): subir `index.js` +
+  `package.json` nuevos (zip `cocardo-scraper.zip`), cargar
+  `COOKIES_KEY`, `SCRAPER_NAME` y `YTDLP_BOOTSTRAP=1`, reiniciar.
