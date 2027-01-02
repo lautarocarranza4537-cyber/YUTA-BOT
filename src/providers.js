@@ -31,12 +31,12 @@ const DOWNLOAD_KEYS = [
 
 // Timeouts cortos por etapa: una fuente colgada no frena a las demás
 // ni se queda con sockets abiertos hasta el deadline global.
-const API_JSON_MS = 8_000; // JSON de proveedor público
+const API_JSON_MS = 6_000; // JSON de proveedor público
 const COBALT_API_MS = 12_000; // POST a Cobalt (crea el túnel)
 const PROCESO_API_MS = 15_000; // AlyaCore / ES-DEATH (procesan)
-const INVIDIOUS_META_MS = 6_000;
-const MEDIA_HEADERS_MS = 8_000; // hasta que llegan los headers
-const PRIMER_BYTE_MS = 8_000; // desde headers hasta el primer chunk
+const INVIDIOUS_META_MS = 5_000;
+const MEDIA_HEADERS_MS = 6_000; // hasta que llegan los headers
+const PRIMER_BYTE_MS = 6_000; // desde headers hasta el primer chunk
 const YTDLP_PRIMER_BYTE_MS = 45_000; // yt-dlp extrae antes de emitir
 const DEADLINE_MS = 90_000;
 // Vigilancia del stream GANADOR: ganar la carrera no alcanza, tiene que

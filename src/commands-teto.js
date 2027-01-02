@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { config } from './config.js';
 import { isBotOn, setBotOn } from './chat-state.js';
 import { tiktokPublicacion, tiktokBuscar, descargarArchivo } from './social.js';
+import { contextoDescargaCanal } from './commands-canal.js';
+const marcaCanal = (ctx) => { const c = contextoDescargaCanal(ctx.sock); return c ? { contextInfo: c } : {}; };
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -226,7 +228,7 @@ export const TETO_COMMANDS = {
         '-hide_banner', '-loglevel', 'error', '-i', input, '-vn',
         '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
       ], { timeoutMs: 60_000 }).catch(() => archivo.buffer);
-      await ctx.reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: 'tiktok-audio.mp3' });
+      await ctx.reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: 'tiktok-audio.mp3', ...marcaCanal(ctx) });
       return;
     }
     const media = await ctx.downloadQuotedMedia(ctx.sock, ctx.message);
@@ -237,7 +239,7 @@ export const TETO_COMMANDS = {
       '-hide_banner', '-loglevel', 'error', '-i', input, '-vn',
       '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
     ], { timeoutMs: 60_000 });
-    await ctx.reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: 'tiktok-audio.mp3' });
+    await ctx.reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: 'tiktok-audio.mp3', ...marcaCanal(ctx) });
   },
   gitclone: async (ctx) => {
     const m = need(ctx.input, 'gitclone https://github.com/usuario/repo')
@@ -252,7 +254,7 @@ export const TETO_COMMANDS = {
         await ctx.reply({
           document: archivo.buffer, mimetype: 'application/zip',
           fileName: `${repo}-${rama}.zip`,
-          caption: `📦 *${owner}/${repo}* (rama ${rama})`,
+          caption: `📦 *${owner}/${repo}* (rama ${rama})`, ...marcaCanal(ctx),
         });
         return;
       } catch { /* probar la otra rama */ }
@@ -266,7 +268,7 @@ export const TETO_COMMANDS = {
     const elegido = pick(videos);
     try {
       const archivo = await descargarArchivo(elegido.url, 30 * 1024 * 1024);
-      await ctx.reply({ video: archivo.buffer, mimetype: 'video/mp4', caption: `🎵 ${elegido.titulo || tema}\n@${elegido.autor}` });
+      await ctx.reply({ video: archivo.buffer, mimetype: 'video/mp4', caption: `🎵 ${elegido.titulo || tema}\n@${elegido.autor}`, ...marcaCanal(ctx) });
     } catch {
       await ctx.reply({ text: `🎵 TikTok random de *${tema}*:\n${elegido.titulo || ''}\n@${elegido.autor}\n${elegido.url}` });
     }

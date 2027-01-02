@@ -60,9 +60,16 @@ export function cargarCanal() {
   return null;
 }
 
+// Caché en memoria del canal: las descargas piden el contextInfo
+// en cada envío y no deben tocar disco ni esperar red (ver
+// contextoDescargaCanal). guardarCanal la mantiene al día.
+let canalEnMemoria;
+let resolviendoEnFondo = null;
+
 function guardarCanal(datos) {
   mkdirSync(config.dataDir, { recursive: true });
   writeFileSync(archivoCanal(), JSON.stringify(datos, null, 2));
+  canalEnMemoria = datos;
 }
 
 // La caché guarda JID/nombre/rol, pero el canal puede cambiar de
@@ -96,7 +103,8 @@ async function pedirMetadataCanal(sock) {
 // cachea en DATA_DIR/canal.json; después usa la caché, refrescando
 // nombre/rol cuando venció o cuando se fuerza (comando canal).
 export async function resolverCanal(sock, { forzar = false } = {}) {
-  const cacheado = cargarCanal();
+  if (canalEnMemoria === undefined) canalEnMemoria = cargarCanal();
+  const cacheado = canalEnMemoria;
   if (cacheado && !forzar && !cacheVencida(cacheado)) return cacheado;
   if (typeof sock?.newsletterMetadata !== 'function') {
     if (cacheado) return cacheado;
@@ -129,6 +137,44 @@ export async function resolverCanal(sock, { forzar = false } = {}) {
   };
   guardarCanal(canal);
   return canal;
+}
+
+// contextInfo para que una descarga (play/tt/ig/mp4/…) se vea como
+// reenviada del canal de Jonathan, con el "Ver canal" debajo, igual
+// que al reenviar a mano desde un canal. Pedido 2027-01-02.
+// forwardedNewsletterMessageInfo es campo real del proto de Baileys
+// (ContextInfo: newsletterJid/newsletterName/serverMessageId,
+// verificado encode/decode); serverMessageId 1 alcanza para que el
+// cliente arme el enlace al canal — que se muestre "Ver canal"
+// depende del cliente de WhatsApp de quien recibe.
+// NUNCA bloquea la descarga: devuelve al instante lo cacheado en
+// memoria/disco y, si venció o falta, refresca en segundo plano
+// (deduplicado) para el próximo envío. Sin canal resuelto todavía
+// devuelve null y la descarga sale normal, sin marca.
+export function contextoDescargaCanal(sock) {
+  if (canalEnMemoria === undefined) canalEnMemoria = cargarCanal();
+  const canal = canalEnMemoria;
+  if ((!canal || cacheVencida(canal)) && sock && !resolviendoEnFondo) {
+    resolviendoEnFondo = resolverCanal(sock)
+      .catch(() => null)
+      .finally(() => { resolviendoEnFondo = null; });
+  }
+  if (!canal?.jid?.endsWith('@newsletter')) return null;
+  return {
+    forwardingScore: 1,
+    isForwarded: true,
+    forwardedNewsletterMessageInfo: {
+      newsletterJid: canal.jid,
+      newsletterName: canal.nombre || 'Canal de Cocardo',
+      serverMessageId: 1,
+    },
+  };
+}
+
+// Solo para harness: olvida la caché en memoria.
+export function _resetContextoCanal() {
+  canalEnMemoria = undefined;
+  resolviendoEnFondo = null;
 }
 
 // Acepta link completo, link con parámetros, código suelto o JID.

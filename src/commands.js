@@ -47,7 +47,7 @@ import {
 import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
 import { BAILEYS_COMMANDS } from './commands-baileys.js';
-import { CANAL_COMMANDS } from './commands-canal.js';
+import { CANAL_COMMANDS, contextoDescargaCanal } from './commands-canal.js';
 import { esChunkMediaValido } from './providers.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
@@ -314,6 +314,7 @@ async function bufferizarStream(stream, limiteBytes, bytesEsperados = 0, signal)
   if (total < 10_000) {
     throw new Error('La fuente entregó un archivo demasiado chico o vacío. Prueba de nuevo.');
   }
+  if (chunks.length === 1) return chunks[0];
   return Buffer.concat(chunks, total);
   } finally {
     signal?.removeEventListener('abort', alAbortar);
@@ -907,6 +908,25 @@ function textoInfoDescarga(info, target, type, tituloFallback = '') {
   return `「✦」 *${titulo}*\n\n${lineas.join('\n')}`;
 }
 
+// Marca de canal en descargas (pedido Jonathan 2027-01-02): la media
+// descargada se ve como reenviada de su canal ("Ver canal" debajo).
+// Solo media (audio/video/imagen/documento/sticker), nunca textos,
+// tarjetas ni mensajes comunes del bot. Sin canal resuelto sale
+// normal; resolverlo jamás frena la descarga (ver commands-canal).
+const CLAVES_MEDIA_DESCARGA = ['audio', 'video', 'image', 'document', 'sticker'];
+function conMarcaCanal(sock, contenido) {
+  if (!contenido || typeof contenido !== 'object') return contenido;
+  if (!CLAVES_MEDIA_DESCARGA.some((k) => k in contenido)) return contenido;
+  if (contenido.contextInfo?.forwardedNewsletterMessageInfo) return contenido;
+  const contexto = contextoDescargaCanal(sock);
+  if (!contexto) return contenido;
+  return { ...contenido, contextInfo: { ...contenido.contextInfo, ...contexto } };
+}
+function marcaCanal(sock) {
+  const contexto = contextoDescargaCanal(sock);
+  return contexto ? { contextInfo: contexto } : {};
+}
+
 async function downloadCommand(sock, jid, message, opts) {
   const registro = opts.signal ? null : registrarDescargaActiva();
   const signal = opts.signal || registro.signal;
@@ -918,6 +938,8 @@ async function downloadCommand(sock, jid, message, opts) {
       if (prop === 'sendMessage') {
         return (...args) => {
           if (signal.aborted) return Promise.reject(errorCancelacionReload());
+          // Toda media de esta descarga sale como reenviada del canal.
+          if (args[1]) args[1] = conMarcaCanal(target, args[1]);
           return target.sendMessage(...args);
         };
       }
@@ -1000,7 +1022,8 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
       }, { quoted: message });
       await enviarAlbum(sock, jid,
         pub.imagenes.slice(0, 35).map((img) => ({ tipo: 'image', url: img })),
-        `🖼️ *${pub.titulo.slice(0, 100)}* · ${pub.imagenes.length} imágenes`);
+        `🖼️ *${pub.titulo.slice(0, 100)}* · ${pub.imagenes.length} imágenes`,
+        contextoDescargaCanal(sock));
       if (pub.audioUrl) {
         const audio = await descargarArchivo(pub.audioUrl, 20 * 1024 * 1024, signal).catch((e) => { if (esCancelacionReload(e)) throw e; return null; });
         if (audio) {
@@ -1059,7 +1082,7 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
         }
         if (!enviada) await sock.sendMessage(jid, { text: caption }, { quoted: message });
       }
-      const portada = await portadaPromise?.catch(() => null);
+      const portada = await Promise.race([portadaPromise?.catch(() => null) ?? Promise.resolve(null), new Promise((r) => setTimeout(() => r(null), 1_500))]);
       const listo = await normalizarAudio(cacheado, { voz, titulo: tituloAudio, artista: artistaAudio, signal });
       return sock.sendMessage(jid, {
         audio: listo.buffer, mimetype: listo.mimetype,
@@ -1180,11 +1203,12 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
   const segundos = Math.max(1, Math.round((Date.now() - inicioDescarga) / 1000));
   let caption = sinTarjeta ? '✅ ¡Listo! 🌴' : `🎬 *${title || knownTitle || filename}*\n🤖 ${config.botName} · ⏱️ ${segundos}s`;
   if (!sinTarjeta && type === 'video') {
-    // La info se esperó en paralelo; tope corto para no frenar el
+    // La info corre en paralelo desde el inicio; si a los 3 s de
+    // tener el video no llegó, no frena el envío (antes esperaba 12 s).
     // envío si /api/info tarda (el stream ya viene descargando).
     infoDescarga = await Promise.race([
       infoPromise,
-      new Promise((r) => setTimeout(() => r(null), 12_000)),
+      new Promise((r) => setTimeout(() => r(null), 3_000)),
     ]).catch(() => null);
     tituloAudio = tituloAudio || infoDescarga?.title || '';
     caption = `${textoInfoDescarga(infoDescarga, target, type, title || knownTitle || filename)}\n> 🤖 ${config.botName} · ⏱️ ${segundos}s`;
@@ -1217,9 +1241,14 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
       }
     }
     if (signal?.aborted) throw errorCancelacionReload();
-    if (!voz) guardarCache(target, type, listo.buffer);
-    guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
-    const portada = await portadaPromise?.catch(() => null);
+    // Caché en segundo plano: escribir ~MB y podar el directorio era
+    // sincrónico ANTES de enviar y frenaba el audio ya listo.
+    const bufferCache = listo.buffer;
+    setImmediate(() => {
+      if (!voz) guardarCache(target, type, bufferCache);
+      guardarMetaCache(target, type, { titulo: tituloFinal, artista: artistaAudio, thumbUrl });
+    });
+    const portada = await Promise.race([portadaPromise?.catch(() => null) ?? Promise.resolve(null), new Promise((r) => setTimeout(() => r(null), 1_500))]);
     return sock.sendMessage(jid, {
       audio: listo.buffer, mimetype: listo.mimetype,
       ...(voz ? { ptt: true } : {}),
@@ -1779,7 +1808,7 @@ export async function handleCommand(sock, message, getState) {
         const nombre = archivo.nombre || decodeURIComponent(link.split('/').pop().split('?')[0]) || 'archivo';
         await sock.sendMessage(jid, {
           document: archivo.buffer, mimetype: archivo.contentType || 'application/octet-stream',
-          fileName: nombre, caption: `📦 *${nombre}*`,
+          fileName: nombre, caption: `📦 *${nombre}*`, ...marcaCanal(sock),
         }, { quoted: message });
         return true;
       } else {
@@ -1823,13 +1852,13 @@ export async function handleCommand(sock, message, getState) {
           if (!mp4) throw new Error('No pude descargar ese video de Pinterest. Prueba de nuevo.');
           await sock.sendMessage(jid, {
             video: mp4, mimetype: 'video/mp4',
-            caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
+            caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`, ...marcaCanal(sock),
           }, { quoted: message });
         } else {
           const archivo = await conDescargaRegistrada((signal) => descargarArchivo(pin.mediaUrl, undefined, signal));
           await sock.sendMessage(jid, {
             image: archivo.buffer,
-            caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`,
+            caption: `📌 *${pin.titulo.slice(0, 100)}*\n🤖 ${config.botName}`, ...marcaCanal(sock),
           }, { quoted: message });
         }
         return true;
@@ -1876,7 +1905,7 @@ export async function handleCommand(sock, message, getState) {
       if (!cardsPin.length) throw new Error('No pude descargar esos videos de Pinterest. Prueba de nuevo.');
       await enviarCarousel(sock, jid, {
         texto: `✦ Resultado de: ${input}\n☆ Pinterest HD - Búsquedas ☆`,
-        cards: cardsPin,
+        cards: cardsPin, contexto: contextoDescargaCanal(sock),
       });
       return true;
     }
@@ -1887,8 +1916,8 @@ export async function handleCommand(sock, message, getState) {
       const archivo = await conDescargaRegistrada((signal) => descargarArchivo(input, undefined, signal));
       const esVideo = /\.mp4($|\?)/.test(input) || archivo.contentType.includes('video');
       await sock.sendMessage(jid, esVideo
-        ? { video: archivo.buffer, mimetype: 'video/mp4', caption: `📌 🤖 ${config.botName}` }
-        : { image: archivo.buffer, caption: `📌 🤖 ${config.botName}` }, { quoted: message });
+        ? { video: archivo.buffer, mimetype: 'video/mp4', caption: `📌 🤖 ${config.botName}`, ...marcaCanal(sock) }
+        : { image: archivo.buffer, caption: `📌 🤖 ${config.botName}`, ...marcaCanal(sock) }, { quoted: message });
       return true;
     }
 
@@ -1917,7 +1946,7 @@ export async function handleCommand(sock, message, getState) {
       if (!input) throw new Error(`Ejemplo: *${p}imagen* goku ultra instinto`);
       if (isUrl(input)) {
         const archivo = await conDescargaRegistrada((signal) => descargarArchivo(input, 20 * 1024 * 1024, signal));
-        await sock.sendMessage(jid, { image: archivo.buffer, caption: `🖼️ 🤖 ${config.botName}` }, { quoted: message });
+        await sock.sendMessage(jid, { image: archivo.buffer, caption: `🖼️ 🤖 ${config.botName}`, ...marcaCanal(sock) }, { quoted: message });
         return true;
       }
       await reply({ text: `🔎 Buscando imágenes: *${input}*…` });
@@ -1928,7 +1957,7 @@ export async function handleCommand(sock, message, getState) {
         if (archivo?.buffer?.length) medias.push({ tipo: 'image', buffer: archivo.buffer });
       }
       if (!medias.length) throw new Error('Encontré imágenes pero no pude descargarlas.');
-      await enviarAlbum(sock, jid, medias, `🖼️ *${input}* · ${medias.length} imágenes`);
+      await enviarAlbum(sock, jid, medias, `🖼️ *${input}* · ${medias.length} imágenes`, contextoDescargaCanal(sock));
       return true;
     }
 
@@ -1942,7 +1971,7 @@ export async function handleCommand(sock, message, getState) {
         document: archivo.buffer,
         mimetype: 'application/octet-stream',
         fileName: archivo.nombre,
-        caption: `📦 *${archivo.nombre}* · ${(archivo.tamano / 1024 / 1024).toFixed(1)} MB`,
+        caption: `📦 *${archivo.nombre}* · ${(archivo.tamano / 1024 / 1024).toFixed(1)} MB`, ...marcaCanal(sock),
       }, { quoted: message });
       return true;
     }
@@ -1963,7 +1992,7 @@ export async function handleCommand(sock, message, getState) {
       const nombre = archivo.nombre || `drive-${id.slice(0, 8)}`;
       await sock.sendMessage(jid, {
         document: archivo.buffer, mimetype: archivo.contentType || 'application/octet-stream',
-        fileName: nombre, caption: `📁 *${nombre}*`,
+        fileName: nombre, caption: `📁 *${nombre}*`, ...marcaCanal(sock),
       }, { quoted: message });
       return true;
     }
@@ -1983,7 +2012,7 @@ export async function handleCommand(sock, message, getState) {
         document: archivo.buffer,
         mimetype: 'application/vnd.android.package-archive',
         fileName: `${app.paquete}-${app.version}.apk`,
-        caption: `📱 *${app.nombre}* v${app.version}`,
+        caption: `📱 *${app.nombre}* v${app.version}`, ...marcaCanal(sock),
       }, { quoted: message });
       return true;
     }
@@ -2008,7 +2037,7 @@ export async function handleCommand(sock, message, getState) {
         const nombre = archivo.nombre || decodeURIComponent(urlArchivo.split('/').pop().split('?')[0]);
         await sock.sendMessage(jid, {
           document: archivo.buffer, mimetype: 'application/octet-stream',
-          fileName: nombre, caption: `🎮 *${titulo}*`,
+          fileName: nombre, caption: `🎮 *${titulo}*`, ...marcaCanal(sock),
         }, { quoted: message });
       }
       return true;

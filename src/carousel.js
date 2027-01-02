@@ -29,7 +29,7 @@ function botonCarousel(b) {
  * <biz> y las versiones: el servidor lo aceptaba (diag ok) pero el
  * cliente Android no lo mostraba.
  */
-export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carousel', textoEnFallback = true }) {
+export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carousel', textoEnFallback = true, contexto = null }) {
   const validas = cards.filter((c) => c.imageUrl || c.videoBuffer || c.videoUrl).slice(0, 10);
   if (!validas.length) throw new Error('Sin tarjetas para enviar.');
   try {
@@ -50,6 +50,8 @@ export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carou
       };
     });
     await sock.sendMessage(jid, {
+      // Descargas (pin): como reenviado del canal si viene contexto.
+      ...(contexto ? { contextInfo: contexto } : {}),
       interactive: {
         body: texto,
         footer: config.botName,
@@ -80,9 +82,10 @@ export async function enviarCarousel(sock, jid, { texto, cards, comando = 'carou
         await sock.sendMessage(jid, {
           video: card.videoBuffer || { url: card.videoUrl },
           mimetype: 'video/mp4', caption,
+          ...(contexto ? { contextInfo: contexto } : {}),
         });
       } else {
-        await sock.sendMessage(jid, { image: { url: card.imageUrl }, caption });
+        await sock.sendMessage(jid, { image: { url: card.imageUrl }, caption, ...(contexto ? { contextInfo: contexto } : {}) });
       }
       await new Promise((r) => setTimeout(r, 300));
     }
@@ -156,7 +159,7 @@ export async function enviarLista(sock, jid, { texto, titulo, boton, secciones }
  * medias: [{ tipo:'image'|'video', url?|buffer?, caption? }]
  * Si falla, envía seguidos (WhatsApp igual los agrupa visualmente).
  */
-export async function enviarAlbum(sock, jid, medias, captionAlbum) {
+export async function enviarAlbum(sock, jid, medias, captionAlbum, contexto = null) {
   const lista = medias.slice(0, 30);
   try {
     const { prepareWAMessageMedia, generateWAMessageFromContent } =
@@ -184,6 +187,7 @@ export async function enviarAlbum(sock, jid, medias, captionAlbum) {
       const clave = m.tipo === 'image' ? 'imageMessage' : 'videoMessage';
       if (i === 0 && captionAlbum) media[clave].caption = captionAlbum;
       else if (m.caption) media[clave].caption = m.caption;
+      if (contexto) media[clave].contextInfo = contexto;
       const msg = generateWAMessageFromContent(jid, {
         [clave]: media[clave],
         messageContextInfo: {
@@ -201,6 +205,7 @@ export async function enviarAlbum(sock, jid, medias, captionAlbum) {
       await sock.sendMessage(jid, {
         ...contenido,
         caption: i === 0 ? captionAlbum : m.caption,
+        ...(contexto ? { contextInfo: contexto } : {}),
       });
       await new Promise((r) => setTimeout(r, 200));
     }
