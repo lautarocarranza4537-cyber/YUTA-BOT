@@ -31,6 +31,10 @@ export const CATEGORIAS = [
     ['reporte • reportar', 'Reporta alguna falla o problema del Bot.'],
     ['ayuda <comando>', 'Para qué sirve un comando, con ejemplo.'],
     ['salud', 'Salud del servidor en vivo.'],
+    ['lista', 'Lista nativa de comandos para tocar y ejecutar.'],
+    ['evento <título> | <fecha>', 'Evento de WhatsApp con Voy/No voy.'],
+    ['fijar', 'Fija el mensaje citado por 7 días.'],
+    ['copiar <texto>', 'Botón para copiar texto o link.'],
   ]],
   ['Buscadores', 'Comandos para realizar búsquedas en distintas plataformas.', [
     ['tiktoksearch • tiktoks', 'Buscador de videos de TikTok.'],

@@ -46,6 +46,7 @@ import {
 } from './descargas.js';
 import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
+import { BAILEYS_COMMANDS } from './commands-baileys.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 import { existsSync as _ex, readFileSync as _rf2, mkdirSync as _mk, writeFileSync as _wf } from 'node:fs';
@@ -1349,6 +1350,7 @@ export const ALL_COMMANDS = () => _allCommands ??= [...new Set([
   ...Object.keys(V12_COMMANDS),
   ...Object.keys(V13_COMMANDS),
   ...Object.keys(TETO_COMMANDS),
+  ...Object.keys(BAILEYS_COMMANDS),
   ...Object.keys(ALIAS_TETO),
   'menu', 'help', 'comandos', 'setbanner', 'ping', 'status', 'botinfo',
   'infobot', 'owner', 'creador', 'ytsearch', 'search', 'info', 'sticker',
@@ -1585,6 +1587,10 @@ export async function handleCommand(sock, message, getState) {
     }
     // Reacción ⚔️ al mensaje que invocó al bot.
     sock.sendMessage(jid, { react: { text: '🍨', key: message.key } }).catch(() => {});
+    if (BAILEYS_COMMANDS[command]) {
+      await BAILEYS_COMMANDS[command]({ sock, jid, message, input, reply, isGroup });
+      return true;
+    }
     if (V4_COMMANDS[command]) {
       await V4_COMMANDS[command]({
         sock, jid, message, input, reply, isGroup,
@@ -2244,43 +2250,23 @@ export async function handleCommand(sock, message, getState) {
         // despliega con <details>. El menú clásico sigue con
         // "menu texto".
         if (!/^(texto|clasico|clásico)$/i.test(input.trim())) {
-          const prefijoMenu = usado || config.prefix;
-          const urlMenu = 'https://yuta-bot-kndgcj7k-bold-otter-16.cloady.io/menu-cocardo'
-            + `?p=${encodeURIComponent(prefijoMenu)}`;
-          try {
-            await sock.sendMessage(jid, {
-              interactive: {
-                body: '🎲 Click aquí para abrir el menú',
-                nativeFlow: {
-                  buttons: [{
-                    type: 'cta_url',
-                    text: 'Abrir menú',
-                    url: urlMenu,
-                  }],
-                  messageVersion: 1,
-                },
-              },
-            });
-          } catch (error) {
-            // Solo si el interactivo es rechazado: documento HTML
-            // común (nunca BIN/octet-stream). No hay doble envío si
-            // el interactivo salió bien.
-            console.log(`[menu] interactivo falló (${error.message}), envío documento HTML`);
-            const documento = Buffer.from(menuInteractivoHtml({
-              total: ALL_COMMANDS().length,
-              comandos: ALL_COMMANDS(),
-              prefijo: prefijoMenu,
-            }));
-            const thumbnail = menuInteractivoThumbnail();
-            await sock.sendMessage(jid, {
-              document: documento,
-              mimetype: 'text/html',
-              title: 'Click aquí para abrir el menú',
-              fileName: 'Click aquí para abrir el menú.html',
-              fileLength: documento.length,
-              ...(thumbnail ? { jpegThumbnail: thumbnail } : {}),
-            });
-          }
+          // Documento HTML: WhatsApp lo abre ADENTRO como
+          // "Contenido web" (verificado en el teléfono de Jonathan).
+          // El interactivo cta_url mandaba al navegador externo y
+          // el BIN pedía elegir app: ambos descartados.
+          const documento = Buffer.from(menuInteractivoHtml({
+            total: ALL_COMMANDS().length,
+            comandos: ALL_COMMANDS(),
+            prefijo: usado || config.prefix,
+          }));
+          await sock.sendMessage(jid, {
+            document: documento,
+            mimetype: 'text/html',
+            title: 'Click aquí para abrir el menú',
+            fileName: 'Click aquí para abrir el menú.html',
+            fileLength: documento.length,
+            contextInfo: { forwardingScore: 1, isForwarded: true },
+          });
           break;
         }
         // Banner + menú completo en UN solo mensaje: el menú (5514
@@ -2414,7 +2400,25 @@ export async function handleCommand(sock, message, getState) {
       case 'status':
       case 'botinfo':
       case 'infobot':
-        await reply({ text: botInfoText(getState(), usado) });
+        try {
+          await sock.sendMessage(jid, {
+            interactive: {
+              body: botInfoText(getState(), usado),
+              footer: 'Cocardo Bot🌴',
+              nativeFlow: {
+                buttons: [
+                  { type: 'quick_reply', id: 'menu', text: '🎲 Menú' },
+                  { type: 'quick_reply', id: 'ping', text: '✰ Ping' },
+                  { type: 'quick_reply', id: 'owner', text: '👑 Owner' },
+                  { type: 'quick_reply', id: 'lista', text: '📋 Lista' },
+                ],
+                messageVersion: 1,
+              },
+            },
+          }, { quoted: message });
+        } catch {
+          await reply({ text: botInfoText(getState(), usado) });
+        }
         break;
 
       case 'owner':
