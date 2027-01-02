@@ -642,6 +642,40 @@ function prepararPortada(thumbUrl) {
   portadaCache.set(thumbUrl, promesa);
   return promesa;
 }
+// Banner clicable de la tarjeta (externalAdReply): WhatsApp descarta
+// la miniatura si viene en WebP o JPEG pesado (la cruda de YouTube
+// puede ser WebP o un maxres de ~150 KB) y deja el banner en blanco,
+// como se vio en la captura de Jonathan. El banner del menú funciona
+// porque es un JPEG de ~60 KB. Acá se convierte siempre a JPEG
+// liviano (<100 KB) con escalera de tamaño/calidad; si nada válido
+// sale, se devuelve null y la tarjeta va sin banner, nunca en blanco.
+const bannerTarjetaCache = new Map();
+function prepararBannerTarjeta(thumbUrl) {
+  if (!thumbUrl) return Promise.resolve(null);
+  if (bannerTarjetaCache.has(thumbUrl)) return bannerTarjetaCache.get(thumbUrl);
+  const promesa = (async () => {
+    try {
+      const res = await fetch(thumbUrl, { signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) return null;
+      const raw = Buffer.from(await res.arrayBuffer());
+      if (!raw.length || raw.length > 5 * 1024 * 1024) return null;
+      for (const [ancho, calidad] of [[640, 5], [560, 7], [480, 8], [360, 10]]) {
+        const jpg = await ffmpegPipe(raw, [
+          '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+          '-frames:v', '1', '-vf', `scale=${ancho}:-2`, '-q:v', String(calidad),
+          '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
+        ], 15_000).catch(() => null);
+        // JPEG válido (SOI FF D8) y bajo el tope que el cliente acepta.
+        if (jpg?.length > 1_000 && jpg.length < 100_000
+          && jpg[0] === 0xff && jpg[1] === 0xd8) return jpg;
+      }
+      return null;
+    } catch { return null; }
+  })();
+  while (bannerTarjetaCache.size > 20) bannerTarjetaCache.delete(bannerTarjetaCache.keys().next().value);
+  bannerTarjetaCache.set(thumbUrl, promesa);
+  return promesa;
+}
 // Metadatos de la descarga cacheada (título/artista/miniatura) para
 // que la repetición desde caché también lleve portada.
 function leerMetaCache(url, type) {
@@ -997,21 +1031,26 @@ async function downloadCommandInterno(sock, jid, message, { input, type, asDocum
     const tarjeta = textoInfoDescarga(info, target, type, knownTitle)
       .replace('「✦」 *', '「✦」 Descargando *');
     let enviada = false;
-    if (info?.thumbnail) {
+    const ytId = String(target || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/);
+    // Miniatura convertida a JPEG liviano; la cruda (WebP o maxres
+    // pesado) WhatsApp la descarta y el banner queda en blanco.
+    const thumbBanner = await prepararBannerTarjeta(
+      info?.thumbnail || (ytId ? `https://i.ytimg.com/vi/${ytId[1]}/hqdefault.jpg` : ''),
+    ).catch(() => null);
+    if (thumbBanner) {
       try {
-        const thumbRes = await fetch(info.thumbnail, { signal: AbortSignal.timeout(10_000) });
-        if (thumbRes.ok) {
+        {
           // Banner clicable (pedido de Jonathan): texto con
           // externalAdReply, miniatura grande y sourceUrl al video;
           // al tocar la foto abre el link. Mismo patrón que el menú.
-          const thumb = Buffer.from(await thumbRes.arrayBuffer());
-          const yt = String(target || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/);
+          const thumb = thumbBanner;
+          const yt = ytId;
           await sock.sendMessage(jid, {
             text: tarjeta,
             contextInfo: {
               externalAdReply: {
-                title: (info.title || knownTitle || 'Cocardo Bot').slice(0, 100),
-                body: info.uploader || config.botName,
+                title: (info?.title || knownTitle || 'Cocardo Bot').slice(0, 100),
+                body: info?.uploader || config.botName,
                 mediaType: 1,
                 renderLargerThumbnail: true,
                 showAdAttribution: false,
