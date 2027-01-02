@@ -131,7 +131,7 @@ export const CATEGORIAS = [
     ['confesar • confesiones', 'Confiesa algo de manera anónima.'],
   ]],
   ['Grupos', 'Comandos de grupos para una mejor gestión de ellos.', [
-    ['bot on • bot off', 'Prende/apaga el bot en este chat.'],
+    ['bot on • bot off', 'Solo owner: prende/apaga el bot en este chat. Apagado, solo responde al owner.'],
     ['config', 'Ver opciones de configuración de grupos.'],
     ['tag • hidetag • tagall • invocar', 'Envia un mensaje mencionando a todos.'],
     ['gp • infogrupo • grupo', 'Ver la información del grupo.'],

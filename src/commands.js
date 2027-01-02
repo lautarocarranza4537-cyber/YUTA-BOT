@@ -44,7 +44,6 @@ import {
   descargasActivas, esCancelacionReload, conCancelacionReload, esperarConCancelacion,
   registrarProcesoDescarga, errorCancelacionReload,
 } from './descargas.js';
-import { esComandoUnoActivo } from './uno-chat.js';
 import { TETO_COMMANDS, ALIAS_TETO, registrarActividadXp } from './commands-teto.js';
 import { BAILEYS_COMMANDS } from './commands-baileys.js';
 import { CANAL_COMMANDS, contextoDescargaCanal } from './commands-canal.js';
@@ -1547,9 +1546,18 @@ export async function handleCommand(sock, message, getState) {
   const jid = message.key.remoteJid;
   const text = getText(message).slice(0, 4000);
   let interpretado = null;
+  // Acceso bot on/off (pedido de Jonathan): solo el owner prende/
+  // apaga. En OFF el bot responde absolutamente solo al owner; en
+  // ON responde a los demás (sensibles siguen owner-only). El
+  // chequeo estricto (LID resuelto a número) se hace una sola vez
+  // por mensaje y solo cuando hace falta.
+  const chatOn = isBotOn(jid);
+  let ownerPromise = null;
+  const esOwnerUnaVez = () => (ownerPromise ??= esOwnerEstricto(sock, message));
   // Elección por número tras ¢ytsearch (sin prefijo).
   const pendiente = ytPendientes.get(jid);
-  if (pendiente && isBotOn(jid) && /^\d{1,2}$/.test(text.trim())) {
+  if (pendiente && /^\d{1,2}$/.test(text.trim())
+    && (chatOn || await esOwnerUnaVez())) {
     const n = Number(text.trim());
     if (Date.now() < pendiente.vence && pendiente.results[n - 1]) {
       ytPendientes.delete(jid);
@@ -1563,8 +1571,8 @@ export async function handleCommand(sock, message, getState) {
     }
     ytPendientes.delete(jid);
   }
-  // Especiales siempre activos (aunque el chat esté OFF):
-  // .ver / /ver y bot on / bot off (con o sin prefijo).
+  // Especiales: .ver y bot on/off (con o sin prefijo). En OFF solo
+  // el owner; el toggle es owner-only siempre.
   const especialCrudo = text.trim();
   const prefijosCfg = (config.prefixes?.length ? config.prefixes : [config.prefix])
     .filter(Boolean).sort((a, b) => b.length - a.length);
@@ -1575,6 +1583,7 @@ export async function handleCommand(sock, message, getState) {
   const especial = sinPrefijoEspecial;
   const replyEspecial = (content) => sock.sendMessage(jid, content, { quoted: message });
   if (/^[./¢!#*+\-_~$%&?€]?ver$/.test(especial) || especial === 'ver') {
+    if (!chatOn && !(await esOwnerUnaVez())) return false;
     const sender = senderJidDe(message);
     const digitos = sender.split('@')[0].split(':')[0].replace(/\D/g, '');
     const esNumero = sender.endsWith('@s.whatsapp.net') && digitos;
@@ -1585,6 +1594,8 @@ export async function handleCommand(sock, message, getState) {
   }
   const botMatch = especial.match(/^[./¢!#*+\-_~$%&?€]?bot\s+(on|off)$/);
   if (botMatch) {
+    // Solo Jonathan prende/apaga: a los demás, silencio y sin cambio.
+    if (!(await esOwnerUnaVez())) return false;
     const on = botMatch[1] === 'on';
     setBotOn(jid, on);
     await replyEspecial({ text: on
@@ -1625,11 +1636,11 @@ export async function handleCommand(sock, message, getState) {
   const reply = (content) => sock.sendMessage(jid, content, { quoted: message });
   const isGroup = jid.endsWith('@g.us');
 
-  // Gate por chat: OFF (default) = silencio, salvo especiales de
-  // arriba y jugadas UNO 1v1 activas por privado.
-  if (!isBotOn(jid) && !esComandoUnoActivo(message)) return false;
+  // Gate por chat: OFF (default) = responde absolutamente solo al
+  // owner, sin excepciones (ni .ver, ni UNO, ni órdenes naturales).
+  if (!chatOn && !(await esOwnerUnaVez())) return false;
   try { registrarActividadXp(jid, senderJidDe(message)); } catch {}
-  if (OWNER_ONLY.has(command) && !(await esOwnerEstricto(sock, message))) {
+  if (OWNER_ONLY.has(command) && !(await esOwnerUnaVez())) {
     await reply({ text: '🔒 Ese comando es solo del owner.' });
     return true;
   }

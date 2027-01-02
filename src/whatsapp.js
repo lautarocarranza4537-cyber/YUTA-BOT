@@ -4,8 +4,9 @@
 //   en la consola/logs de Render para copiarlo desde ahí.
 // - El código sale para config.pairingNumber (env PAIRING_NUMBER,
 //   default subbot); el owner es config.ownerNumber.
-// - Responde a cualquiera solo en chats con bot on (ver commands.js);
-//   bot on/off y .ver funcionan siempre.
+// - Responde a cualquiera solo en chats con bot on; en bot off
+//   responde absolutamente solo al owner, que es el único que
+//   puede prender/apagar (ver commands.js).
 
 import makeWASocket, {
   useMultiFileAuthState,
@@ -323,8 +324,8 @@ export async function startWhatsApp() {
         // FIFO: borrar solo el más viejo (clear() dejaba pasar duplicados).
         if (processedIds.size > 500) processedIds.delete(processedIds.values().next().value);
 
-        // El gate bot on/off + owner para pesados/admin vive en
-        // handleCommand; acá pasan todos (bot on/off y .ver siempre).
+        // El gate bot on/off (owner-only) + owner para pesados/admin
+        // vive en handleCommand; acá pasan todos los mensajes.
 
         // Sin await: una descarga larga no debe frenar los demás
         // comandos (la cola de descargas ordena lo que haga falta).
