@@ -352,7 +352,7 @@ export const TETO_COMMANDS = {
 
   // Herramientas
   fake: async (ctx) => {
-    const target = ctx.mentions?.[0];
+    const target = ctx.mentions?.[0] || ctx.quotedParticipant;
     const texto = ctx.input.replace(/@\d+/g, '').trim();
     if (!target || !texto) throw new Error(`Ejemplo: *${p}fake* @usuario yo dije esto`);
     await ctx.sock.sendMessage(ctx.jid, { text: '👆 (mensaje de broma, no lo escribió esa persona)' }, {
@@ -434,7 +434,7 @@ export const TETO_COMMANDS = {
 
   // Perfil y niveles (sin economía: XP solo por usar comandos)
   level: async (ctx) => {
-    const objetivo = ctx.mentions?.[0] || ctx.senderJid;
+    const objetivo = ctx.mentions?.[0] || ctx.quotedParticipant || ctx.senderJid;
     const xp = cargar().xp[objetivo] || 0;
     await responderMenciones(ctx,
       `⭐ ${mencionDe(objetivo)} · Nivel *${nivelDe(xp)}* · XP *${xp}*`, [objetivo]);
@@ -622,7 +622,7 @@ export const TETO_COMMANDS = {
       `👥 Trío formado: ${copia.map(mencionDe).join(' · ')}`, copia);
   },
   pvp: async (ctx) => {
-    const rival = ctx.mentions?.[0];
+    const rival = ctx.mentions?.[0] || ctx.quotedParticipant;
     const opciones = ['piedra', 'papel', 'tijera'];
     const mia = opciones.find((o) => ctx.input.toLowerCase().includes(o)) || pick(opciones);
     const suya = pick(opciones);

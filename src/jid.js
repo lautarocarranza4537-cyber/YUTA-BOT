@@ -46,19 +46,30 @@ export async function resolverJidTelefono(jid, opts = {}) {
   if (alt) return alt;
 
   const key = opts.message?.key || {};
-  // Campos alternativos que Baileys adjunta según la versión.
-  for (const candidato of [
-    key.participantAlt, key.participantPn,
-    key.remoteJidAlt, key.remoteJidPn,
-  ]) {
-    const pn = comoTelefono(candidato);
-    if (pn) return pn;
-  }
-
-  // Chat consigo mismo / mensaje propio: el remitente es el bot.
+  // Mensaje propio: el remitente es la cuenta vinculada. En un chat
+  // privado remoteJid/remoteJidAlt son la OTRA persona, así que esos
+  // campos nunca deben usarse para identificar al remitente fromMe
+  // (bug: "@Francis abrazó a @Francis" al mencionar/citar en privado).
   if (opts.esRemitente && key.fromMe) {
     const propio = comoTelefono(opts.sock?.user?.id);
     if (propio) return propio;
+  }
+
+  // Campos alternativos que Baileys adjunta según la versión, SOLO si
+  // el JID a resolver es ese mismo participante/chat. Antes se tomaba
+  // el primer *Alt disponible para cualquier destino LID, y el destino
+  // terminaba resuelto como el remitente (auto-abrazo fantasma).
+  const objetivo = normalizarJid(jid);
+  const pares = [
+    [key.participant, key.participantAlt || key.participantPn],
+    [key.remoteJid, key.remoteJidAlt || key.remoteJidPn],
+  ];
+  for (const [duenio, candidato] of pares) {
+    if (!objetivo || normalizarJid(duenio) !== objetivo) continue;
+    // En privado fromMe, remoteJid es el interlocutor, no el remitente.
+    if (opts.esRemitente && key.fromMe && duenio === key.remoteJid) continue;
+    const pn = comoTelefono(candidato);
+    if (pn) return pn;
   }
 
   // Último recurso: el mapeo LID->PN del repositorio de señal.
@@ -78,4 +89,27 @@ export function textoMencion(jidTelefono, nombreVisible) {
   if (esJidTelefono(jidTelefono)) return `@${jidTelefono.split('@')[0]}`;
   const nombre = String(nombreVisible || '').trim();
   return nombre || 'alguien';
+}
+
+// Remitente crudo + su alt alineado. fromMe -> cuenta vinculada
+// (sock.user); grupo -> participant; privado ajeno -> remoteJid.
+export function remitenteDe(message, sock) {
+  const key = message?.key || {};
+  if (key.fromMe) return { jid: sock?.user?.id || '', alt: '' };
+  if (key.participant) {
+    return { jid: key.participant, alt: key.participantAlt || key.participantPn || '' };
+  }
+  return { jid: key.remoteJid || '', alt: key.remoteJidAlt || key.remoteJidPn || '' };
+}
+
+// Objetivo de un comando: mención explícita primero, autor citado
+// después. Devuelve { jid, alt } con el alt alineado a ese JID.
+export function objetivoDe(ctx = {}) {
+  const mentions = ctx.mentions || ctx.mentionedJid || [];
+  const alts = ctx.mentionedJidAlt || [];
+  if (mentions[0]) return { jid: mentions[0], alt: alts[0] || '' };
+  if (ctx.quotedParticipant) {
+    return { jid: ctx.quotedParticipant, alt: ctx.quotedParticipantAlt || '' };
+  }
+  return { jid: '', alt: '' };
 }

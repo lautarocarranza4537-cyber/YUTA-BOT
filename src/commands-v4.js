@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { config } from './config.js';
 import { reactionPool } from './reaction-pool.js';
-import { resolverJidTelefono, textoMencion } from './jid.js';
+import { resolverJidTelefono, textoMencion, remitenteDe, objetivoDe } from './jid.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix, get length() { return config.prefix.length; } };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -418,26 +418,39 @@ async function descargarMp4(url) {
 let ultimoDiagReaccion = null;
 globalThis.__cocardoReactionDiag = () => ultimoDiagReaccion;
 
+// Reacciones cuya frase lleva objeto ("abrazó a X"): sin mención ni
+// cita, el destino es uno mismo. Las intransitivas ("está feliz")
+// no llevan destino.
+const FRASES_CON_DESTINO = new Set([
+  'hug','abrazar','kiss','besar','slap','punch','golpear','pat','poke',
+  'bite','morder','kick','kill','matar','tickle','cosquillas','cuddle',
+  'acurrucar','handhold','lick','lamer','bully','molestar','bonk','push',
+  'empujar','highfive','chocar','wave','saludar','comfort','consolar',
+  'blowkiss','besito','muak','picar','pinch','espiar','olfatear',
+  'besomejilla',
+]);
+
 async function gifReaccion(nombre, texto, ctx) {
   const { sock, reply, message } = ctx;
-  let mentions = ctx.mentions || [];
-  let mentionsAlt = ctx.mentionedJidAlt || [];
-  if (!mentions.length && ctx.quotedParticipant) {
-    mentions = [ctx.quotedParticipant];
-    mentionsAlt = [ctx.quotedParticipantAlt || ''];
-  }
+  // Objetivo: mención explícita > autor del mensaje citado > uno
+  // mismo (solo reacciones con objeto). Nunca el interlocutor del
+  // chat privado por defecto: ese era el bug del auto-abrazo.
+  const objetivo = objetivoDe(ctx);
   // Menciones: con LID el JID crudo se ve "@." en WhatsApp. Se
   // resuelve remitente y destino a JID telefónico; si no se puede,
   // nombre visible en texto plano, nunca "@.".
-  const remitenteCrudo = message?.key?.participant || message?.key?.remoteJid || '';
-  const remitente = await resolverJidTelefono(remitenteCrudo, {
-    alt: message?.key?.participantAlt || message?.key?.remoteJidAlt,
-    sock, message, esRemitente: true,
+  const remitenteInfo = remitenteDe(message, sock);
+  const remitente = await resolverJidTelefono(remitenteInfo.jid, {
+    alt: remitenteInfo.alt, sock, message, esRemitente: true,
   });
-  const destinoCrudo = mentions[0] || '';
-  const destino = destinoCrudo
-    ? await resolverJidTelefono(destinoCrudo, { alt: mentionsAlt[0], sock, message })
+  let destinoCrudo = objetivo.jid;
+  let destino = destinoCrudo
+    ? await resolverJidTelefono(destinoCrudo, { alt: objetivo.alt, sock, message })
     : null;
+  if (!destinoCrudo && FRASES_CON_DESTINO.has(nombre) && remitente) {
+    destinoCrudo = remitenteInfo.jid;
+    destino = remitente;
+  }
   const yoTxt = textoMencion(remitente, message?.pushName);
   const destinoTxt = destinoCrudo ? ` ${textoMencion(destino, '')}` : '';
   const frase = FRASES[nombre];
