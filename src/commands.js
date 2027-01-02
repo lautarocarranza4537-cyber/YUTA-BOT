@@ -361,8 +361,8 @@ function conExifSticker(webp) {
 
 // Valida el WebP animado contra lo que WhatsApp acepta. Devuelve
 // { frames, duracionMs } o null si no sirve (nunca mandar en blanco).
-function validarStickerAnimado(webp) {
-  if (!Buffer.isBuffer(webp) || webp.length < 21 || webp.length > 500_000) return null;
+function validarStickerAnimado(webp, { maxBytes = 500_000, maxMs = 10_000 } = {}) {
+  if (!Buffer.isBuffer(webp) || webp.length < 21 || webp.length > maxBytes) return null;
   if (webp.toString('latin1', 0, 4) !== 'RIFF'
     || webp.toString('latin1', 8, 12) !== 'WEBP'
     || webp.toString('latin1', 12, 16) !== 'VP8X'
@@ -384,14 +384,24 @@ function validarStickerAnimado(webp) {
     if (tag === 'EXIF') tieneExif = true;
     offset += 8 + size + (size % 2);
   }
-  if (frames < 2 || duracionMs <= 0 || duracionMs > 10_000 || !tieneExif) return null;
+  if (frames < 2 || duracionMs <= 0 || duracionMs > maxMs || !tieneExif) return null;
   return { frames, duracionMs };
 }
 
-// Video -> sticker animado válido o error claro. Recorta a 6 s máx,
-// baja fps/calidad hasta entrar en 450 KB y valida antes de devolver.
-async function crearStickerAnimado(bufferVideo) {
-  const escalera = [
+// Video -> sticker animado válido o error claro, validado antes de devolver.
+// Normal (.s): spec oficial WhatsApp, 6 s y <=450 KB.
+// Largo (saud): hasta 20 s. La spec oficial de packs dice 10 s/500 KB,
+// pero stickers enviados por chat se reproducen hasta ~1 MB (medido por
+// la comunidad Baileys; >=1,4 MB muestra botón de descarga) y el audio
+// de saud admite 30 s/1 MB en Baileys. Escalera: baja fps/calidad
+// antes que duración, techo 950 KB, y si nada valida, error claro.
+async function crearStickerAnimado(bufferVideo, { largo = false } = {}) {
+  const maxBytes = largo ? 950_000 : 450_000;
+  const maxMs = largo ? 20_500 : 10_000;
+  const escalera = largo ? [
+    [8, 20, 20], [8, 14, 20], [6, 18, 20], [6, 12, 20], [5, 10, 20],
+    [8, 20, 15], [6, 15, 15], [8, 28, 10], [6, 22, 10], [10, 35, 6],
+  ] : [
     [12, 55, 6], [10, 45, 6], [10, 35, 5], [8, 30, 5],
     [8, 22, 4], [6, 18, 4], [5, 12, 3],
   ];
@@ -405,9 +415,9 @@ async function crearStickerAnimado(bufferVideo) {
         '-loop', '0', '-an', '-f', 'webp', 'pipe:1',
       ]).catch(() => null);
       if (!webp?.length) continue; // encoder ausente: probar el otro
-      if (webp.length > 450_000) break; // bajar un escalón
+      if (webp.length > maxBytes) break; // bajar un escalón
       const conExif = conExifSticker(webp);
-      const valido = validarStickerAnimado(conExif);
+      const valido = validarStickerAnimado(conExif, { maxBytes: maxBytes + 50_000, maxMs });
       if (valido) return { webp: conExif, duracion: dur, ...valido };
       break;
     }
@@ -1885,7 +1895,7 @@ export async function handleCommand(sock, message, getState) {
           limpiarcache: 'Borra la caché de descargas.',
           ttsticker: 'Trae los stickers de los comentarios de un TikTok (animados y estáticos). Ej: *' + p + 'ttsticker* <link del video>',
           sticker: 'Cita una imagen/video y escribe *' + p + 'sticker* (atajo: *' + p + 's*)',
-          saud: 'Cita un video con sonido y escribe *' + p + 'saud* (sticker con audio, hasta 30s)',
+          saud: 'Cita un video con sonido y escribe *' + p + 'saud* (sticker con audio, hasta 20s)',
           toaudio: 'Cita un video y te devuelve el audio MP3.',
           toimage: 'Cita un sticker y te devuelve la imagen.',
           setbanner: 'Cita una imagen/GIF para cambiar la foto del menú. *' + p + 'setbanner* reset lo restaura.',
@@ -2224,9 +2234,9 @@ export async function handleCommand(sock, message, getState) {
         if (!media || media.kind !== 'video') {
           throw new Error(`Cita un video con sonido y escribe *${p}saud*.`);
         }
-        const stickerAnim = await crearStickerAnimado(media.buffer);
+        const stickerAnim = await crearStickerAnimado(media.buffer, { largo: true });
         const webp = stickerAnim.webp;
-        const duracion = stickerAnim.duracion;
+        const duracion = 20; // audio acompaña hasta 20 s (Baileys: máx 30 s/1 MB)
         console.log('[saud] sticker', webp.length, 'bytes,', stickerAnim.frames, 'frames, video', media.buffer.length);
         // Audio en Ogg/Opus, misma duración que el sticker.
         const sound = await ffmpegFromBuffer(media.buffer, 'mp4', (input) => [
