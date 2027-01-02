@@ -1462,7 +1462,7 @@ const OWNER_ONLY = new Set([
   'editar', 'edit', 'editimg', 'reconocer', 'quees', 'describe',
   'ocr', 'textoimagen', 'leertexto', 'transcribir', 'stt', 'audiotexto',
   // Canal de WhatsApp: personal de Jonathan, solo su número/ID.
-  'aggcanal', 'canal', 'enviar',
+  'canal', 'enviar',
 ]);
 function senderJidDe(message) {
   // fromMe: el remitente es la cuenta vinculada, no el interlocutor
@@ -2254,8 +2254,7 @@ export async function handleCommand(sock, message, getState) {
           owner: 'Tarjeta de contacto del owner.',
           tagall: 'Menciona a todos en el grupo (solo grupos).',
           encuesta: 'Encuesta en el grupo. Ej: *' + p + 'encuesta* ¿Pizza o empanadas? | Pizza | Empanadas',
-          aggcanal: 'Guardar tu canal de WhatsApp (solo owner). Ej: *' + p + 'aggcanal* https://whatsapp.com/channel/XXXX',
-          canal: 'Ver el canal de WhatsApp guardado (solo owner).',
+          canal: 'Ver el canal de WhatsApp predeterminado (solo owner).',
           enviar: 'Publica en tu canal (solo owner): citá un audio/sticker/imagen/video y escribí *' + p + 'enviar*, o *' + p + 'enviar* <texto>. El audio va como nota de voz.',
         };
         const existe = ALL_SET().has(buscado);

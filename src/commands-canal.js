@@ -1,7 +1,7 @@
 // Canal de WhatsApp (newsletter) de Cocardo Bot.
 //
-// aggcanal <link>: guarda el canal donde Jonathan es admin.
-// canal: muestra el canal guardado.
+// Canal predeterminado de Jonathan (link público que él pasó).
+// canal: muestra el canal predeterminado.
 // enviar (citando media) / enviar <texto>: publica en el canal.
 //
 // Todo owner-only estricto (gate en commands.js): publicar en el
@@ -20,13 +20,20 @@ import { config } from './config.js';
 
 const p = { toString: () => config.prefix, [Symbol.toPrimitive]: () => config.prefix };
 
+export const CANAL_PREDETERMINADO = {
+  invite: '0029VbEHx46KWEKxcRLf3z3x',
+  link: 'https://whatsapp.com/channel/0029VbEHx46KWEKxcRLf3z3x',
+};
+
 const archivoCanal = () => join(config.dataDir, 'canal.json');
 
 export function cargarCanal() {
   try {
     if (!existsSync(archivoCanal())) return null;
     const datos = JSON.parse(readFileSync(archivoCanal(), 'utf8'));
-    if (datos?.jid?.endsWith('@newsletter')) return datos;
+    // Solo vale la caché del canal predeterminado; un canal.json
+    // viejo de aggcanal se ignora y se reemplaza al resolver.
+    if (datos?.jid?.endsWith('@newsletter') && datos.invite === CANAL_PREDETERMINADO.invite) return datos;
   } catch {}
   return null;
 }
@@ -34,6 +41,37 @@ export function cargarCanal() {
 function guardarCanal(datos) {
   mkdirSync(config.dataDir, { recursive: true });
   writeFileSync(archivoCanal(), JSON.stringify(datos, null, 2));
+}
+
+// Resuelve el JID del canal predeterminado la primera vez y lo
+// cachea en DATA_DIR/canal.json; después usa la caché.
+export async function resolverCanal(sock) {
+  const cacheado = cargarCanal();
+  if (cacheado) return cacheado;
+  if (typeof sock?.newsletterMetadata !== 'function') {
+    throw new Error('Esta versión de Baileys no expone la API de canales.');
+  }
+  let meta = null;
+  try {
+    meta = await sock.newsletterMetadata('invite', CANAL_PREDETERMINADO.invite);
+  } catch {}
+  const jid = jidDeMetadata(meta);
+  if (!meta || !jid.endsWith('@newsletter')) {
+    throw new Error('No pude resolver el canal predeterminado. Probá de nuevo en un rato.');
+  }
+  const rol = meta.viewer_metadata?.role || null;
+  if (rol && !['ADMIN', 'OWNER'].includes(rol)) {
+    throw new Error(`En el canal predeterminado tu rol es ${rol}, no admin. Solo se puede publicar donde sos admin o dueño.`);
+  }
+  const canal = {
+    jid,
+    nombre: nombreDeMetadata(meta) || 'Canal de Cocardo',
+    invite: CANAL_PREDETERMINADO.invite,
+    rol,
+    guardadoEn: new Date().toISOString(),
+  };
+  guardarCanal(canal);
+  return canal;
 }
 
 // Acepta link completo, link con parámetros, código suelto o JID.
@@ -117,55 +155,16 @@ async function publicarEnCanal(ctx, canal, contenido) {
   try {
     await ctx.sock.sendMessage(canal.jid, contenido);
   } catch (e) {
-    throw new Error(`WhatsApp no dejó publicar en el canal *${canal.nombre || 'guardado'}*. Revisá que sigas siendo admin del canal y probá de nuevo. (${String(e?.message || e).slice(0, 120)})`);
+    throw new Error(`WhatsApp no dejó publicar en el canal *${canal.nombre || 'predeterminado'}*. Revisá que sigas siendo admin del canal y probá de nuevo. (${String(e?.message || e).slice(0, 120)})`);
   }
 }
 
 export const CANAL_COMMANDS = {
-  // Guardar el canal donde Jonathan es admin, desde su link.
-  aggcanal: async (ctx) => {
-    const parsed = codigoDeLinkCanal(ctx.input);
-    if (!parsed) {
-      throw new Error(`Ejemplo: *${p}aggcanal* https://whatsapp.com/channel/XXXXXXXX (el link del canal donde sos admin)`);
-    }
-    if (typeof ctx.sock.newsletterMetadata !== 'function') {
-      throw new Error('Esta versión de Baileys no expone la API de canales.');
-    }
-    let meta = null;
-    try {
-      meta = await ctx.sock.newsletterMetadata(parsed.tipo, parsed.clave);
-    } catch {}
-    const jid = jidDeMetadata(meta);
-    if (!meta || !jid.endsWith('@newsletter')) {
-      throw new Error('No pude resolver ese link de canal. Revisá que sea el link completo del canal y probá de nuevo.');
-    }
-    const rol = meta.viewer_metadata?.role || null;
-    if (rol && !['ADMIN', 'OWNER'].includes(rol)) {
-      throw new Error(`En ese canal tu rol es ${rol}, no admin. Solo se puede publicar donde sos admin o dueño.`);
-    }
-    const canal = {
-      jid,
-      nombre: nombreDeMetadata(meta) || 'Canal de Cocardo',
-      invite: meta.invite || meta.thread_metadata?.invite || (parsed.tipo === 'invite' ? parsed.clave : ''),
-      rol,
-      guardadoEn: new Date().toISOString(),
-    };
-    guardarCanal(canal);
-    await ctx.reply({
-      text: `✅ Canal guardado: *${canal.nombre}*${rol ? ` (rol: ${rol})` : ''}.\n`
-        + `Ahora citá un audio, sticker, imagen o video y escribí *${p}enviar* para publicarlo ahí.`
-        + (rol ? '' : '\n⚠️ WhatsApp no confirmó tu rol en la respuesta; si no sos admin, la publicación va a fallar.'),
-    });
-  },
-
-  // Info del canal guardado.
+  // Info del canal predeterminado.
   canal: async (ctx) => {
-    const canal = cargarCanal();
-    if (!canal) {
-      throw new Error(`Todavía no hay canal guardado. Agregalo con *${p}aggcanal* <link del canal donde sos admin>.`);
-    }
+    const canal = await resolverCanal(ctx.sock);
     await ctx.reply({
-      text: `📣 Canal guardado: *${canal.nombre || 'Canal de Cocardo'}*`
+      text: `📣 Canal predeterminado: *${canal.nombre || 'Canal de Cocardo'}*`
         + `${canal.rol ? `\nRol: ${canal.rol}` : ''}`
         + `${canal.invite ? `\nLink: https://whatsapp.com/channel/${canal.invite}` : ''}`
         + `\nPublicar: citá media y escribí *${p}enviar*, o *${p}enviar* <texto>.`,
@@ -174,10 +173,7 @@ export const CANAL_COMMANDS = {
 
   // Publicar en el canal: media citada o texto.
   enviar: async (ctx) => {
-    const canal = cargarCanal();
-    if (!canal) {
-      throw new Error(`Primero agregá tu canal con *${p}aggcanal* <link del canal donde sos admin>.`);
-    }
+    const canal = await resolverCanal(ctx.sock);
     const citadaCruda = contextoDe(ctx.message).quotedMessage || null;
     const citada = citadaCruda ? desenvolver(citadaCruda) : null;
     const textoArg = String(ctx.input || '').trim();
