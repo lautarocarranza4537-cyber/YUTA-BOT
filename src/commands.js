@@ -2298,19 +2298,20 @@ export async function handleCommand(sock, message, getState) {
       case 'menu':
       case 'help':
       case 'comandos': {
-        // Menú interactivo alojado por el propio bot. La variante
-        // documento BIN quedó descartada: WhatsApp la mostraba como
-        // "168 kB · BIN" y Android pedía elegir app. Un interactivo
-        // nativo se acerca más a la burbuja chica del otro bot: texto
-        // corto + botón CTA que abre la página épica en el navegador
-        // interno. Sin buscador (pedido de Jonathan); cada comando se
-        // despliega con <details>. El menú clásico sigue con
-        // "menu texto".
+        // Forma exacta del video de Jonathan (2027-01-02): burbuja
+        // documento "Reenviado" con aviso "WhatsApp no puede
+        // verificar la seguridad de este archivo multimedia.
+        // Descárgalo solo si confías en el remitente. Descargar";
+        // al descargar muestra el título "Click aquí para abrir el
+        // menú" y al tocarlo abre la hoja interna "Menú" con el
+        // HTML. Esa forma sale con mimetype text/html y fileName
+        // SIN extensión: con ".html" WhatsApp lo muestra como
+        // documento común sin aviso, y con octet-stream sin
+        // extensión lo mostró "BIN" y Android pidió elegir app
+        // (probado en su teléfono). Sin caption, sin miniatura y
+        // sin citar: cualquier extra cambia la burbuja. El menú
+        // clásico sigue con "menu texto".
         if (!/^(texto|clasico|clásico)$/i.test(input.trim())) {
-          // Documento HTML: WhatsApp lo abre ADENTRO como
-          // "Contenido web" (verificado en el teléfono de Jonathan).
-          // El interactivo cta_url mandaba al navegador externo y
-          // el BIN pedía elegir app: ambos descartados.
           const documento = Buffer.from(menuInteractivoHtml({
             total: ALL_COMMANDS().length,
             comandos: ALL_COMMANDS(),
@@ -2320,7 +2321,7 @@ export async function handleCommand(sock, message, getState) {
             document: documento,
             mimetype: 'text/html',
             title: 'Click aquí para abrir el menú',
-            fileName: 'Click aquí para abrir el menú.html',
+            fileName: 'Click aquí para abrir el menú',
             fileLength: documento.length,
             contextInfo: { forwardingScore: 1, isForwarded: true },
           });
